@@ -84,6 +84,7 @@ __attribute__((weak)) char __libc_single_threaded = 1;
 
 #include "cuda/common.h"
 #include "cuda/cuda_helper.cuh"
+#include "cuda/resource_cache.h"
 #include "cuda/drain_batch.h"
 #include "cuda/picture_cuda.h"
 #include "vmafx/frame_import_hooks.h"
@@ -2170,6 +2171,13 @@ static int vmaf_prepare_close(VmafContext *vmaf)
         preserve_first_error(&first_err, vmaf_thread_pool_prepare_destroy(vmaf->thread_pool));
     if (vmaf->fex_ctx_pool)
         preserve_first_error(&first_err, vmaf_fex_ctx_pool_close(vmaf->fex_ctx_pool));
+#ifdef HAVE_CUDA
+    /* Cached resources (cuda/resource_cache.h) go back to the cache, not the
+     * driver, whose cuMemFree would have waited for the device: wait here,
+     * once, so nothing is reused while work of this context runs. */
+    if (vmaf->cuda.state.ctx && vmaf_cuda_resource_cache_enabled())
+        preserve_first_error(&first_err, vmaf_cuda_sync(&vmaf->cuda.state));
+#endif
     preserve_first_error(&first_err,
                          feature_extractor_vector_close(&vmaf->registered_feature_extractors));
 #ifdef HAVE_CUDA
@@ -4074,6 +4082,13 @@ static bool cuda_picture_ordered(const VmafPicture *pic)
     return priv && priv->buf_type == VMAF_PICTURE_BUFFER_TYPE_CUDA_DEVICE && priv->cuda.ordered;
 }
 
+static bool cuda_picture_uploaded_here(const VmafPicture *pic)
+{
+    const VmafPicturePrivate *const priv = pic ? pic->priv : NULL;
+    return priv && (priv->buf_type == VMAF_PICTURE_BUFFER_TYPE_HOST ||
+                    priv->buf_type == VMAF_PICTURE_BUFFER_TYPE_CUDA_HOST_PINNED);
+}
+
 static int cuda_order_pictures_against_producer(VmafContext *vmaf, const ReadPicturesFrame *fr)
 {
     if (!vmaf->cuda.state.ctx)
@@ -4082,6 +4097,13 @@ static int cuda_order_pictures_against_producer(VmafContext *vmaf, const ReadPic
      * read on waits for the producer already; the barrier stays for frames
      * without a fence (compat callers, pool frames, host uploads). */
     if (cuda_picture_ordered(&fr->ref_device) && cuda_picture_ordered(&fr->dist_device))
+        return 0;
+    /* Host pictures were uploaded by libvmaf itself (translate_picture_host),
+     * which records each device picture's `ready` event after its copies; every
+     * CUDA extractor waits on that event, so no context-wide barrier is needed.
+     * The barrier would also stall every other context sharing the device's
+     * primary context (`vmaf --serve`) once per frame. */
+    if (cuda_picture_uploaded_here(fr->ref) && cuda_picture_uploaded_here(fr->dist))
         return 0;
 
     CudaFunctions *const cu_f = vmaf->cuda.state.f;

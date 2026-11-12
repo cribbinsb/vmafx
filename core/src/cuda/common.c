@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "common.h"
+#include "resource_cache.h"
 #include "log.h"
 
 /* NOLINTBEGIN(modernize-use-nullptr): C translation unit. The fork builds C as
@@ -118,6 +119,12 @@ static int primary_ctx_acquire_device(VmafCudaState *cu_state)
     if (arch_err)
         return arch_err;
 
+    /* Wait for the GPU by sleeping, not spinning: a scoring run waits for
+     * every frame's kernels, and a spinning wait burns a host core per run
+     * for the whole GPU time (several runs per device are the norm). An
+     * already active primary context keeps its owner's flags, so a refusal
+     * here is harmless and ignored. */
+    (void)cu_state->f->cuDevicePrimaryCtxSetFlags(cu_device, CU_CTX_SCHED_BLOCKING_SYNC);
     res |= cu_state->f->cuDevicePrimaryCtxRetain(&cu_context, cu_device);
     if (res != CUDA_SUCCESS) {
         vmaf_log(VMAF_LOG_LEVEL_ERROR, "failed to initialize CUDA\n");
@@ -282,6 +289,7 @@ static int cuda_state_load_driver(VmafCudaState *c)
         return -ENOSYS;
     }
 
+    vmaf_cuda_resource_cache_install(c->f);
     err = c->f->cuInit(0);
     if (err) {
         vmaf_log(VMAF_LOG_LEVEL_ERROR,

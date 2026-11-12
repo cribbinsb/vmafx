@@ -1576,6 +1576,7 @@ if is_cuda_enabled
         cuda_dir + 'common.c',
         cuda_dir + 'dispatch_strategy.c',
         cuda_dir + 'drain_batch.c',
+        cuda_dir + 'resource_cache.c',
         cuda_dir + 'picture_cuda.c',
     ]
     gencode = []
