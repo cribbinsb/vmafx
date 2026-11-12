@@ -63,6 +63,9 @@
 #include "compat/path_utf8.h"
 #include "spinner.h"
 #include "vidinput.h"
+#ifndef _WIN32
+#include "vmaf_serve.h"
+#endif
 
 #include "libvmaf/picture.h"
 #include "libvmaf/libvmaf.h"
@@ -2442,7 +2445,18 @@ namespace
 [[nodiscard]] int vmaf_cli_run(int argc, char *argv[], int istty)
 {
     CliRunState state = {};
-    cli_parse(argc, argv, &state.c);
+    {
+        /* getopt is process-global: `--serve` runs jobs on several threads. */
+        static std::mutex parse_mutex;
+        const std::lock_guard<std::mutex> lock(parse_mutex);
+        cli_parse_reset();
+#ifdef __GLIBC__
+        /* Full re-initialisation: glibc's getopt otherwise resumes inside
+         * the previous run's last argument, a string `--serve` has freed. */
+        optind = 0;
+#endif
+        cli_parse(argc, argv, &state.c);
+    }
     state.argc = argc;
     state.argv = argv;
     CliRunGuard guard(&state);
@@ -2494,8 +2508,37 @@ int wmain(int argc, wchar_t *argv[])
     return result;
 }
 #else
+namespace
+{
+int serve_job(int argc, char *argv[])
+{
+    return vmaf_cli_run(argc, argv, 0);
+}
+
+#ifdef HAVE_CUDA
+/* The server's own reference to the device's primary context. Without it
+ * the context, and with it every buffer of the CUDA allocation cache, is
+ * destroyed whenever no job is running, and the next job pays the context
+ * start-up again. Released by process exit. */
+VmafCudaState *serve_cuda_state = nullptr;
+#endif
+
+void serve_start()
+{
+#ifdef HAVE_CUDA
+    const VmafCudaConfiguration cfg = {};
+    if (vmaf_cuda_state_init(&serve_cuda_state, cfg))
+        (void)fprintf(stderr, "vmaf --serve: no CUDA context; each job creates its own\n");
+#endif
+}
+} // namespace
+
 int main(int argc, char *argv[])
 {
+    if (argc > 1 && std::string_view{argv[1]} == "--serve")
+        return vmaf_serve_main(argc, argv, serve_job, serve_start);
+    if (argc > 1 && std::string_view{argv[1]} == "--via-server")
+        return vmaf_serve_client_main(argc, argv);
     return vmaf_cli_main(argc, argv);
 }
 #endif
