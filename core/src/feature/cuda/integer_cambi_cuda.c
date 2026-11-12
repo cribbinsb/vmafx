@@ -608,6 +608,19 @@ static int cambi_upload_tables(CambiStateCuda *s)
     return err;
 }
 
+/* The tables, then a wait until they are on the device. cuMemcpyHtoD from
+ * pageable memory may return before its DMA has landed, and it runs on the
+ * legacy stream, which the library's non-blocking streams do not wait for:
+ * frame 0 must never read a table still in flight. */
+static int cambi_upload_tables_and_wait(CambiStateCuda *s)
+{
+    const int err = cambi_upload_tables(s);
+    if (err)
+        return err;
+    CHECK_CUDA_RETURN(s->cu_state->f, cuStreamSynchronize(NULL));
+    return 0;
+}
+
 static int cambi_init_device(VmafFeatureExtractor *fex, CambiStateCuda *s)
 {
     int sms = 0;
@@ -624,7 +637,7 @@ static int cambi_init_device(VmafFeatureExtractor *fex, CambiStateCuda *s)
     if (!err)
         err = cambi_allocate(s);
     if (!err)
-        err = cambi_in_context(s, cambi_upload_tables);
+        err = cambi_in_context(s, cambi_upload_tables_and_wait);
     return err;
 }
 

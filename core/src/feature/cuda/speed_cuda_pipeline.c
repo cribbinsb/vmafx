@@ -251,6 +251,18 @@ static int speed_upload_lanczos(SpeedCudaPipeline *p)
     return err;
 }
 
+/* Wait until the tables above are on the device. cuMemcpyHtoD from pageable
+ * memory may return before its DMA has landed, and it runs on the legacy
+ * stream, which the library's non-blocking streams do not wait for: without
+ * this wait, frame 0's kernels could read zero taps and score every channel
+ * singular (speed_chroma 0 on frame 0 in some runs, its true value in
+ * others). */
+static int speed_finish_uploads(SpeedCudaPipeline *p)
+{
+    CHECK_CUDA_RETURN(p->cu_state->f, cuStreamSynchronize(NULL));
+    return 0;
+}
+
 static int speed_allocate(SpeedCudaPipeline *p)
 {
     for (int id = 0; id < SPEED_BUF_COUNT; id++) {
@@ -313,6 +325,8 @@ int speed_cuda_pipeline_open(SpeedCudaPipeline **out, VmafCudaState *cu_state,
         err = speed_in_context(p, speed_upload_taps);
     if (!err)
         err = speed_in_context(p, speed_upload_lanczos);
+    if (!err)
+        err = speed_in_context(p, speed_finish_uploads);
     return err;
 }
 
