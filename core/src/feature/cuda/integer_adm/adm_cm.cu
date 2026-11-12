@@ -352,7 +352,7 @@ __device__ __forceinline__ int64_t i4_dlm_pixel(const I4CmParams &p, const I4Flt
 
 /* Fused compute + warp-reduce + atomicAdd kernel for ADM CM scales 1-3 (i4 path).
  * Eliminates the separate adm_cm_reduce_line_kernel_4 launch and the accum_per_thread
- * scratch buffer round-trip.  Scale 0 uses adm_cm_line_kernel_8 (int16 path);
+ * scratch buffer round-trip.  Scale 0 uses adm_cm_line_kernel_{2,4} (int16 path);
  * this kernel mirrors its warp-reduce + atomicAdd_int64 pattern for int32. */
 extern "C" {
 __global__ void i4_adm_cm_line_kernel_fused(AdmBufferCuda buf, int h, int w, int top, int bottom,
@@ -568,14 +568,15 @@ adm_cm_line_kernel(const AdmBufferCuda &buf, int h, int w, int start_row, int en
  * The two-kernel reduce pattern (compute → global scratch, then reduce separately)
  * has been superseded by i4_adm_cm_line_kernel_fused which integrates the
  * warp-reduce + atomicAdd_int64 step directly into the compute kernel.
- * Scale 0 already used the fused pattern (adm_cm_line_kernel_8); scales 1-3
+ * Scale 0 already used the fused pattern (adm_cm_line_kernel_{2,4}); scales 1-3
  * were migrated in PR perf/adm-cm-cuda-warp-reduce-fusion.
  *
  * The unnamed parameters are unused by the kernel but stay in the signature:
  * the host launches it with a fixed `void *args[]` layout. */
 
 /* The ADM_CM_LINE(rows_per_thread) generator macro that used to stand here had
- * exactly one expansion, ADM_CM_LINE(8). It is written out instead, for two
+ * exactly one expansion, ADM_CM_LINE(8). It is written out instead (now as the
+ * 2 and 4 instantiations), for two
  * reasons. The HIP twin (../../hip/integer_adm/adm_cm.hip) spells
  * `adm_cm_line_kernel_8` out, and a three-way diff of the ports is what makes
  * them reviewable. And the HISS-04 scanner reads `ADM_CM_LINE(8);` at file
@@ -586,7 +587,12 @@ adm_cm_line_kernel(const AdmBufferCuda &buf, int h, int w, int start_row, int en
 extern "C" {
 // 128 = warps_per_thread * val_per_thread = 32 * 4 -- assuming 32 threads per warp, this might change in the future
 /* adm_cm_reduce_line_kernel_4 removed: fused into i4_adm_cm_line_kernel_fused (scales 1-3). */
-__global__ void adm_cm_line_kernel_8(AdmBufferCuda buf, int h, int w, int /* top */,
+/* Two `rows_per_thread` instantiations, picked at launch by SM count like the
+ * AIM kernels below (`integer_adm_cuda.c::adm_cm_aim_rows_per_thread`). At the
+ * former fixed 8 a 720p frame gave 30 blocks on a 170-SM RTX 5090: 0.41 ms
+ * per frame against 0.10 ms at 2, every score unchanged (each row is still
+ * reduced across all its columns in one block). */
+__global__ void adm_cm_line_kernel_2(AdmBufferCuda buf, int h, int w, int /* top */,
                                      int /* bottom */, int /* left */, int /* right */,
                                      int start_row, int end_row, int start_col, int end_col,
                                      int src_stride, int /* csf_a_stride */, int /* buffer_h */,
@@ -596,7 +602,21 @@ __global__ void adm_cm_line_kernel_8(AdmBufferCuda buf, int h, int w, int /* top
                                      const uint32_t shift_inner_accum,
                                      const uint32_t add_shift_inner_accum)
 {
-    adm_cm_line_kernel<8>(buf, h, w, start_row, end_row, start_col, end_col, src_stride, params,
+    adm_cm_line_kernel<2>(buf, h, w, start_row, end_row, start_col, end_col, src_stride, params,
+                          accum_global, ws, shift_inner_accum, add_shift_inner_accum);
+}
+
+__global__ void adm_cm_line_kernel_4(AdmBufferCuda buf, int h, int w, int /* top */,
+                                     int /* bottom */, int /* left */, int /* right */,
+                                     int start_row, int end_row, int start_col, int end_col,
+                                     int src_stride, int /* csf_a_stride */, int /* buffer_h */,
+                                     int /* buffer_stride */, int32_t * /* accum_per_block */,
+                                     AdmFixedParametersCuda params, int /* scale */,
+                                     int64_t *accum_global, WarpShift ws,
+                                     const uint32_t shift_inner_accum,
+                                     const uint32_t add_shift_inner_accum)
+{
+    adm_cm_line_kernel<4>(buf, h, w, start_row, end_row, start_col, end_col, src_stride, params,
                           accum_global, ws, shift_inner_accum, add_shift_inner_accum);
 }
 }

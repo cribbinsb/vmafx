@@ -114,7 +114,7 @@ typedef struct AdmStateCuda {
         func_adm_csf_den_scale_row_kernel, func_adm_csf_den_s123_row_kernel,
         // adm_cm kernel
         /* func_adm_cm_reduce_line_kernel_4 removed: fused into i4_adm_cm_line_kernel_fused. */
-        func_adm_cm_line_kernel_8, func_i4_adm_cm_line_kernel_fused,
+        func_adm_cm_line_kernel_2, func_adm_cm_line_kernel_4, func_i4_adm_cm_line_kernel_fused,
         /* AIM CM kernels (ADR-0746). Two `rows_per_thread` instantiations;
          * `adm_cm_aim_line` picks between them per launch (ADR-1226). */
         func_adm_cm_aim_line_kernel_2, func_adm_cm_aim_line_kernel_4,
@@ -526,6 +526,8 @@ static WarpShift adm_cm_warp_shift_scale0(int w)
     return ws;
 }
 
+static int adm_cm_aim_rows_per_thread(const AdmStateCuda *s, int buffer_h, int blocky);
+
 static int adm_cm_device(AdmStateCuda *s, AdmBufferCuda *buf, int w, int h, int src_stride,
                          int csf_a_stride, AdmFixedParametersCuda *p, CudaFunctions *cu_f,
                          CUstream c_stream)
@@ -544,9 +546,12 @@ static int adm_cm_device(AdmStateCuda *s, AdmBufferCuda *buf, int w, int h, int 
 
     // fused
     {
-        const int rows_per_thread = 8;
         const int BLOCKX = 32;
         const int BLOCKY = 4;
+        /* Filled like the AIM launch: see adm_cm_aim_rows_per_thread. */
+        const int rows_per_thread = adm_cm_aim_rows_per_thread(s, buffer_h, BLOCKY);
+        CUfunction line_kernel = (rows_per_thread == 4) ? s->func_adm_cm_line_kernel_4 :
+                                                          s->func_adm_cm_line_kernel_2;
         /* The kernel's accum_per_block parameter is unused. */
         CUdeviceptr no_accum = 0;
 
@@ -573,7 +578,7 @@ static int adm_cm_device(AdmStateCuda *s, AdmBufferCuda *buf, int w, int h, int 
                         &shift_inner_accum,
                         &add_shift_inner_accum};
 
-        CHECK_CUDA_RETURN(cu_f, cuLaunchKernel(s->func_adm_cm_line_kernel_8, 1,
+        CHECK_CUDA_RETURN(cu_f, cuLaunchKernel(line_kernel, 1,
                                                DIV_ROUND_UP(buffer_h, BLOCKY * rows_per_thread), 3,
                                                BLOCKX, BLOCKY, 1, 0, c_stream, args, NULL));
     }
@@ -1516,8 +1521,10 @@ static int adm_cuda_get_csf_functions(CudaFunctions *cu_f, AdmStateCuda *s)
 static int adm_cuda_get_cm_functions(CudaFunctions *cu_f, AdmStateCuda *s)
 {
     /* adm_cm_reduce_line_kernel_4 removed: fused into i4_adm_cm_line_kernel_fused. */
-    CHECK_CUDA_RETURN(cu_f, cuModuleGetFunction(&s->func_adm_cm_line_kernel_8, s->adm_cm_module,
-                                                "adm_cm_line_kernel_8"));
+    CHECK_CUDA_RETURN(cu_f, cuModuleGetFunction(&s->func_adm_cm_line_kernel_2, s->adm_cm_module,
+                                                "adm_cm_line_kernel_2"));
+    CHECK_CUDA_RETURN(cu_f, cuModuleGetFunction(&s->func_adm_cm_line_kernel_4, s->adm_cm_module,
+                                                "adm_cm_line_kernel_4"));
     CHECK_CUDA_RETURN(cu_f, cuModuleGetFunction(&s->func_i4_adm_cm_line_kernel_fused,
                                                 s->adm_cm_module, "i4_adm_cm_line_kernel_fused"));
     /* AIM CM kernel function pointers (ADR-0746). */
