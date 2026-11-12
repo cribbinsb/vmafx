@@ -30,11 +30,15 @@
  *       raster position (l and c as doubles, s as the float it is).
  *       Includes the σ² ≥ 0 clamp before sqrt.
  *
- *  Nothing is reduced on the device. iqa_ssim() adds every window's l, c
- *  and s into one double each, left to right and top to bottom, and a sum of
- *  doubles is its order: the host reads the three planes of a scale back and
- *  adds them in index order (integer_ms_ssim_cuda.c::ms_ssim_scale_sums(),
- *  ADR-1465), then applies the Wang weights for the final product combine.
+ *    4. ms_ssim_reduce_terms / ms_ssim_reduce_partials — every scale's
+ *       l, c and s sums, in a fixed order (ms_ssim_reduce.h).
+ *
+ *  iqa_ssim() adds every window's l, c and s into one double each, left to
+ *  right and top to bottom. Here the same terms are added on the device in
+ *  one fixed order (contiguous block ranges, fixed thread strides, a fixed
+ *  tree): the same result on every run, within double rounding of the
+ *  raster-order sum. The host reads back the 15 sums and applies the Wang
+ *  weights for the final product combine.
  *
  *  Numerical contract (ADR-1403). Each kernel reproduces its CPU reference
  *  operation for operation and type for type, and the fatbin builds with
@@ -47,10 +51,10 @@
  *    - l / c / s: ssim_variance_scalar() and
  *      ssim_accumulate_default_scalar() (iqa/ssim_tools.c), with their mixed
  *      fp32 / fp64 operands, and the square root as __fsqrt_rn().
- *    - frame sums: the terms are stored, not reduced, and the host adds
- *      them in iqa_ssim()'s raster order (ADR-1465). A per-block sum of the
- *      same terms rounded a per-scale mean to the neighbouring float on rare
- *      frames (T-CUDA-FLOAT-MS-SSIM-FRAME-SUM-ORDER-2026-10-02).
+ *    - frame sums: a fixed-order device sum of the stored terms. Against
+ *      iqa_ssim()'s raster order it can round a per-scale mean to the
+ *      neighbouring float on rare frames (~1e-8 on the score;
+ *      T-CUDA-FLOAT-MS-SSIM-FRAME-SUM-ORDER-2026-10-02), never run to run.
  *  What is left of ADR-1403's caveat is the 48-bit window sums. Measured on
  *  an RTX 4090: every frame of the Netflix 576x324 pair, both 1080p
  *  checkerboard pairs and BBB 3840x2160 is bit-identical to the CPU
@@ -58,6 +62,7 @@
  */
 
 #include "cuda_device_ptr.cuh"
+#include "ms_ssim_reduce.h"
 #include "cuda_helper.cuh"
 #include "cuda/integer_ms_ssim_cuda.h"
 #include "common.h"
@@ -332,9 +337,9 @@ __global__ void ms_ssim_horiz(VmafCudaBuffer ref_in, VmafCudaBuffer cmp_in, Vmaf
  *
  * ms_vertical_stats() and ms_lcs_terms() hold the reference's arithmetic.
  * `l_terms` and `c_terms` hold w_final * h_final doubles, `s_terms` as many
- * floats: s is an fp32 quotient the reference widens when it adds it, and the
- * host widens it the same way. Nothing is reduced here; the host adds each
- * plane in index order, which is iqa_ssim()'s. c1..c3 arrive as doubles
+ * floats: s is an fp32 quotient the reference widens when it adds it, and
+ * ms_ssim_reduce_terms widens it the same way. Nothing is reduced here.
+ * c1..c3 arrive as doubles
  * holding the reference's fp32 constants exactly. */
 __global__ void ms_ssim_vert_lcs(VmafCudaBuffer h_ref_mu_buf, VmafCudaBuffer h_cmp_mu_buf,
                                  VmafCudaBuffer h_ref_sq_buf, VmafCudaBuffer h_cmp_sq_buf,
@@ -361,6 +366,67 @@ __global__ void ms_ssim_vert_lcs(VmafCudaBuffer h_ref_mu_buf, VmafCudaBuffer h_c
     VMAF_CUDA_DPTR(double, c_terms.data)[window] = terms.c;
     /* Exact: terms.s is the fp32 quotient, widened. */
     VMAF_CUDA_DPTR(float, s_terms.data)[window] = (float)terms.s;
+}
+
+/* Fixed-order tree sum of `blockDim.x` (a power of two) doubles in `shared`,
+ * leaving the total in shared[0]. */
+__device__ static void ms_block_tree_sum(double *shared)
+{
+    for (unsigned half = blockDim.x / 2u; half > 0u; half /= 2u) {
+        __syncthreads();
+        if (threadIdx.x < half)
+            shared[threadIdx.x] += shared[threadIdx.x + half];
+    }
+    __syncthreads();
+}
+
+/* First pass of the on-device term sums (ms_ssim_reduce.h): block
+ * (b, scale) adds windows [b * chunk, (b + 1) * chunk) of every term plane of
+ * that scale, thread t the windows t, t + blockDim.x, ... of the range, and
+ * writes partials[(scale * 3 + term) * gridDim.x + b]. */
+__global__ void ms_ssim_reduce_terms(MsSsimReduceArgs args, double *partials)
+{
+    __shared__ double shared[MS_SSIM_REDUCE_TERMS][MS_SSIM_REDUCE_THREADS];
+    const unsigned scale = blockIdx.y;
+    const uint64_t n = args.windows[scale];
+    const uint64_t chunk = (n + gridDim.x - 1u) / gridDim.x;
+    const uint64_t begin = (uint64_t)blockIdx.x * chunk;
+    const uint64_t end = begin + chunk < n ? begin + chunk : n;
+    const double *l = (const double *)args.l_terms[scale];
+    const double *c = (const double *)args.c_terms[scale];
+    const float *st = (const float *)args.s_terms[scale];
+    double sum_l = 0.0;
+    double sum_c = 0.0;
+    double sum_s = 0.0;
+    for (uint64_t j = begin + threadIdx.x; j < end; j += blockDim.x) {
+        sum_l += l[j];
+        sum_c += c[j];
+        sum_s += (double)st[j];
+    }
+    shared[0][threadIdx.x] = sum_l;
+    shared[1][threadIdx.x] = sum_c;
+    shared[2][threadIdx.x] = sum_s;
+    for (unsigned term = 0u; term < MS_SSIM_REDUCE_TERMS; term++) {
+        ms_block_tree_sum(shared[term]);
+        if (threadIdx.x == 0u)
+            partials[(scale * MS_SSIM_REDUCE_TERMS + term) * gridDim.x + blockIdx.x] =
+                shared[term][0];
+    }
+}
+
+/* Second pass: block `row` (one per scale and term) adds the `n_partials`
+ * partial sums of its row with the same fixed tree into sums[row]. */
+__global__ void ms_ssim_reduce_partials(const double *partials, unsigned n_partials, double *sums)
+{
+    __shared__ double shared[MS_SSIM_REDUCE_THREADS];
+    const unsigned row = blockIdx.x;
+    double sum = 0.0;
+    for (unsigned j = threadIdx.x; j < n_partials; j += blockDim.x)
+        sum += partials[row * n_partials + j];
+    shared[threadIdx.x] = sum;
+    ms_block_tree_sum(shared);
+    if (threadIdx.x == 0u)
+        sums[row] = shared[0];
 }
 
 } /* extern "C" */
