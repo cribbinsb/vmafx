@@ -79,9 +79,13 @@
 /* c-values chunking (integer_cambi_sycl.cpp cvals_chunks()): enough column
  * threads to fill the device, row chunks of at least CAMBI_CUDA_MIN_CHUNK_ROWS
  * rows, and at most CAMBI_CUDA_HIST_BUDGET bytes of per-chunk histograms. */
-#define CAMBI_CUDA_ITEMS_PER_SM 512u
+/* 2048 items per SM and 8-row chunks: at 720p on a 170-SM RTX 5090 the
+ * c-values pass took 0.73 ms per frame at 512 / 32 and 0.36 ms here (the
+ * extra window priming is cheaper than the idle SMs); the counts are exact
+ * either way. */
+#define CAMBI_CUDA_ITEMS_PER_SM 2048u
 #define CAMBI_CUDA_FALLBACK_SMS 32
-#define CAMBI_CUDA_MIN_CHUNK_ROWS 32u
+#define CAMBI_CUDA_MIN_CHUNK_ROWS 8u
 #define CAMBI_CUDA_HIST_BUDGET ((size_t)64u << 20u)
 /* Pooling blocks: a block of a 7680 x 7680 frame holds under 2^17 elements,
  * so its fixed-point partial sum (each term < 2^38) stays below 2^55. */
