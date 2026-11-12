@@ -15,8 +15,9 @@
  *  destroyed resource is kept and handed to the next request of the same
  *  kind and shape; a module is loaded once and shared (the kernels' modules
  *  hold no state a run writes: no cuModuleGetGlobal user). The driver is
- *  only called on a miss. What is kept is bounded by the peak of
- *  concurrently live resources and released when the process exits.
+ *  only called on a miss. Live resources are bounded by the runs in
+ *  flight; unused device and pinned buffers by 1 GiB each (past that, all
+ *  unused ones go back to the driver, e.g. after a change of geometry).
  *
  *  Opt-in: active when VMAFX_CUDA_RESOURCE_CACHE=1 is in the environment
  *  when the first CUDA state is created. vmaf_close() then synchronises the

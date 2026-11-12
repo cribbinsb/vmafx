@@ -8,7 +8,9 @@
  * is listening, and exits with the job's status. Every job runs on its own
  * thread of that one process, so all jobs share one CUDA context: their
  * kernels run concurrently instead of time-slicing between per-process
- * contexts, and the context start-up is paid once.
+ * contexts, and the context start-up is paid once. A server publishes its
+ * state in /tmp/vmaf-serve-NAME.status (JSON) and logs to
+ * /tmp/vmaf-serve-NAME.log.
  */
 #ifndef VMAF_SERVE_H_
 #define VMAF_SERVE_H_
@@ -24,7 +26,23 @@ typedef void (*VmafServeStartFn)(void);
 int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job, VmafServeStartFn start);
 
 /* argv: {prog, "--via-server", NAME, args...}; paths in args must be absolute
- * and the distorted (or reference) input may be /dev/stdin. */
+ * and the distorted (or reference) input may be /dev/stdin. Exits with the
+ * run's status, or one of the VMAF_SERVE_STATUS_* codes. */
 int vmaf_serve_client_main(int argc, char *argv[]);
+
+/* argv: {prog, "--drain-server", NAME}: the server finishes its running
+ * jobs, refuses new ones (VMAF_SERVE_STATUS_RETIRED) and then keeps only
+ * its name, with no GPU memory, for a few hours. Exits 1 if no server
+ * listens on NAME. */
+int vmaf_serve_drain_main(int argc, char *argv[]);
+
+/* argv: {prog, "--serve-retired", NAME, LISTEN_FD}: a drained server's last
+ * form (it re-executes itself into it). */
+int vmaf_serve_retired_main(int argc, char *argv[]);
+
+/* The run was refused: its server was drained (a newer build is in use). */
+#define VMAF_SERVE_STATUS_RETIRED 86
+/* The run never started: the GPU had no free memory for it in time. */
+#define VMAF_SERVE_STATUS_NO_MEMORY 87
 
 #endif /* VMAF_SERVE_H_ */

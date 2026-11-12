@@ -16,6 +16,11 @@
 #define CACHE_INVALID_VALUE ((CUresult)1) /* CUDA_ERROR_INVALID_VALUE */
 #define CACHE_OUT_OF_MEMORY ((CUresult)2) /* CUDA_ERROR_OUT_OF_MEMORY */
 #define CACHE_FIRST_CAPACITY 64
+/* Unused device (or pinned host) bytes the cache keeps before it returns
+ * all of them to the driver. Runs of one geometry reuse their buffers; a
+ * server that scores many geometries would otherwise keep every
+ * geometry's set for good (several GB per server). */
+#define CACHE_FREE_LIMIT ((size_t)1 << 30)
 
 typedef enum ResourceKind {
     KIND_DEVICE,       /* cuMemAlloc: key bytes */
@@ -140,6 +145,8 @@ static bool in_class(ResourceKind kind, DestroyClass cls)
  * for a second destroy of a cached resource (some unwinding paths do so and
  * ignore the driver's error; passing it on would release what the cache
  * hands out), or `unknown` for a resource the cache never saw. */
+static void trim(bool host);
+
 static CUresult give_back(DestroyClass cls, uintptr_t handle, bool *unknown)
 {
     CUresult res = CACHE_INVALID_VALUE;
@@ -154,10 +161,57 @@ static CUresult give_back(DestroyClass cls, uintptr_t handle, bool *unknown)
             e->users--;
             res = CUDA_SUCCESS;
         }
+        if (cls == DESTROY_DEVICE || cls == DESTROY_HOST)
+            trim(cls == DESTROY_HOST);
         break;
     }
     pthread_mutex_unlock(&cache_lock);
     return res;
+}
+
+/* Bytes an entry holds (0 for streams, events and modules). */
+static size_t entry_bytes(const ResourceEntry *e)
+{
+    switch (e->key.kind) {
+    case KIND_DEVICE:
+    case KIND_HOST:
+        return (size_t)e->key.a;
+    case KIND_DEVICE_PITCH:
+        return e->pitch * e->key.b;
+    default:
+        return 0;
+    }
+}
+
+/* When the unused buffers of `host` memory (or device memory) pass
+ * CACHE_FREE_LIMIT, return every unused one of them to the driver. Lock
+ * held. A buffer is unused only after its context synchronised
+ * (vmaf_close), so freeing it is safe. */
+static void trim(bool host)
+{
+    size_t unused = 0;
+    for (size_t i = 0; i < n_entries; i++) {
+        const ResourceEntry *e = &entries[i];
+        if (e->users == 0 && (e->key.kind == KIND_HOST) == host)
+            unused += entry_bytes(e);
+    }
+    if (unused <= CACHE_FREE_LIMIT)
+        return;
+    size_t kept = 0;
+    for (size_t i = 0; i < n_entries; i++) {
+        ResourceEntry *e = &entries[i];
+        const bool buffer = e->key.kind == KIND_DEVICE || e->key.kind == KIND_DEVICE_PITCH ||
+                            e->key.kind == KIND_HOST;
+        if (buffer && e->users == 0 && (e->key.kind == KIND_HOST) == host) {
+            if (host)
+                (void)real.mem_free_host((void *)e->handle);
+            else
+                (void)real.mem_free((CUdeviceptr)e->handle);
+            continue;
+        }
+        entries[kept++] = *e;
+    }
+    n_entries = kept;
 }
 
 /* ---- Creation ------------------------------------------------------------ */
