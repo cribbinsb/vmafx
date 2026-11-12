@@ -436,6 +436,15 @@ namespace
     if (ret < 1)
         return finish_unread_picture(pic, ret);
 #else
+    /* Raw .yuv at the picture's depth reads straight into the picture (one
+     * copy instead of two: a frame's copy cost ~1 ms of host time per input
+     * at 720p, the largest host cost of a GPU run). */
+    if (vid->vtbl == &YUV_INPUT_VTBL && info.depth == depth) {
+        ret = video_input_fetch_into_vmaf_picture(vid, pic);
+        if (ret < 1)
+            return finish_unread_picture(pic, ret);
+        return 0;
+    }
     video_input_ycbcr ycbcr;
     ret = video_input_fetch_frame(vid, ycbcr, nullptr);
     if (ret < 1)
