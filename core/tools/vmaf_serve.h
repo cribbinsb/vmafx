@@ -32,11 +32,22 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job, VmafServeStartFn
  * status, or one of the VMAF_SERVE_STATUS_* codes. */
 int vmaf_serve_client_main(int argc, char *argv[]);
 
-/* argv: {prog, "--drain-server", NAME}: the server finishes its running
- * jobs, refuses new ones (VMAF_SERVE_STATUS_RETIRED) and then keeps only
- * its name, with no GPU memory, for a few hours. Exits 1 if no server
- * listens on NAME. */
+/* The server protocol's generation: the number of the nanocodec VMAFx patch
+ * that last changed it. Drains are one way: a server honours
+ * `--drain-server` only from a build of a strictly higher generation, so an
+ * older tree can never retire a newer pool. Servers publish it in their
+ * status file. */
+#define VMAF_SERVE_GENERATION 10
+
+/* argv: {prog, "--drain-server", NAME}: if this build's generation is newer
+ * than the server's, the server finishes its running jobs, refuses new ones
+ * (VMAF_SERVE_STATUS_RETIRED) and then keeps only its name, with no GPU
+ * memory, for a few hours; otherwise it ignores the request. Exits 1 if no
+ * server listens on NAME. */
 int vmaf_serve_drain_main(int argc, char *argv[]);
+
+/* `vmaf --serve-generation`: prints VMAF_SERVE_GENERATION. */
+int vmaf_serve_generation_main(void);
 
 /* argv: {prog, "--serve-retired", NAME, LISTEN_FD}: a drained server's last
  * form (it re-executes itself into it). */

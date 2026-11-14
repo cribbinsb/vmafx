@@ -10,8 +10,11 @@
  *                     "vmaf-serve-input:K" stands for the K-th of them.
  *   server -> client: int32 messages: MESSAGE_HEARTBEAT while the run waits
  *                     or makes progress, then its exit status (>= 0).
- *   A header with argc 0 is a control request: the second word is its code
- *   (1: drain), with no reply.
+ *   A header with argc 0 is a control request: the second word is its code,
+ *   with no reply. 1: drain, followed by the sender's uint32 generation
+ *   (VMAF_SERVE_GENERATION). Builds before generations send no generation
+ *   (their drain is ignored) and ignore it themselves (so a newer build's
+ *   drain still retires them).
  * An abstract name needs no file and disappears with the server.
  *
  * Why the inputs travel as descriptors and through a relay (2026-11-14): the
@@ -24,6 +27,11 @@
  * relays each one into a pipe of its own that the scorer reads. The relay
  * sees every byte, so it can tell a dead client or a stalled run, and end the
  * scorer's input to free the slot.
+ *
+ * Why drains carry a generation (2026-11-14): a process of an older nceval
+ * tree drained the newer pool (any build other than its own counted as
+ * "other"), so every job of the current tree failed as retired. A server now
+ * honours a drain only from a strictly newer generation: draining is one way.
  */
 #include "vmaf_serve.h"
 
@@ -75,7 +83,9 @@ constexpr int MEMORY_POLL_MS = 250;
 /* How long a retired server keeps its name (and refuses jobs). */
 constexpr int RETIRED_SECONDS = 6 * 3600;
 /* Control request codes (a header with argc 0). */
+/* Followed by the sender's generation; honoured only from a newer one. */
 constexpr uint32_t CONTROL_DRAIN = 1;
+constexpr uint32_t GENERATION = VMAF_SERVE_GENERATION;
 constexpr int32_t STATUS_RETIRED = VMAF_SERVE_STATUS_RETIRED;
 constexpr int32_t STATUS_NO_MEMORY = VMAF_SERVE_STATUS_NO_MEMORY;
 constexpr int32_t STATUS_STALLED = VMAF_SERVE_STATUS_STALLED;
@@ -182,7 +192,28 @@ struct Job {
 };
 
 /* What a connection asked for. */
-enum class Request { Job, Drain, Invalid };
+enum class Request { Job, Drain, RefusedDrain, Invalid };
+
+/* A control request's body. Drains are one way: only a newer generation
+ * may retire this server. */
+Request receive_control(int conn, uint32_t code)
+{
+    if (code != CONTROL_DRAIN)
+        return Request::Invalid;
+    uint32_t generation = 0;
+    if (!read_all(conn, &generation, sizeof(generation))) {
+        (void)std::fprintf(stderr, "vmaf --serve: ignored a drain from a build without a "
+                                   "generation (older than generation %u)\n",
+                           GENERATION);
+        return Request::RefusedDrain;
+    }
+    if (generation > GENERATION)
+        return Request::Drain;
+    (void)std::fprintf(stderr, "vmaf --serve: refused a drain from generation %u (ours: %u); "
+                               "only a newer build may drain this one\n",
+                       generation, GENERATION);
+    return Request::RefusedDrain;
+}
 
 /* Header plus the passed descriptors. A header with argc 0 is a control
  * request whose code is in the second word. */
@@ -212,7 +243,7 @@ Request receive_request(int conn, Job *job)
     const uint32_t argc = header[0];
     const uint32_t bytes = header[1];
     if (argc == 0)
-        return bytes == CONTROL_DRAIN ? Request::Drain : Request::Invalid;
+        return receive_control(conn, bytes);
     if (argc > MAX_ARGC || bytes > MAX_ARGV_BYTES)
         return Request::Invalid;
     std::string blob(bytes, '\0');
@@ -419,10 +450,10 @@ class ServerState {
                            "{\"name\": \"%s\", \"pid\": %d, \"tool\": \"%s\", \"state\": \"%s\", "
                            "\"running\": %d, \"waiting\": %d, \"waiting_for_memory\": %d, "
                            "\"max_jobs\": %d, \"done\": %ld, \"failed\": %ld, \"stalled\": %ld, "
-                           "\"started\": %ld, \"idle_since\": %ld}\n",
+                           "\"started\": %ld, \"idle_since\": %ld, \"generation\": %u}\n",
                            name_.c_str(), (int)getpid(), self, draining_ ? "draining" : "serving",
                            running_, waiting_, memory_waits_, max_jobs_, done_, failed_, stalled_,
-                           (long)started_, running_ ? 0L : (long)idle_since_);
+                           (long)started_, running_ ? 0L : (long)idle_since_, GENERATION);
         (void)std::fclose(f);
         (void)std::rename(tmp.c_str(), path.c_str());
     }
@@ -692,8 +723,9 @@ int serve_retired(const char *name, int listener)
     const auto until = Clock::now() + std::chrono::seconds(RETIRED_SECONDS);
     const std::string status = server_status_path(name);
     if (FILE *f = std::fopen(status.c_str(), "w")) {
-        (void)std::fprintf(f, "{\"name\": \"%s\", \"pid\": %d, \"state\": \"retired\"}\n", name,
-                           (int)getpid());
+        (void)std::fprintf(f, "{\"name\": \"%s\", \"pid\": %d, \"state\": \"retired\", "
+                           "\"generation\": %u}\n",
+                           name, (int)getpid(), GENERATION);
         (void)std::fclose(f);
     }
     while (Clock::now() < until) {
@@ -1015,6 +1047,12 @@ int vmaf_serve_client_main(int argc, char *argv[])
     return status;
 }
 
+int vmaf_serve_generation_main()
+{
+    (void)std::printf("%u\n", GENERATION);
+    return EXIT_SUCCESS;
+}
+
 int vmaf_serve_drain_main(int argc, char *argv[])
 {
     if (argc < 3) {
@@ -1024,8 +1062,8 @@ int vmaf_serve_drain_main(int argc, char *argv[])
     const int conn = connect_server(argv[2]);
     if (conn < 0)
         return EXIT_FAILURE; /* no such server */
-    const uint32_t header[2] = {0, CONTROL_DRAIN};
-    const bool sent = write_all(conn, header, sizeof(header));
+    const uint32_t request[3] = {0, CONTROL_DRAIN, GENERATION};
+    const bool sent = write_all(conn, request, sizeof(request));
     close(conn);
     return sent ? EXIT_SUCCESS : EXIT_FAILURE;
 }

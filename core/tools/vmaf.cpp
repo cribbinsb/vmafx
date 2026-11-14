@@ -2550,6 +2550,8 @@ int main(int argc, char *argv[])
         return vmaf_serve_client_main(argc, argv);
     if (argc > 1 && std::string_view{argv[1]} == "--drain-server")
         return vmaf_serve_drain_main(argc, argv);
+    if (argc > 1 && std::string_view{argv[1]} == "--serve-generation")
+        return vmaf_serve_generation_main();
     if (argc > 1 && std::string_view{argv[1]} == "--serve-retired")
         return vmaf_serve_retired_main(argc, argv);
     return vmaf_cli_main(argc, argv);
