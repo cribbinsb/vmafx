@@ -26,8 +26,10 @@ typedef void (*VmafServeStartFn)(void);
 int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job, VmafServeStartFn start);
 
 /* argv: {prog, "--via-server", NAME, args...}; paths in args must be absolute
- * and the distorted (or reference) input may be /dev/stdin. Exits with the
- * run's status, or one of the VMAF_SERVE_STATUS_* codes. */
+ * and the distorted (or reference) input may be /dev/stdin. The client opens
+ * /dev/stdin and every argument naming a FIFO itself and passes them as
+ * descriptors: the server never opens a FIFO by path. Exits with the run's
+ * status, or one of the VMAF_SERVE_STATUS_* codes. */
 int vmaf_serve_client_main(int argc, char *argv[]);
 
 /* argv: {prog, "--drain-server", NAME}: the server finishes its running
@@ -44,5 +46,8 @@ int vmaf_serve_retired_main(int argc, char *argv[]);
 #define VMAF_SERVE_STATUS_RETIRED 86
 /* The run never started: the GPU had no free memory for it in time. */
 #define VMAF_SERVE_STATUS_NO_MEMORY 87
+/* The run was abandoned: its inputs moved no byte for too long (server
+ * side), or the client heard nothing from its server for too long. */
+#define VMAF_SERVE_STATUS_STALLED 88
 
 #endif /* VMAF_SERVE_H_ */

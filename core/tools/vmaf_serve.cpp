@@ -5,17 +5,30 @@
  *
  * Wire format on an abstract AF_UNIX stream socket ("\0" + NAME):
  *   client -> server: uint32 argc, uint32 bytes, then `bytes` of argv strings,
- *                     each NUL-terminated; the client's stdin travels as one
- *                     SCM_RIGHTS descriptor on the header message.
- *   server -> client: int32 exit status when the job has finished.
+ *                     each NUL-terminated; the run's input descriptors travel
+ *                     as SCM_RIGHTS on the header message, and argument
+ *                     "vmaf-serve-input:K" stands for the K-th of them.
+ *   server -> client: int32 messages: MESSAGE_HEARTBEAT while the run waits
+ *                     or makes progress, then its exit status (>= 0).
  *   A header with argc 0 is a control request: the second word is its code
  *   (1: drain), with no reply.
- * The server substitutes "/dev/fd/<received fd>" for every "/dev/stdin" in
- * argv. An abstract name needs no file and disappears with the server.
+ * An abstract name needs no file and disappears with the server.
+ *
+ * Why the inputs travel as descriptors and through a relay (2026-11-14): the
+ * server used to open the client's FIFOs by path, on the run's thread. A run
+ * whose client had gone (its point torn down while the run queued) then
+ * blocked for ever in open(), because the FIFO's writer was gone too, and
+ * kept its slot; once every slot of a server was held like that, every
+ * later run queued for ever and the whole pool wedged silently. Now the
+ * client opens its inputs (it lives and dies with its point), and the server
+ * relays each one into a pipe of its own that the scorer reads. The relay
+ * sees every byte, so it can tell a dead client or a stalled run, and end the
+ * scorer's input to free the slot.
  */
 #include "vmaf_serve.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cerrno>
 #include <climits>
@@ -35,13 +48,18 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/eventfd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 namespace
 {
+
+using Clock = std::chrono::steady_clock;
 
 constexpr int DEFAULT_IDLE_SECONDS = 60;
 /* Jobs scored at once; later ones wait for a free slot. A server holds
@@ -60,13 +78,37 @@ constexpr int RETIRED_SECONDS = 6 * 3600;
 constexpr uint32_t CONTROL_DRAIN = 1;
 constexpr int32_t STATUS_RETIRED = VMAF_SERVE_STATUS_RETIRED;
 constexpr int32_t STATUS_NO_MEMORY = VMAF_SERVE_STATUS_NO_MEMORY;
+constexpr int32_t STATUS_STALLED = VMAF_SERVE_STATUS_STALLED;
+/* Server -> client: "still alive", never a status (statuses are >= 0). */
+constexpr int32_t MESSAGE_HEARTBEAT = -1;
 constexpr int CONNECT_RETRY_MS = 20;
 constexpr int SERVER_START_TIMEOUT_MS = 30000;
 constexpr uint32_t MAX_ARGV_BYTES = 1u << 20;
 constexpr uint32_t MAX_ARGC = 4096;
+/* A run has a reference and a distorted input; a few spare. */
+constexpr size_t MAX_INPUTS = 4;
+const std::string INPUT_TOKEN = "vmaf-serve-input:";
 /* Larger than one 8-bit 1080p frame's luma, so a writer of whole frames
  * blocks far less often than with the default 64 KiB pipe. */
 constexpr int INPUT_PIPE_BYTES = 1 << 20;
+/* At most this much per splice(): one pipe's worth. */
+constexpr size_t RELAY_CHUNK_BYTES = INPUT_PIPE_BYTES;
+/* A waiting or progressing run tells its client this often that it lives. */
+constexpr int HEARTBEAT_SECONDS = 5;
+/* A running job whose inputs move no byte for this long is abandoned (status
+ * 88). The longest legitimate gap is the producer's: the encoder's start-up
+ * plus its first frame (lookahead included), or one frame of a slow anchor,
+ * a few seconds at 1080p on a loaded machine. Three minutes is a wide margin
+ * over that and still turns a deadlock into an error within minutes. */
+constexpr int RUN_STALL_SECONDS = 180;
+/* A client that hears nothing (no heartbeat, no status) from its server for
+ * this long gives up (status 88): the server itself is wedged. Longer than
+ * RUN_STALL_SECONDS plus a heartbeat, so a stalled run's own, clearer verdict
+ * from the server arrives first. */
+constexpr int CLIENT_STALL_SECONDS = 240;
+/* A request arrives in one go; a client that stops half-way must not hold
+ * the accept loop. */
+constexpr int REQUEST_TIMEOUT_SECONDS = 5;
 
 /* Where a server publishes its state (`nceval gpu-status`). */
 std::string server_status_path(const char *name)
@@ -124,35 +166,49 @@ bool read_all(int fd, void *data, size_t len)
     return true;
 }
 
+void close_fd(int *fd)
+{
+    if (*fd >= 0)
+        close(*fd);
+    *fd = -1;
+}
+
 /* ---- Server ----------------------------------------------------------------- */
 
 struct Job {
     int conn = -1;
-    int input = -1;
+    std::vector<int> inputs;
     std::vector<std::string> args;
 };
 
 /* What a connection asked for. */
 enum class Request { Job, Drain, Invalid };
 
-/* Header plus the passed descriptor. A header with argc 0 is a control
+/* Header plus the passed descriptors. A header with argc 0 is a control
  * request whose code is in the second word. */
 Request receive_request(int conn, Job *job)
 {
     uint32_t header[2] = {0, 0};
-    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))];
+    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int) * MAX_INPUTS)];
     iovec iov = {header, sizeof(header)};
     msghdr msg = {};
     msg.msg_iov = &iov;
     msg.msg_iovlen = 1;
     msg.msg_control = control;
     msg.msg_controllen = sizeof(control);
-    if (recvmsg(conn, &msg, MSG_CMSG_CLOEXEC | MSG_WAITALL) != (ssize_t)sizeof(header))
-        return Request::Invalid;
+    const ssize_t got = recvmsg(conn, &msg, MSG_CMSG_CLOEXEC | MSG_WAITALL);
     for (cmsghdr *c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
-        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
-            std::memcpy(&job->input, CMSG_DATA(c), sizeof(int));
+        if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS)
+            continue;
+        const size_t count = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+        for (size_t i = 0; i < count; i++) {
+            int fd = -1;
+            std::memcpy(&fd, CMSG_DATA(c) + i * sizeof(int), sizeof(int));
+            job->inputs.push_back(fd);
+        }
     }
+    if (got != (ssize_t)sizeof(header) || (msg.msg_flags & MSG_CTRUNC))
+        return Request::Invalid;
     const uint32_t argc = header[0];
     const uint32_t bytes = header[1];
     if (argc == 0)
@@ -172,10 +228,33 @@ Request receive_request(int conn, Job *job)
     return job->args.size() == argc ? Request::Job : Request::Invalid;
 }
 
+void close_job_inputs(Job *job)
+{
+    for (int &fd : job->inputs)
+        close_fd(&fd);
+}
+
 void reply(int conn, int32_t status)
 {
-    (void)write_all(conn, &status, sizeof(status));
+    (void)send(conn, &status, sizeof(status), MSG_NOSIGNAL);
     close(conn);
+}
+
+/* False once the client is gone. It sends nothing after its request, so a
+ * readable socket means it hung up. */
+bool client_alive(int conn)
+{
+    pollfd pfd = {conn, POLLIN | POLLRDHUP, 0};
+    return poll(&pfd, 1, 0) == 0;
+}
+
+/* "Still alive" to a waiting client; false once it is gone. */
+bool send_heartbeat(int conn)
+{
+    const int32_t message = MESSAGE_HEARTBEAT;
+    return client_alive(conn) &&
+           send(conn, &message, sizeof(message), MSG_NOSIGNAL | MSG_DONTWAIT) ==
+               (ssize_t)sizeof(message);
 }
 
 /* Free device memory, from the already loaded driver: a job starts only
@@ -227,6 +306,9 @@ class DeviceMemory {
     Info info_ = nullptr;
 };
 
+/* How a queued job's wait for a slot ended. */
+enum class Admission { Run, Drained, ClientGone };
+
 /* The server's state, also published as JSON in its status file for
  * `nceval gpu-status`. */
 class ServerState {
@@ -238,21 +320,40 @@ class ServerState {
         publish_locked();
     }
 
-    /* Waits for a slot; false when the server drains instead. */
-    bool begin_job()
+    /* A job was accepted; it waits for a slot on its own thread
+     * (`begin_job`). Counted here, on the accepting thread, so the server
+     * never looks idle while a job's thread is starting. */
+    void enqueue()
     {
-        std::unique_lock<std::mutex> hold(lock_);
+        const std::lock_guard<std::mutex> hold(lock_);
         waiting_++;
         publish_locked();
-        freed_.wait(hold, [&] { return running_ < max_jobs_ || draining_; });
-        waiting_--;
-        if (draining_) {
-            publish_locked();
-            return false;
+    }
+
+    /* Waits for a slot, telling the client every HEARTBEAT_SECONDS that it
+     * waits, and gives up when the server drains or the client is gone. */
+    Admission begin_job(int conn)
+    {
+        std::unique_lock<std::mutex> hold(lock_);
+        Admission admission = Admission::Run;
+        auto beat = Clock::now();
+        while (running_ >= max_jobs_ && !draining_) {
+            (void)freed_.wait_until(hold, beat + std::chrono::seconds(HEARTBEAT_SECONDS));
+            if (Clock::now() - beat < std::chrono::seconds(HEARTBEAT_SECONDS))
+                continue;
+            beat = Clock::now();
+            if (!send_heartbeat(conn)) {
+                admission = Admission::ClientGone;
+                break;
+            }
         }
-        running_++;
+        if (draining_)
+            admission = Admission::Drained;
+        waiting_--;
+        if (admission == Admission::Run)
+            running_++;
         publish_locked();
-        return true;
+        return admission;
     }
 
     void end_job(bool ok)
@@ -297,6 +398,13 @@ class ServerState {
         publish_locked();
     }
 
+    void count_stalled()
+    {
+        const std::lock_guard<std::mutex> hold(lock_);
+        stalled_++;
+        publish_locked();
+    }
+
   private:
     void publish_locked()
     {
@@ -310,10 +418,10 @@ class ServerState {
         (void)std::fprintf(f,
                            "{\"name\": \"%s\", \"pid\": %d, \"tool\": \"%s\", \"state\": \"%s\", "
                            "\"running\": %d, \"waiting\": %d, \"waiting_for_memory\": %d, "
-                           "\"max_jobs\": %d, \"done\": %ld, \"failed\": %ld, \"started\": %ld, "
-                           "\"idle_since\": %ld}\n",
+                           "\"max_jobs\": %d, \"done\": %ld, \"failed\": %ld, \"stalled\": %ld, "
+                           "\"started\": %ld, \"idle_since\": %ld}\n",
                            name_.c_str(), (int)getpid(), self, draining_ ? "draining" : "serving",
-                           running_, waiting_, memory_waits_, max_jobs_, done_, failed_,
+                           running_, waiting_, memory_waits_, max_jobs_, done_, failed_, stalled_,
                            (long)started_, running_ ? 0L : (long)idle_since_);
         (void)std::fclose(f);
         (void)std::rename(tmp.c_str(), path.c_str());
@@ -328,51 +436,250 @@ class ServerState {
     int memory_waits_ = 0;
     long done_ = 0;
     long failed_ = 0;
+    long stalled_ = 0;
     bool draining_ = false;
     std::time_t started_;
     std::time_t idle_since_;
 };
 
-/* Waits until the device has MIN_FREE_DEVICE_BYTES free; false on timeout. */
-bool wait_for_memory(DeviceMemory *memory, ServerState *state)
+/* How a wait before the run ended. */
+enum class MemoryWait { Ready, TimedOut, ClientGone };
+
+/* Waits until the device has MIN_FREE_DEVICE_BYTES free, with heartbeats. */
+MemoryWait wait_for_memory(DeviceMemory *memory, ServerState *state, int conn)
 {
     if (memory->free_bytes() >= MIN_FREE_DEVICE_BYTES)
-        return true;
+        return MemoryWait::Ready;
     state->set_waiting_for_memory(1);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(MEMORY_WAIT_SECONDS);
-    bool ok = false;
-    while (!ok && std::chrono::steady_clock::now() < deadline) {
+    const auto deadline = Clock::now() + std::chrono::seconds(MEMORY_WAIT_SECONDS);
+    auto beat = Clock::now();
+    MemoryWait result = MemoryWait::TimedOut;
+    while (Clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(MEMORY_POLL_MS));
-        ok = memory->free_bytes() >= MIN_FREE_DEVICE_BYTES;
-    }
-    state->set_waiting_for_memory(-1);
-    return ok;
-}
-
-void run_job(Job job, VmafServeJobFn fn, ServerState *state, DeviceMemory *memory)
-{
-    if (job.input >= 0) {
-        (void)fcntl(job.input, F_SETPIPE_SZ, INPUT_PIPE_BYTES);
-        const std::string input_path = "/dev/fd/" + std::to_string(job.input);
-        for (auto &arg : job.args) {
-            if (arg == "/dev/stdin")
-                arg = input_path;
+        if (memory->free_bytes() >= MIN_FREE_DEVICE_BYTES) {
+            result = MemoryWait::Ready;
+            break;
+        }
+        if (Clock::now() - beat >= std::chrono::seconds(HEARTBEAT_SECONDS)) {
+            beat = Clock::now();
+            if (!send_heartbeat(conn)) {
+                result = MemoryWait::ClientGone;
+                break;
+            }
         }
     }
-    int status = STATUS_NO_MEMORY;
-    if (wait_for_memory(memory, state)) {
-        std::vector<char *> argv;
-        for (auto &arg : job.args)
-            argv.push_back(arg.data());
-        argv.push_back(nullptr);
-        status = fn((int)job.args.size(), argv.data());
-    } else {
+    state->set_waiting_for_memory(-1);
+    return result;
+}
+
+/* One of the run's inputs, copied by splice() from the client's descriptor
+ * into a pipe the scorer reads as /dev/fd/<read end>. */
+struct RelayedInput {
+    int source = -1;
+    int pipe_read = -1;
+    int pipe_write = -1;
+    /* Waiting for room in the pipe (the scorer is behind), not for data. */
+    bool want_room = false;
+    bool ended = false;
+};
+
+/* Why a relay stopped. */
+enum class RelayEnd { ScorerDone, ClientGone, Stalled, Failed };
+
+/* Pipes for every passed input; the job's tokens become their read ends. */
+bool start_relays(Job *job, std::vector<RelayedInput> *relays)
+{
+    for (int &source : job->inputs) {
+        RelayedInput relay;
+        int ends[2];
+        if (pipe2(ends, O_CLOEXEC) != 0)
+            return false;
+        relay.pipe_read = ends[0];
+        relay.pipe_write = ends[1];
+        relay.source = source;
+        source = -1; /* owned by the relay now */
+        (void)fcntl(relay.pipe_write, F_SETPIPE_SZ, INPUT_PIPE_BYTES);
+        (void)fcntl(relay.pipe_write, F_SETFL, O_NONBLOCK);
+        (void)fcntl(relay.source, F_SETFL, fcntl(relay.source, F_GETFL) | O_NONBLOCK);
+        relays->push_back(relay);
+    }
+    for (auto &arg : job->args) {
+        if (arg.compare(0, INPUT_TOKEN.size(), INPUT_TOKEN) != 0)
+            continue;
+        const size_t index = std::strtoul(arg.c_str() + INPUT_TOKEN.size(), nullptr, 10);
+        if (index >= relays->size())
+            return false;
+        arg = "/dev/fd/" + std::to_string((*relays)[index].pipe_read);
+    }
+    return true;
+}
+
+void close_relays(std::vector<RelayedInput> *relays)
+{
+    for (auto &relay : *relays) {
+        close_fd(&relay.source);
+        close_fd(&relay.pipe_read);
+        close_fd(&relay.pipe_write);
+    }
+}
+
+/* Moves what one input has into its pipe; false on an I/O error. */
+bool relay_step(RelayedInput *relay, bool *progressed)
+{
+    if (relay->want_room) {
+        relay->want_room = false; /* room appeared: try the input again */
+        return true;
+    }
+    const ssize_t n = splice(relay->source, nullptr, relay->pipe_write, nullptr, RELAY_CHUNK_BYTES,
+                             SPLICE_F_MOVE | SPLICE_F_NONBLOCK);
+    if (n > 0) {
+        *progressed = true;
+    } else if (n == 0) {
+        /* The input's writer closed it: the scorer sees the end once it has
+         * read the pipe. */
+        relay->ended = true;
+        close_fd(&relay->pipe_write);
+        close_fd(&relay->source);
+    } else if (errno == EAGAIN) {
+        /* The input had data (poll said so): the pipe is full. */
+        relay->want_room = true;
+    } else if (errno != EINTR) {
+        return false;
+    }
+    return true;
+}
+
+/* Runs the relays until the scorer finishes (`scorer_done` readable), the
+ * client goes, or no byte moves for RUN_STALL_SECONDS, heartbeating the
+ * client while bytes move. Waiting for data and waiting for room are polled
+ * separately, so a full pipe never spins. */
+RelayEnd relay_inputs(int conn, int scorer_done, std::vector<RelayedInput> *relays)
+{
+    auto progress = Clock::now();
+    auto beat = Clock::now();
+    bool moved_since_beat = false;
+    for (;;) {
+        std::vector<pollfd> fds = {{scorer_done, POLLIN, 0}, {conn, POLLIN | POLLRDHUP, 0}};
+        std::vector<RelayedInput *> polled;
+        for (auto &relay : *relays) {
+            if (relay.ended)
+                continue;
+            fds.push_back(relay.want_room ? pollfd{relay.pipe_write, POLLOUT, 0}
+                                          : pollfd{relay.source, POLLIN, 0});
+            polled.push_back(&relay);
+        }
+        const int ready = poll(fds.data(), fds.size(), HEARTBEAT_SECONDS * 1000);
+        if (ready < 0 && errno != EINTR)
+            return RelayEnd::Failed;
+        if (fds[0].revents)
+            return RelayEnd::ScorerDone;
+        if (fds[1].revents)
+            return RelayEnd::ClientGone;
+        bool progressed = false;
+        for (size_t i = 0; i < polled.size(); i++) {
+            if (fds[i + 2].revents && !relay_step(polled[i], &progressed))
+                return RelayEnd::Failed;
+        }
+        const auto now = Clock::now();
+        /* Once every input has ended, only the scorer's own work is left. */
+        const bool inputs_ended = polled.empty();
+        if (progressed || inputs_ended) {
+            progress = now;
+            moved_since_beat = true;
+        }
+        if (now - progress > std::chrono::seconds(RUN_STALL_SECONDS))
+            return RelayEnd::Stalled;
+        if (moved_since_beat && now - beat >= std::chrono::seconds(HEARTBEAT_SECONDS)) {
+            beat = now;
+            moved_since_beat = false;
+            if (!send_heartbeat(conn))
+                return RelayEnd::ClientGone;
+        }
+    }
+}
+
+/* Runs the scorer on its own thread while this one relays its inputs. A run
+ * that is abandoned (client gone, stalled) gets its inputs ended, so the
+ * scorer stops at once and the slot is freed when it has. */
+int32_t run_scorer(Job *job, VmafServeJobFn fn, ServerState *state, bool *answered)
+{
+    std::vector<RelayedInput> relays;
+    if (!start_relays(job, &relays)) {
+        close_relays(&relays);
+        (void)std::fprintf(stderr, "vmaf --serve: could not set up the run's inputs\n");
+        return EXIT_FAILURE;
+    }
+    const int scorer_done = eventfd(0, EFD_CLOEXEC);
+    if (scorer_done < 0) {
+        close_relays(&relays);
+        return EXIT_FAILURE;
+    }
+    std::vector<char *> argv;
+    for (auto &arg : job->args)
+        argv.push_back(arg.data());
+    argv.push_back(nullptr);
+    std::atomic<int> status{EXIT_FAILURE};
+    std::thread scorer([&] {
+        status = fn((int)job->args.size(), argv.data());
+        const uint64_t one = 1;
+        (void)!write(scorer_done, &one, sizeof(one));
+    });
+    const RelayEnd end = relay_inputs(job->conn, scorer_done, &relays);
+    int32_t result = EXIT_FAILURE;
+    if (end != RelayEnd::ScorerDone) {
+        /* End the scorer's inputs: it reads to their end and stops. */
+        for (auto &relay : relays) {
+            close_fd(&relay.pipe_write);
+            close_fd(&relay.source);
+        }
+        if (end == RelayEnd::Stalled) {
+            (void)std::fprintf(stderr,
+                               "vmaf --serve: a run's inputs moved no byte for %d s; "
+                               "abandoned (status %d)\n",
+                               RUN_STALL_SECONDS, STATUS_STALLED);
+            state->count_stalled();
+            result = STATUS_STALLED;
+        } else if (end == RelayEnd::ClientGone) {
+            (void)std::fprintf(stderr, "vmaf --serve: a run's client went away; abandoned\n");
+        } else {
+            (void)std::fprintf(stderr, "vmaf --serve: relaying a run's input failed: %s\n",
+                               std::strerror(errno));
+        }
+        /* Answer now: the client must not wait on a scorer we gave up on. */
+        reply(job->conn, result);
+        *answered = true;
+    }
+    scorer.join();
+    close(scorer_done);
+    close_relays(&relays);
+    return *answered ? result : status.load();
+}
+
+void serve_job(Job job, VmafServeJobFn fn, ServerState *state, DeviceMemory *memory)
+{
+    const Admission admission = state->begin_job(job.conn);
+    if (admission != Admission::Run) {
+        close_job_inputs(&job);
+        if (admission == Admission::Drained)
+            reply(job.conn, STATUS_RETIRED);
+        else
+            close(job.conn);
+        return;
+    }
+    int32_t status = STATUS_NO_MEMORY;
+    bool answered = false;
+    const MemoryWait memory_wait = wait_for_memory(memory, state, job.conn);
+    if (memory_wait == MemoryWait::Ready) {
+        status = run_scorer(&job, fn, state, &answered);
+    } else if (memory_wait == MemoryWait::TimedOut) {
         (void)std::fprintf(stderr, "vmaf --serve: no %zu MiB of device memory free for %d s\n",
                            MIN_FREE_DEVICE_BYTES >> 20, MEMORY_WAIT_SECONDS);
+    } else {
+        status = EXIT_FAILURE;
     }
-    if (job.input >= 0)
-        close(job.input);
-    reply(job.conn, status);
+    close_job_inputs(&job);
+    if (!answered)
+        reply(job.conn, status);
     state->end_job(status == EXIT_SUCCESS);
 }
 
@@ -382,24 +689,25 @@ void run_job(Job job, VmafServeJobFn fn, ServerState *state, DeviceMemory *memor
 int serve_retired(const char *name, int listener)
 {
     (void)signal(SIGPIPE, SIG_IGN);
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(RETIRED_SECONDS);
+    const auto until = Clock::now() + std::chrono::seconds(RETIRED_SECONDS);
     const std::string status = server_status_path(name);
     if (FILE *f = std::fopen(status.c_str(), "w")) {
         (void)std::fprintf(f, "{\"name\": \"%s\", \"pid\": %d, \"state\": \"retired\"}\n", name,
                            (int)getpid());
         (void)std::fclose(f);
     }
-    while (std::chrono::steady_clock::now() < until) {
+    while (Clock::now() < until) {
         pollfd pfd = {listener, POLLIN, 0};
         if (poll(&pfd, 1, 1000) <= 0)
             continue;
         const int conn = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
         if (conn < 0)
             continue;
+        const timeval timeout = {REQUEST_TIMEOUT_SECONDS, 0};
+        (void)setsockopt(conn, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
         Job job;
         const Request request = receive_request(conn, &job);
-        if (job.input >= 0)
-            close(job.input);
+        close_job_inputs(&job);
         if (request == Request::Job)
             reply(conn, STATUS_RETIRED);
         else
@@ -467,7 +775,7 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
     DeviceMemory memory;
     ServerState state(name, max_jobs);
 
-    auto idle_since = std::chrono::steady_clock::now();
+    auto idle_since = Clock::now();
     for (;;) {
         pollfd pfd = {listener, POLLIN, 0};
         const int ready = poll(&pfd, 1, 1000);
@@ -475,11 +783,10 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
             return EXIT_FAILURE;
         if (ready <= 0) {
             if (state.running() > 0) {
-                idle_since = std::chrono::steady_clock::now();
+                idle_since = Clock::now();
             } else if (state.draining()) {
                 become_retired(name, listener);
-            } else if (std::chrono::steady_clock::now() - idle_since >
-                       std::chrono::seconds(idle_seconds)) {
+            } else if (Clock::now() - idle_since > std::chrono::seconds(idle_seconds)) {
                 (void)std::remove(server_status_path(name).c_str());
                 return EXIT_SUCCESS;
             }
@@ -488,25 +795,24 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
         const int conn = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
         if (conn < 0)
             continue;
+        const timeval timeout = {REQUEST_TIMEOUT_SECONDS, 0};
+        (void)setsockopt(conn, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
         Job job;
         job.conn = conn;
         const Request request = receive_request(conn, &job);
         if (request != Request::Job) {
-            if (job.input >= 0)
-                close(job.input);
+            close_job_inputs(&job);
             close(conn);
             if (request == Request::Drain)
                 state.drain();
             continue;
         }
-        if (!state.begin_job()) {
-            if (job.input >= 0)
-                close(job.input);
-            reply(conn, STATUS_RETIRED);
-            continue;
-        }
-        idle_since = std::chrono::steady_clock::now();
-        std::thread(run_job, std::move(job), job_fn, &state, &memory).detach();
+        /* The accept loop never waits for a slot: each job waits on its
+         * own thread, heartbeating, so drain requests and dead clients are
+         * seen while the server is full. */
+        state.enqueue();
+        idle_since = Clock::now();
+        std::thread(serve_job, std::move(job), job_fn, &state, &memory).detach();
     }
 }
 
@@ -551,6 +857,79 @@ void start_server(const char *self, const char *name)
     _exit(127);
 }
 
+/* input_descriptor(): the argument is not an input; pass it as it is. */
+constexpr int NOT_AN_INPUT = -1;
+/* input_descriptor(): the argument names a FIFO that could not be opened. */
+constexpr int INPUT_OPEN_FAILED = -2;
+
+/* The descriptor to pass for argument `arg`: /dev/stdin, or a FIFO opened
+ * here without waiting for its writer (the server's relay waits for data
+ * instead, and can give up); otherwise NOT_AN_INPUT or INPUT_OPEN_FAILED. */
+int input_descriptor(const std::string &arg)
+{
+    if (arg == "/dev/stdin")
+        return STDIN_FILENO;
+    struct stat st = {};
+    if (stat(arg.c_str(), &st) != 0 || !S_ISFIFO(st.st_mode))
+        return NOT_AN_INPUT;
+    const int fd = open(arg.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    return fd >= 0 ? fd : INPUT_OPEN_FAILED;
+}
+
+/* Sends the job: arguments with input tokens, the inputs as SCM_RIGHTS. */
+bool send_job(int conn, int argc, char *argv[], const char *name)
+{
+    std::vector<int> inputs;
+    std::vector<std::string> input_args;
+    std::string blob = std::string(argv[0]) + '\0';
+    for (int i = 3; i < argc; i++) {
+        std::string arg = argv[i];
+        const auto known = std::find(input_args.begin(), input_args.end(), arg);
+        if (known != input_args.end()) {
+            arg = INPUT_TOKEN + std::to_string(known - input_args.begin());
+        } else if (inputs.size() < MAX_INPUTS) {
+            const int fd = input_descriptor(arg);
+            if (fd == INPUT_OPEN_FAILED) {
+                (void)fprintf(stderr, "vmaf --via-server: cannot open input %s: %s\n", argv[i],
+                              std::strerror(errno));
+                return false;
+            }
+            if (fd != NOT_AN_INPUT) {
+                inputs.push_back(fd);
+                input_args.push_back(arg);
+                arg = INPUT_TOKEN + std::to_string(inputs.size() - 1);
+            }
+        }
+        blob += arg + '\0';
+    }
+    const uint32_t header[2] = {(uint32_t)(argc - 2), (uint32_t)blob.size()};
+    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int) * MAX_INPUTS)] = {};
+    iovec iov = {const_cast<uint32_t *>(header), sizeof(header)};
+    msghdr msg = {};
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    if (!inputs.empty()) {
+        msg.msg_control = control;
+        msg.msg_controllen = CMSG_SPACE(sizeof(int) * inputs.size());
+        cmsghdr *c = CMSG_FIRSTHDR(&msg);
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type = SCM_RIGHTS;
+        c->cmsg_len = CMSG_LEN(sizeof(int) * inputs.size());
+        std::memcpy(CMSG_DATA(c), inputs.data(), sizeof(int) * inputs.size());
+    }
+    if (sendmsg(conn, &msg, MSG_NOSIGNAL) != (ssize_t)sizeof(header) ||
+        !write_all(conn, blob.data(), blob.size())) {
+        (void)fprintf(stderr, "vmaf --via-server: could not send the job to \"%s\"\n", name);
+        return false;
+    }
+    /* The server holds its own copies; ours of the FIFOs are not needed. */
+    for (const int fd : inputs) {
+        if (fd != STDIN_FILENO)
+            close(fd);
+    }
+    return true;
+}
+
 } // namespace
 
 int vmaf_serve_client_main(int argc, char *argv[])
@@ -579,38 +958,35 @@ int vmaf_serve_client_main(int argc, char *argv[])
             return EXIT_FAILURE;
         }
     }
-
-    /* The job's argv is ours minus "--via-server NAME". */
-    std::string blob = std::string(argv[0]) + '\0';
-    for (int i = 3; i < argc; i++)
-        blob += std::string(argv[i]) + '\0';
-    const uint32_t header[2] = {(uint32_t)(argc - 2), (uint32_t)blob.size()};
-
-    const int input = STDIN_FILENO;
-    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
-    iovec iov = {const_cast<uint32_t *>(header), sizeof(header)};
-    msghdr msg = {};
-    msg.msg_iov = &iov;
-    msg.msg_iovlen = 1;
-    msg.msg_control = control;
-    msg.msg_controllen = sizeof(control);
-    cmsghdr *c = CMSG_FIRSTHDR(&msg);
-    c->cmsg_level = SOL_SOCKET;
-    c->cmsg_type = SCM_RIGHTS;
-    c->cmsg_len = CMSG_LEN(sizeof(int));
-    std::memcpy(CMSG_DATA(c), &input, sizeof(int));
-    if (sendmsg(conn, &msg, MSG_NOSIGNAL) != (ssize_t)sizeof(header) ||
-        !write_all(conn, blob.data(), blob.size())) {
-        (void)fprintf(stderr, "vmaf --via-server: could not send the job to \"%s\"\n", name);
+    if (!send_job(conn, argc, argv, name))
         return EXIT_FAILURE;
-    }
-    /* The server reads our stdin from its own descriptor; ours stays open
-     * but unread until the job's status arrives. */
+
+    /* Heartbeats while the run waits or progresses, then its status. Our
+     * stdin stays open but unread: the server relays it. */
     int32_t status = EXIT_FAILURE;
-    if (!read_all(conn, &status, sizeof(status))) {
-        (void)fprintf(stderr, "vmaf --via-server: server \"%s\" ended during the job (see %s)\n",
-                      name, server_log_path(name).c_str());
-        return EXIT_FAILURE;
+    for (;;) {
+        pollfd pfd = {conn, POLLIN, 0};
+        const int ready = poll(&pfd, 1, CLIENT_STALL_SECONDS * 1000);
+        if (ready < 0 && errno == EINTR)
+            continue;
+        if (ready == 0) {
+            (void)fprintf(stderr,
+                          "vmaf --via-server: server \"%s\" sent nothing for %d s (no heartbeat, "
+                          "no result): it is wedged; run abandoned (see %s)\n",
+                          name, CLIENT_STALL_SECONDS, server_log_path(name).c_str());
+            return STATUS_STALLED;
+        }
+        int32_t message = EXIT_FAILURE;
+        if (ready < 0 || !read_all(conn, &message, sizeof(message))) {
+            (void)fprintf(stderr,
+                          "vmaf --via-server: server \"%s\" ended during the job (see %s)\n", name,
+                          server_log_path(name).c_str());
+            return EXIT_FAILURE;
+        }
+        if (message != MESSAGE_HEARTBEAT) {
+            status = message;
+            break;
+        }
     }
     close(conn);
     if (status == STATUS_RETIRED) {
@@ -623,6 +999,13 @@ int vmaf_serve_client_main(int argc, char *argv[])
     if (status == STATUS_NO_MEMORY) {
         (void)fprintf(stderr, "vmaf --via-server: the GPU had no free memory for this run for %d s\n",
                       MEMORY_WAIT_SECONDS);
+        return status;
+    }
+    if (status == STATUS_STALLED) {
+        (void)fprintf(stderr,
+                      "vmaf --via-server: server \"%s\" abandoned the run: its inputs moved no "
+                      "byte for %d s (a stalled producer or a deadlock; see %s)\n",
+                      name, RUN_STALL_SECONDS, server_log_path(name).c_str());
         return status;
     }
     if (status != EXIT_SUCCESS) {
