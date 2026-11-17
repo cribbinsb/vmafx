@@ -46,6 +46,8 @@
  * GCC/Clang accept bare C++ extern for POD globals, but MSVC does not. */
 extern "C" {
 
+/* XPSNR (nanocodec patch 0011): CPU reference and its CUDA twin. */
+extern VmafFeatureExtractor vmaf_fex_xpsnr;
 #if VMAF_FLOAT_FEATURES
 extern VmafFeatureExtractor vmaf_fex_float_psnr;
 extern VmafFeatureExtractor vmaf_fex_float_adm;
@@ -91,6 +93,7 @@ extern VmafFeatureExtractor vmaf_fex_integer_vif_cuda;
 extern VmafFeatureExtractor vmaf_fex_integer_motion_cuda;
 extern VmafFeatureExtractor vmaf_fex_integer_motion_v2_cuda;
 extern VmafFeatureExtractor vmaf_fex_psnr_cuda;
+extern VmafFeatureExtractor vmaf_fex_xpsnr_cuda;
 extern VmafFeatureExtractor vmaf_fex_float_moment_cuda;
 extern VmafFeatureExtractor vmaf_fex_ciede_cuda;
 extern VmafFeatureExtractor vmaf_fex_float_ssim_cuda;
@@ -277,6 +280,7 @@ VmafFeatureExtractor *feature_extractor_list[] = {
     &vmaf_fex_float_psnr, &vmaf_fex_float_adm, &vmaf_fex_float_vif, &vmaf_fex_float_motion,
     &vmaf_fex_float_moment,
 #endif
+    &vmaf_fex_xpsnr,
     &vmaf_fex_speed_chroma, &vmaf_fex_speed_temporal, &vmaf_fex_float_ms_ssim, &vmaf_fex_float_ssim,
     &vmaf_fex_ssim, &vmaf_fex_ssimulacra2,
     /* Y-FUNQUE+ atoms-only (ADR-1114): CPU-only, temporal, no GPU twins. */
@@ -315,6 +319,7 @@ VmafFeatureExtractor *feature_extractor_list[] = {
 #if HAVE_CUDA
     &vmaf_fex_integer_adm_cuda, &vmaf_fex_integer_vif_cuda, &vmaf_fex_integer_motion_cuda,
     &vmaf_fex_integer_motion_v2_cuda, &vmaf_fex_psnr_cuda, &vmaf_fex_float_moment_cuda,
+    &vmaf_fex_xpsnr_cuda,
     /* ADR-0564: integer_ssim_cuda provides real bit-exact integer_ssim on CUDA.
      * Placed before float_ssim_cuda so the registry picks the integer path when
      * both CUDA and CPU are compiled in. */

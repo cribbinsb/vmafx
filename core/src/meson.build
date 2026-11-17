@@ -1539,6 +1539,8 @@ if is_cuda_enabled
         # motion_v2_cuda through integer_motion_sad_cuda.c.
         'motion_v2_score' : [feature_src_dir + 'cuda/integer_motion_v2/motion_v2_score.cu'],
         'psnr_score' : [feature_src_dir + 'cuda/integer_psnr/psnr_score.cu'],
+        # XPSNR per-block sums (nanocodec patch 0011).
+        'xpsnr_score' : [feature_src_dir + 'cuda/xpsnr/xpsnr_score.cu'],
         'moment_score' : [feature_src_dir + 'cuda/integer_moment/moment_score.cu'],
         'ciede_score' : [feature_src_dir + 'cuda/integer_ciede/ciede_score.cu'],
         # float_ssim CUDA kernel (11-tap float Gaussian, emits float_ssim).
@@ -1939,6 +1941,8 @@ if is_cuda_enabled
         'feature/cuda/integer_ms_ssim_cuda.h',
         'feature/cuda/integer_psnr_hvs_cuda.h',
         'feature/cuda/float_psnr_cuda.h',
+        'feature/cuda/xpsnr_cuda.h',
+        'feature/xpsnr_score.h',
         'feature/cuda/float_motion_cuda.h',
         'feature/float_motion_sad.h',
         'feature/cuda/float_vif_cuda.h',
@@ -2615,6 +2619,8 @@ libvmaf_feature_sources = [
     # SpEED's filter and resampling code; the float VIF extractor shares them.
     feature_src_dir + 'speed.c',
     feature_src_dir + 'speed_internal.c',
+    # XPSNR (nanocodec patch 0011): CPU reference of xpsnr_cuda.
+    feature_src_dir + 'xpsnr.c',
     feature_src_dir + 'common/convolution.c',
     feature_src_dir + 'vif_tools.c',
 ]
@@ -2647,6 +2653,7 @@ if is_cuda_enabled
         feature_src_dir + 'cuda/integer_motion_v2_cuda.c',
         feature_src_dir + 'cuda/integer_motion_sad_cuda.c',
         feature_src_dir + 'cuda/integer_psnr_cuda.c',
+        feature_src_dir + 'cuda/xpsnr_cuda.c',
         feature_src_dir + 'cuda/integer_moment_cuda.c',
         feature_src_dir + 'cuda/integer_ciede_cuda.c',
         feature_src_dir + 'cuda/integer_ssim_cuda.c',
