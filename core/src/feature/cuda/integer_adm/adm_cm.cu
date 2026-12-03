@@ -830,10 +830,10 @@ __device__ __forceinline__ int32_t s0_aim_signal(const S0CmParams &p, int idx)
     return abs(int32_t(p.i_rfactor[blockIdx.z] * (uint32_t)a_val));
 }
 
-/* AIM CM thresholds of the rows_per_thread scale-0 pixels of column pos_x[1]
+/* AIM CM thresholds of the rows_per_thread scale-0 pixels of column x
  * from row y: per angle, the 3x3 csf_r neighbourhood. */
 template <int rows_per_thread>
-__device__ __forceinline__ void s0_aim_thresholds(const S0CmParams &p, const int (&pos_x)[3], int y,
+__device__ __forceinline__ void s0_aim_thresholds(const S0CmParams &p, int x, int y,
                                                   int32_t (&thr)[rows_per_thread])
 {
     /* FIX_ONE_BY_30 for scale-0: (1/30) * 2^17 = 4369, applied with >>12 shift. */
@@ -847,13 +847,11 @@ __device__ __forceinline__ void s0_aim_thresholds(const S0CmParams &p, const int
         for (int row = 0; row < total_rows; ++row) {
             const int row_offset = s0_cm_row(y - 1 + row, p.h) * p.src_stride;
 
-            /* Compute csf_r at each of the 3 column positions for this row. */
-            const int16_t csf_r0 =
-                inline_s0_csf_r(p.ref, p.dis, row_offset + pos_x[0], theta, p.i_rfactor, egl);
+            /* The adjacent lanes hold the other two columns of the neighbourhood. */
             const int16_t csf_r1 =
-                inline_s0_csf_r(p.ref, p.dis, row_offset + pos_x[1], theta, p.i_rfactor, egl);
-            const int16_t csf_r2 =
-                inline_s0_csf_r(p.ref, p.dis, row_offset + pos_x[2], theta, p.i_rfactor, egl);
+                inline_s0_csf_r(p.ref, p.dis, row_offset + x, theta, p.i_rfactor, egl);
+            const int16_t csf_r0 = __shfl_up_sync(0xffffffff, (int)csf_r1, 1);
+            const int16_t csf_r2 = __shfl_down_sync(0xffffffff, (int)csf_r1, 1);
 
             /* flt values: neighbor columns use FIX_ONE_BY_30, center column uses
              * ONE_BY_15 only for the center row (thread_row == 1). */
@@ -890,15 +888,16 @@ __device__ __forceinline__ void adm_cm_aim_line_kernel(
 
     uint64_cu accum_row[rows_per_thread] = {0};
 
-    for (int x = start_col + (int)threadIdx.x; x < end_col; x += (int)blockDim.x) {
-        /* Reflected x-positions for the 3 columns (matches adm_cm_line_kernel).
-         * ADR-1210's asymmetric rule, as the CPU's adm_cm_thresh(): x - 1 mirrors
-         * to 1 at the left edge, x + 1 clamps to w - 1 at the right edge. Both
-         * edges are inside the CM region only for bands of 14 samples or less. */
-        const int pos_x[3] = {abs(x - 1), x, min(x + 1, w - 1)};
+    /* Lanes 1..30 produce outputs. Lanes 0 and 31 supply the halo so every
+     * shuffle has an active source, including in the partial final tile. */
+    for (int tile = start_col; tile < end_col; tile += 30) {
+        const int lane = threadIdx.x;
+        const int x = min(abs(tile + lane - 1), w - 1);
 
         int32_t thr[rows_per_thread] = {0};
-        s0_aim_thresholds<rows_per_thread>(p, pos_x, y, thr);
+        s0_aim_thresholds<rows_per_thread>(p, x, y, thr);
+        if (lane == 0 || lane == 31 || tile + lane - 1 >= end_col)
+            continue;
 
         for (int row = 0; row < rows_per_thread; ++row) {
             int32_t aim_signal = 0;
