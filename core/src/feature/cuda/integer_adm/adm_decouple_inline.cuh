@@ -90,10 +90,13 @@ __device__ __forceinline__ int16_t decouple_r_s0(int16_t oh, int16_t ov, int16_t
         (o_val == 0) ? 32768 : (((int64_t)adm_recip_q30(o_val) * t_val) + 16384) >> 15;
 
     const int32_t k = max(0, min(32768, tmp_k));
-    if (!angle_flag)
-        adm_enhn_gain_limit = 1;
-
-    int32_t rst = (int32_t)((int32_t)(((k * (int32_t)o_val) + 16384) >> 15) * adm_enhn_gain_limit);
+    const int32_t restored = (int32_t)(((k * (int32_t)o_val) + 16384) >> 15);
+    /* A gain of 1 (the default, and every pixel without the angle flag) leaves
+     * the integer as it is: (int32_t)(v * 1.0) == v. Only another limit takes
+     * the fp64 product (1/64-rate on consumer GPUs). */
+    int32_t rst = (angle_flag && adm_enhn_gain_limit != 1.0) ?
+                      (int32_t)(restored * adm_enhn_gain_limit) :
+                      restored;
     const int32_t rst_s = k * (int32_t)o_val;
 
     if (angle_flag) {
@@ -128,7 +131,9 @@ __device__ __forceinline__ int decouple_angle_flag_s0(int16_t oh, int16_t ov, in
     const uint32_t t_sq32 = (uint32_t)((int32_t)th * th) + (uint32_t)((int32_t)tv * tv);
     const int64_t o_mag_sq = o_sq32;
     const int64_t t_mag_sq = t_sq32;
-    return adm_angle_flag_fp64(ot_dp, o_mag_sq, t_mag_sq, COS_1DEG_SQ);
+    /* The bit-identical integer form (adm_angle_flag.h): fp64 runs at 1/64 rate
+     * on consumer GPUs, and this predicate runs for every pixel of every band. */
+    return adm_angle_flag_i64(ot_dp, o_mag_sq, t_mag_sq);
 }
 
 /* Scales 1-3 decouple: int32_t bands, returns r_val for a single band component. */
@@ -172,6 +177,11 @@ __device__ __forceinline__ int32_t decouple_r_s123(int32_t oh, int32_t ov, int32
      * product with the default limit of 100 leaves int32; narrowing it before
      * the bound was an undefined conversion that the device's saturating
      * cvt happened to bound to t. */
+    if (adm_enhn_gain_limit == 1.0) {
+        /* The default limit: the bound in integers, exactly what the fp64
+         * min / max of two int32 values gives. */
+        return (rst_f > 0.f) ? min(rst_q, t_val) : max(rst_q, t_val);
+    }
     const double gained = (double)rst_q * adm_enhn_gain_limit;
     return (int32_t)((rst_f > 0.f) ? fmin(gained, (double)t_val) : fmax(gained, (double)t_val));
 }
@@ -183,7 +193,9 @@ __device__ __forceinline__ int decouple_angle_flag_s123(int32_t oh, int32_t ov, 
     const int64_t ot_dp = (int64_t)oh * th + (int64_t)ov * tv;
     const int64_t o_mag_sq = (int64_t)oh * oh + (int64_t)ov * ov;
     const int64_t t_mag_sq = (int64_t)th * th + (int64_t)tv * tv;
-    return adm_angle_flag_fp64(ot_dp, o_mag_sq, t_mag_sq, COS_1DEG_SQ);
+    /* The bit-identical integer form (adm_angle_flag.h): fp64 runs at 1/64 rate
+     * on consumer GPUs, and this predicate runs for every pixel of every band. */
+    return adm_angle_flag_i64(ot_dp, o_mag_sq, t_mag_sq);
 }
 } // namespace
 
