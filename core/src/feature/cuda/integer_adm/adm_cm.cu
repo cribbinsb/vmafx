@@ -517,26 +517,17 @@ __device__ __forceinline__ void s0_cm_flush_rows(const uint64_cu (&accum_row)[ro
     }
 }
 
+/* The CM cube terms of columns [col_lo, col_hi), rows y .. y + rows_per_thread,
+ * added to accum_row (one column per lane, blockDim.x apart). */
 template <int rows_per_thread>
-__device__ __forceinline__ void
-adm_cm_line_kernel(const AdmBufferCuda &buf, int h, int w, int start_row, int end_row,
-                   int start_col, int end_col, int src_stride, const AdmFixedParametersCuda &params,
-                   int64_t *accum_global, const WarpShift &ws, const uint32_t shift_inner_accum,
-                   const uint32_t add_shift_inner_accum)
+__device__ __forceinline__ void s0_cm_columns(const S0CmParams &p, int16_t *const *flt_angles,
+                                              int y, int end_row, int col_lo, int col_hi, int w,
+                                              int src_stride, const CmCubeShifts &cube,
+                                              int32_t shift_sub_block,
+                                              uint64_cu (&accum_row)[rows_per_thread])
 {
-    const S0CmParams p = s0_cm_params(buf, params, h, src_stride);
-    int16_t *const *flt_angles = buf.csf_f.bands + 1;
-
-    const int cta_y = (blockDim.y * blockIdx.y + threadIdx.y) * rows_per_thread;
-    const int y = start_row + cta_y;
-
     const int band2 = blockIdx.z;
-    const CmCubeShifts cube = s0_cm_cube_shifts(ws, band2);
-    const int32_t shift_sub_block = shift_sub[blockIdx.z];
-
-    uint64_cu accum_row[rows_per_thread] = {0};
-
-    for (int x = start_col + (int)threadIdx.x; x < end_col; x += (int)blockDim.x) {
+    for (int x = col_lo + (int)threadIdx.x; x < col_hi; x += (int)blockDim.x) {
         /* ADR-1210's asymmetric rule, as the CPU's adm_cm_thresh(): x - 1 mirrors
          * to 1 at the left edge, x + 1 clamps to w - 1 at the right edge. Both
          * edges are inside the CM region only for bands of 14 samples or less. */
@@ -557,9 +548,61 @@ adm_cm_line_kernel(const AdmBufferCuda &buf, int h, int w, int start_row, int en
             accum_row[row] += static_cast<uint64_cu>(cm_cube(accum_thread, cube));
         }
     }
+}
 
+template <int rows_per_thread>
+__device__ __forceinline__ void
+adm_cm_line_kernel(const AdmBufferCuda &buf, int h, int w, int start_row, int end_row,
+                   int start_col, int end_col, int src_stride, const AdmFixedParametersCuda &params,
+                   int64_t *accum_global, const WarpShift &ws, const uint32_t shift_inner_accum,
+                   const uint32_t add_shift_inner_accum)
+{
+    const S0CmParams p = s0_cm_params(buf, params, h, src_stride);
+    int16_t *const *flt_angles = buf.csf_f.bands + 1;
+
+    const int cta_y = (blockDim.y * blockIdx.y + threadIdx.y) * rows_per_thread;
+    const int y = start_row + cta_y;
+
+    const int band2 = blockIdx.z;
+    const CmCubeShifts cube = s0_cm_cube_shifts(ws, band2);
+    const int32_t shift_sub_block = shift_sub[blockIdx.z];
+
+    uint64_cu accum_row[rows_per_thread] = {0};
+    s0_cm_columns<rows_per_thread>(p, flt_angles, y, end_row, start_col, end_col, w, src_stride,
+                                   cube, shift_sub_block, accum_row);
     s0_cm_flush_rows<rows_per_thread>(accum_row, y, end_row, &accum_global[band2],
                                       shift_inner_accum, add_shift_inner_accum);
+}
+
+/* The CM terms with the columns split over gridDim.x blocks (32-column
+ * groups): block x writes its rows' unrounded partials, as
+ * adm_cm_aim_split_kernel does; adm_cm_aim_finish_kernel rounds each row. */
+template <int rows_per_thread>
+__device__ __forceinline__ void
+adm_cm_split_kernel(const AdmBufferCuda &buf, int h, int w, int start_row, int end_row,
+                    int start_col, int end_col, int src_stride, const AdmFixedParametersCuda &params,
+                    const WarpShift &ws, uint64_cu *partials)
+{
+    const S0CmParams p = s0_cm_params(buf, params, h, src_stride);
+    int16_t *const *flt_angles = buf.csf_f.bands + 1;
+    const int y = start_row + (int)(blockDim.y * blockIdx.y + threadIdx.y) * rows_per_thread;
+    const int band2 = blockIdx.z;
+    const int groups = (end_col - start_col + 31) / 32;
+    const int per_chunk = (groups + (int)gridDim.x - 1) / (int)gridDim.x;
+    const int col_lo = start_col + 32 * per_chunk * (int)blockIdx.x;
+    const int col_hi = min(end_col, col_lo + 32 * per_chunk);
+    uint64_cu accum_row[rows_per_thread] = {0};
+    s0_cm_columns<rows_per_thread>(p, flt_angles, y, end_row, col_lo, col_hi, w, src_stride,
+                                   s0_cm_cube_shifts(ws, band2), shift_sub[band2], accum_row);
+    const int rows = end_row - start_row;
+#pragma unroll
+    for (int row = 0; row < rows_per_thread; ++row) {
+        const uint64_cu part = warp_reduce_u64(accum_row[row]);
+        if (threadIdx.x == 0 && (y + row) < end_row) {
+            partials[((size_t)band2 * rows + (y + row - start_row)) * gridDim.x + blockIdx.x] =
+                part;
+        }
+    }
 }
 
 } // namespace
@@ -1003,6 +1046,17 @@ ADM_CM_AIM_LINE(4); /* adm_cm_aim_line_kernel_4 */
     }
 ADM_CM_AIM_SPLIT(2); /* adm_cm_aim_split_kernel_2 */
 ADM_CM_AIM_SPLIT(4); /* adm_cm_aim_split_kernel_4 */
+
+#define ADM_CM_SPLIT(rows_per_thread)                                                              \
+    __global__ void adm_cm_split_kernel_##rows_per_thread(                                         \
+        AdmBufferCuda buf, int h, int w, int start_row, int end_row, int start_col, int end_col,   \
+        int src_stride, AdmFixedParametersCuda params, WarpShift ws, uint64_cu *partials)          \
+    {                                                                                              \
+        adm_cm_split_kernel<rows_per_thread>(buf, h, w, start_row, end_row, start_col, end_col,    \
+                                             src_stride, params, ws, partials);                    \
+    }
+ADM_CM_SPLIT(2); /* adm_cm_split_kernel_2 */
+ADM_CM_SPLIT(4); /* adm_cm_split_kernel_4 */
 
 /* One thread per (band, row): the row's partials summed, rounded once, added
  * to the band's accumulator (see adm_cm_aim_split_kernel). */

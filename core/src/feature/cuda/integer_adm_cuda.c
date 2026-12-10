@@ -122,12 +122,12 @@ typedef struct AdmStateCuda {
         /* Scale-0 AIM CM with its columns split over blocks, and the pass
          * that rounds each row's summed partials (adm_cm_aim_device). */
         func_adm_cm_aim_split_kernel_2, func_adm_cm_aim_split_kernel_4,
-        func_adm_cm_aim_finish_kernel;
+        func_adm_cm_aim_finish_kernel, func_adm_cm_split_kernel_2, func_adm_cm_split_kernel_4;
 
-    /* Row partials of the split AIM CM launch: 3 bands x rows x chunks
-     * words, grown to the largest geometry seen. */
-    CUdeviceptr aim_partials;
-    size_t aim_partials_bytes;
+    /* Row partials of the split scale-0 AIM CM and CM launches: 3 bands x
+     * rows x chunks words each, grown to the largest geometry seen. */
+    CUdeviceptr aim_partials, cm_partials;
+    size_t aim_partials_bytes, cm_partials_bytes;
 
     /* SM count of the device this state is bound to, queried once at init.
      * Used to size the AIM CM launch — see `adm_cm_aim_rows_per_thread`. Zero means the
@@ -537,6 +537,69 @@ static WarpShift adm_cm_warp_shift_scale0(int w)
 
 static int adm_cm_aim_rows_per_thread(const AdmStateCuda *s, int buffer_h, int blocky);
 
+/* Column chunks of the scale-0 AIM CM launch: one block per (chunk, row
+ * block, band). The row blocks alone gave 84-270 blocks of a long column loop
+ * each (0.16 ms of 1.16 ms of kernels per 720p frame, nsys 2026-12-10);
+ * splitting the 30-column tiles fills about four blocks per SM. The split is
+ * exact: integer partials, each row rounded once after its sum. */
+static int adm_cm_aim_chunks(const AdmStateCuda *s, int row_blocks, int columns)
+{
+    const int tiles = DIV_ROUND_UP(columns, 30);
+    const int sms = s->sm_count > 0 ? s->sm_count : 128;
+    const int want = DIV_ROUND_UP(4 * sms, 3 * row_blocks);
+    return want < 1 ? 1 : (want > tiles ? tiles : want);
+}
+
+/* `*buffer` of at least `bytes` (stream-ordered: earlier launches still
+ * reading the old one finish first). */
+static int adm_grow_partials(CudaFunctions *cu_f, CUstream stream, CUdeviceptr *buffer,
+                             size_t *have, size_t bytes)
+{
+    if (bytes <= *have)
+        return 0;
+    if (*buffer)
+        CHECK_CUDA_RETURN(cu_f, cuMemFreeAsync(*buffer, stream));
+    *buffer = 0;
+    *have = 0;
+    CHECK_CUDA_RETURN(cu_f, cuMemAllocAsync(buffer, bytes, stream));
+    *have = bytes;
+    return 0;
+}
+
+/* A split scale-0 CM launch (`split`: grid chunks x row blocks x bands, its
+ * row partials in `partials`) and the pass that rounds each row into
+ * `accum` (adm_cm_aim_finish_kernel). */
+static int adm_launch_split(CudaFunctions *cu_f, CUstream stream, CUfunction split,
+                            CUfunction finish, AdmBufferCuda *buf, int w, int h,
+                            const AdmCmRegion *r, int src_stride, AdmFixedParametersCuda *p,
+                            WarpShift *ws, CUdeviceptr *partials, int chunks, int row_blocks,
+                            int blockx, int blocky, int64_t **accum, uint32_t *shift,
+                            uint32_t *add_shift)
+{
+    int buffer_h = r->end_row - r->start_row;
+    AdmCmRegion region = *r;
+    void *split_args[] = {buf,
+                          &h,
+                          &w,
+                          &region.start_row,
+                          &region.end_row,
+                          &region.start_col,
+                          &region.end_col,
+                          &src_stride,
+                          p,
+                          ws,
+                          partials};
+    CHECK_CUDA_RETURN(cu_f, cuLaunchKernel(split, (unsigned)chunks, (unsigned)row_blocks, 3,
+                                           (unsigned)blockx, (unsigned)blocky, 1, 0, stream,
+                                           split_args, NULL));
+    void *finish_args[] = {partials, &buffer_h, &chunks, (void *)accum, shift, add_shift};
+    const int threads = 128;
+    CHECK_CUDA_RETURN(cu_f, cuLaunchKernel(finish, (unsigned)DIV_ROUND_UP(3 * buffer_h, threads),
+                                           1, 1, threads, 1, 1, 0, stream, finish_args, NULL));
+    return 0;
+}
+
+
 static int adm_cm_device(AdmStateCuda *s, AdmBufferCuda *buf, int w, int h, int src_stride,
                          int csf_a_stride, AdmFixedParametersCuda *p, CudaFunctions *cu_f,
                          CUstream c_stream)
@@ -561,35 +624,24 @@ static int adm_cm_device(AdmStateCuda *s, AdmBufferCuda *buf, int w, int h, int 
         const int rows_per_thread = adm_cm_aim_rows_per_thread(s, buffer_h, BLOCKY);
         CUfunction line_kernel = (rows_per_thread == 4) ? s->func_adm_cm_line_kernel_4 :
                                                           s->func_adm_cm_line_kernel_2;
-        /* The kernel's accum_per_block parameter is unused. */
-        CUdeviceptr no_accum = 0;
-
-        void *args[] = {buf,
-                        &h,
-                        &w,
-                        &r.top,
-                        &r.bottom,
-                        &r.left,
-                        &r.right,
-                        &r.start_row,
-                        &r.end_row,
-                        &r.start_col,
-                        &r.end_col,
-                        &src_stride,
-                        &csf_a_stride,
-                        &buffer_h,
-                        &buffer_stride,
-                        &no_accum,
-                        p,
-                        &scale,
-                        (void *)&buf->adm_cm[scale],
-                        &ws,
-                        &shift_inner_accum,
-                        &add_shift_inner_accum};
-
-        CHECK_CUDA_RETURN(cu_f, cuLaunchKernel(line_kernel, 1,
-                                               DIV_ROUND_UP(buffer_h, BLOCKY * rows_per_thread), 3,
-                                               BLOCKX, BLOCKY, 1, 0, c_stream, args, NULL));
+        const int row_blocks = DIV_ROUND_UP(buffer_h, BLOCKY * rows_per_thread);
+        /* Exact column split, as the AIM launch (adm_cm_aim_chunks): 32-column groups. */
+        const int chunks = adm_cm_aim_chunks(s, row_blocks, (buffer_stride + 31) / 32 * 30);
+        const int err = adm_grow_partials(cu_f, c_stream, &s->cm_partials, &s->cm_partials_bytes,
+                                          (size_t)3 * (size_t)buffer_h * (size_t)chunks *
+                                              sizeof(uint64_t));
+        if (err)
+            return err;
+        CUfunction split = (rows_per_thread == 4) ? s->func_adm_cm_split_kernel_4 :
+                                                    s->func_adm_cm_split_kernel_2;
+        (void)line_kernel;
+        (void)csf_a_stride;
+        const int launched = adm_launch_split(
+            cu_f, c_stream, split, s->func_adm_cm_aim_finish_kernel, buf, w, h, &r, src_stride, p,
+            &ws, &s->cm_partials, chunks, row_blocks, BLOCKX, BLOCKY, &buf->adm_cm[scale],
+            &shift_inner_accum, &add_shift_inner_accum);
+        if (launched)
+            return launched;
     }
     return 0;
 }
@@ -660,19 +712,6 @@ static int adm_cm_aim_rows_per_thread(const AdmStateCuda *s, int buffer_h, int b
     return (s->sm_count == 0 || blocks_at_4 * 2 >= s->sm_count) ? 4 : 2;
 }
 
-/* Column chunks of the scale-0 AIM CM launch: one block per (chunk, row
- * block, band). The row blocks alone gave 84-270 blocks of a long column loop
- * each (0.16 ms of 1.16 ms of kernels per 720p frame, nsys 2026-12-10);
- * splitting the 30-column tiles fills about four blocks per SM. The split is
- * exact: integer partials, each row rounded once after its sum. */
-static int adm_cm_aim_chunks(const AdmStateCuda *s, int row_blocks, int columns)
-{
-    const int tiles = DIV_ROUND_UP(columns, 30);
-    const int sms = s->sm_count > 0 ? s->sm_count : 128;
-    const int want = DIV_ROUND_UP(4 * sms, 3 * row_blocks);
-    return want < 1 ? 1 : (want > tiles ? tiles : want);
-}
-
 /* AIM CM dispatch for scale 0 (int16 path) — ADR-0746. */
 static int adm_cm_aim_device(AdmStateCuda *s, AdmBufferCuda *buf, int w, int h, int src_stride,
                              int csf_a_stride, AdmFixedParametersCuda *p, CudaFunctions *cu_f,
@@ -693,30 +732,20 @@ static int adm_cm_aim_device(AdmStateCuda *s, AdmBufferCuda *buf, int w, int h, 
     const int rows_per_thread = adm_cm_aim_rows_per_thread(s, buffer_h, BLOCKY);
     const int row_blocks = DIV_ROUND_UP(buffer_h, BLOCKY * rows_per_thread);
     const int chunks = adm_cm_aim_chunks(s, row_blocks, r.end_col - r.start_col);
-    const size_t bytes = (size_t)3 * (size_t)buffer_h * (size_t)chunks * sizeof(uint64_t);
-    if (bytes > s->aim_partials_bytes) {
-        if (s->aim_partials)
-            CHECK_CUDA_RETURN(cu_f, cuMemFreeAsync(s->aim_partials, c_stream));
-        s->aim_partials = 0;
-        s->aim_partials_bytes = 0;
-        CHECK_CUDA_RETURN(cu_f, cuMemAllocAsync(&s->aim_partials, bytes, c_stream));
-        s->aim_partials_bytes = bytes;
-    }
+    const int err = adm_grow_partials(cu_f, c_stream, &s->aim_partials, &s->aim_partials_bytes,
+                                      (size_t)3 * (size_t)buffer_h * (size_t)chunks *
+                                          sizeof(uint64_t));
+    if (err)
+        return err;
     CUfunction split = (rows_per_thread == 4) ? s->func_adm_cm_aim_split_kernel_4 :
                                                 s->func_adm_cm_aim_split_kernel_2;
-    void *split_args[] = {buf,          &h,          &w,       &r.start_row, &r.end_row,
-                          &r.start_col, &r.end_col, &src_stride, p,          &ws,
-                          &s->aim_partials};
-    CHECK_CUDA_RETURN(cu_f, cuLaunchKernel(split, (unsigned)chunks, (unsigned)row_blocks, 3, BLOCKX,
-                                           BLOCKY, 1, 0, c_stream, split_args, NULL));
-    void *finish_args[] = {&s->aim_partials, &buffer_h, (void *)&chunks,
-                           (void *)&buf->adm_aim_cm[scale], &shift_inner_accum,
-                           &add_shift_inner_accum};
-    const int finish_threads = 128;
-    CHECK_CUDA_RETURN(cu_f, cuLaunchKernel(s->func_adm_cm_aim_finish_kernel,
-                                           (unsigned)DIV_ROUND_UP(3 * buffer_h, finish_threads), 1,
-                                           1, finish_threads, 1, 1, 0, c_stream, finish_args,
-                                           NULL));
+    const int launched = adm_launch_split(cu_f, c_stream, split, s->func_adm_cm_aim_finish_kernel,
+                                          buf, w, h, &r, src_stride, p, &ws, &s->aim_partials,
+                                          chunks, row_blocks, BLOCKX, BLOCKY,
+                                          &buf->adm_aim_cm[scale], &shift_inner_accum,
+                                          &add_shift_inner_accum);
+    if (launched)
+        return launched;
     (void)csf_a_stride;
     return 0;
 }
@@ -1561,6 +1590,10 @@ static int adm_cuda_get_cm_functions(CudaFunctions *cu_f, AdmStateCuda *s)
                                                 s->adm_cm_module, "adm_cm_aim_split_kernel_4"));
     CHECK_CUDA_RETURN(cu_f, cuModuleGetFunction(&s->func_adm_cm_aim_finish_kernel,
                                                 s->adm_cm_module, "adm_cm_aim_finish_kernel"));
+    CHECK_CUDA_RETURN(cu_f, cuModuleGetFunction(&s->func_adm_cm_split_kernel_2, s->adm_cm_module,
+                                                "adm_cm_split_kernel_2"));
+    CHECK_CUDA_RETURN(cu_f, cuModuleGetFunction(&s->func_adm_cm_split_kernel_4, s->adm_cm_module,
+                                                "adm_cm_split_kernel_4"));
     return 0;
 }
 
@@ -1868,6 +1901,10 @@ static int close_fex_cuda(VmafFeatureExtractor *fex)
     if (s->aim_partials) {
         (void)fex->cu_state->f->cuMemFreeAsync(s->aim_partials, s->str);
         s->aim_partials = 0;
+    }
+    if (s->cm_partials) {
+        (void)fex->cu_state->f->cuMemFreeAsync(s->cm_partials, s->str);
+        s->cm_partials = 0;
     }
     int ret = adm_cuda_destroy_stream_events(fex->cu_state, s);
     if (ret)
