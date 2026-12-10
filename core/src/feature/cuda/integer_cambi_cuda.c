@@ -79,11 +79,13 @@
 /* c-values chunking (integer_cambi_sycl.cpp cvals_chunks()): enough column
  * threads to fill the device, row chunks of at least CAMBI_CUDA_MIN_CHUNK_ROWS
  * rows, and at most CAMBI_CUDA_HIST_BUDGET bytes of per-chunk histograms. */
-/* 2048 items per SM and 8-row chunks: at 720p on a 170-SM RTX 5090 the
- * c-values pass took 0.73 ms per frame at 512 / 32 and 0.36 ms here (the
- * extra window priming is cheaper than the idle SMs); the counts are exact
- * either way. */
-#define CAMBI_CUDA_ITEMS_PER_SM 2048u
+/* Items per SM. One run alone fills the device best with 2048 (720p, 170-SM
+ * RTX 5090: 0.36 ms per frame against 0.73 ms at 512). A scoring server runs
+ * several at once, and there every chunk's window priming is work another
+ * run's kernels could use: 128 scores the most (12 clients, 720p, interleaved,
+ * 2026-12-10: 1,703-1,721 frames/s against 1,591-1,628 at 2048, 1,480-1,509
+ * at 32). The counts are exact at any chunking. */
+#define CAMBI_CUDA_ITEMS_PER_SM 128u
 #define CAMBI_CUDA_FALLBACK_SMS 32
 #define CAMBI_CUDA_MIN_CHUNK_ROWS 8u
 #define CAMBI_CUDA_HIST_BUDGET ((size_t)64u << 20u)
