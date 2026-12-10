@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <list>
 #include <unordered_map>
@@ -112,21 +113,27 @@ class Cache
         return result;
     }
 
-    /* Keep the release event of a frame over `e`, dropping completed ones. */
+    /* Keep the release event of a frame over `e`. Completed fences are
+     * destroyed as they are found: each holds one of VMAFx's 4,096
+     * release-event slots until destroyed (cuda/import_fence.c), and the
+     * thousands of cached pictures of a long pass ran them out (2026-12-10).
+     * When more than kFenceSweepAt are held, every entry is swept. */
     void keep_fence(Entry *e, const VmafxFence &fence)
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        auto &f = e->fences;
-        for (size_t i = 0; i < f.size();) {
-            if (driver().cu->cuEventQuery(reinterpret_cast<CUevent>(f[i].handle)) == CUDA_SUCCESS) {
-                (void)vmafx_fence_destroy(&f[i], nullptr);
-                f[i] = f.back();
-                f.pop_back();
-            } else {
-                i++;
-            }
+        prune_locked(e);
+        e->fences.push_back(fence);
+        if (++fences_ >= kFenceSweepAt) {
+            for (auto &kv : map_)
+                prune_locked(kv.second);
         }
-        f.push_back(fence);
+    }
+
+    /* Fences of the frames alive and of the cache (for the long-run test). */
+    size_t fences_held()
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return fences_;
     }
 
     /* A frame's release callback: `user` is the Entry. */
@@ -144,6 +151,24 @@ class Cache
     }
 
   private:
+    static constexpr size_t kFenceSweepAt = 256;
+
+    /* Destroy e's completed fences (mutex_ held, context current or pushed). */
+    void prune_locked(Entry *e)
+    {
+        const ContextScope scope;
+        auto &f = e->fences;
+        for (size_t i = 0; i < f.size();) {
+            if (vmaf_device::destroy_if_done(&f[i])) {
+                f[i] = f.back();
+                f.pop_back();
+                fences_--;
+            } else {
+                i++;
+            }
+        }
+    }
+
     Cache()
     {
         const char *mib = std::getenv("VMAFX_REFERENCE_CACHE_MIB");
@@ -154,6 +179,10 @@ class Cache
     static void destroy(Entry *e)
     {
         const ContextScope scope;
+        {
+            const std::lock_guard<std::mutex> lock(get().mutex_);
+            get().fences_ -= e->fences.size();
+        }
         for (VmafxFence &f : e->fences) {
             (void)vmafx_fence_wait(&f, UINT64_MAX, nullptr);
             (void)vmafx_fence_destroy(&f, nullptr);
@@ -167,6 +196,7 @@ class Cache
     std::list<Entry *> lru_; /* most recent first */
     size_t bytes_ = 0;
     size_t budget_ = 0;
+    size_t fences_ = 0;
 };
 
 class ReferenceInputImpl final : public ReferenceInput
@@ -174,6 +204,11 @@ class ReferenceInputImpl final : public ReferenceInput
   public:
     ~ReferenceInputImpl() override
     {
+        /* The long-run check reads these from the server log: both stay
+         * bounded over any number of runs. */
+        if (std::getenv("VMAFX_REPORT_FENCES"))
+            std::fprintf(stderr, "vmaf device inputs: %zu cache fences, %zu idle pool fences\n",
+                         Cache::get().fences_held(), Pool::get().fenced());
         const ContextScope scope;
         if (staging_)
             driver().cu->cuMemFreeHost(staging_);

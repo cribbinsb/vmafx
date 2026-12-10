@@ -35,6 +35,17 @@ ContextScope::~ContextScope()
     driver().cu->cuCtxPopCurrent(&popped);
 }
 
+bool destroy_if_done(VmafxFence *fence)
+{
+    if (fence->kind != VMAFX_FENCE_CUDA_EVENT)
+        return true;
+    if (driver().cu->cuEventQuery(reinterpret_cast<CUevent>(fence->handle)) != CUDA_SUCCESS)
+        return false;
+    (void)vmafx_fence_destroy(fence, nullptr);
+    *fence = VMAFX_FENCE_INIT;
+    return true;
+}
+
 Pool &Pool::get()
 {
     static Pool pool;
@@ -51,6 +62,8 @@ Buffer *Pool::acquire(size_t bytes, CUstream stream)
             b = list.back();
             list.pop_back();
             idle_ -= bytes;
+            if (b->fence.kind == VMAFX_FENCE_CUDA_EVENT)
+                fenced_--;
         }
     }
     if (!b) {
@@ -69,6 +82,23 @@ Buffer *Pool::acquire(size_t bytes, CUstream stream)
     return b;
 }
 
+void Pool::sweep_locked()
+{
+    const ContextScope scope;
+    for (auto &entry : free_) {
+        for (Buffer *b : entry.second) {
+            if (b->fence.kind == VMAFX_FENCE_CUDA_EVENT && destroy_if_done(&b->fence))
+                fenced_--;
+        }
+    }
+}
+
+size_t Pool::fenced()
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return fenced_;
+}
+
 void Pool::released(void *user) { get().give_back(static_cast<Buffer *>(user)); }
 
 void Pool::give_back(Buffer *b)
@@ -78,6 +108,8 @@ void Pool::give_back(Buffer *b)
         if (idle_ + b->bytes <= kIdleBytes) {
             free_[b->bytes].push_back(b);
             idle_ += b->bytes;
+            if (b->fence.kind == VMAFX_FENCE_CUDA_EVENT && ++fenced_ >= kFenceSweepAt)
+                sweep_locked();
             return;
         }
     }

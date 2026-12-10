@@ -75,13 +75,28 @@ class Pool
     void give_back(Buffer *b);
     /* A VmafxFrameReleaseCallback: `user` is the Buffer. */
     static void released(void *user);
+    /* Idle buffers still holding a release fence (the long-run check). */
+    size_t fenced();
 
   private:
+    /* Destroy the completed release fences of idle buffers (mutex_ held): a
+     * fence holds one of VMAFx's 4,096 release-event slots until destroyed
+     * (cuda/import_fence.c), and idle buffers would otherwise keep theirs
+     * until reused (2026-12-10: a 5,810-stream pass ran out at ~1,400). */
+    void sweep_locked();
+
     static constexpr size_t kIdleBytes = size_t{1} << 30;
+    /* Idle buffers holding a fence that trigger a sweep. */
+    static constexpr size_t kFenceSweepAt = 64;
     std::mutex mutex_;
     std::map<size_t, std::vector<Buffer *>> free_;
     size_t idle_ = 0;
+    size_t fenced_ = 0;
 };
+
+/* Destroy `fence` if its event has completed; true when destroyed (the
+ * primary context must be current). */
+bool destroy_if_done(VmafxFence *fence);
 
 /* One plane of a buffer: bytes from its start, and its row pitch. */
 struct PlaneLayout {
