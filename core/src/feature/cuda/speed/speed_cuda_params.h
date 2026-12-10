@@ -30,7 +30,7 @@ extern "C" {
 #define SPEED_CUDA_MEANS_THREADS 128u   /* 25 x channels threads */
 #define SPEED_CUDA_COV_MIN_THREADS 32u  /* covariance block, power of two */
 #define SPEED_CUDA_COV_MAX_THREADS 256u /* covariance block, power of two */
-#define SPEED_CUDA_LINALG_THREADS 64u   /* one block per channel */
+#define SPEED_CUDA_LINALG_THREADS 256u   /* one block per channel */
 #define SPEED_CUDA_SOLVE_THREADS 128u   /* one thread per (channel, block) */
 
 /* Raw planes the kernels read: `minuend - subtrahend` per channel (see
