@@ -86,7 +86,8 @@ struct SpeedCudaPipeline {
     CUmodule module;
     CUfunction fn[SPEED_FN_COUNT];
     VmafCudaBuffer *buf[SPEED_BUF_COUNT];
-    void *h_tail;     /* pinned copy of SPEED_BUF_TAIL */
+    void *h_tail;     /* pinned copies of SPEED_BUF_TAIL, one per slot */
+    VmafCudaKernelSlots slots; /* frames in flight (kernel_template.h) */
     float *h_entropy; /* the host tail's scratch: 2 x blocks */
     SpeedGpuTailLayout tail;
     SpeedGpuConfig config;
@@ -181,6 +182,8 @@ int speed_cuda_pipeline_close(SpeedCudaPipeline **pipeline)
     SpeedCudaPipeline *p = *pipeline;
     /* Quiesce the private stream before anything it may reference goes. */
     int rc = vmaf_cuda_kernel_lifecycle_close(&p->lc, p->cu_state);
+    if (!rc)
+        rc = vmaf_cuda_kernel_slots_close(&p->slots, p->cu_state);
     if (rc)
         return rc;
     for (int id = 0; id < SPEED_BUF_COUNT; id++)
@@ -276,7 +279,7 @@ static int speed_allocate(SpeedCudaPipeline *p)
     p->h_entropy = malloc((size_t)2u * p->config.geometry.blocks * sizeof(*p->h_entropy));
     if (!p->h_entropy)
         return -ENOMEM;
-    return vmaf_cuda_buffer_host_alloc(p->cu_state, &p->h_tail, p->tail.bytes);
+    return vmaf_cuda_buffer_host_alloc(p->cu_state, &p->h_tail, p->slots.n * p->tail.bytes);
 }
 
 static int speed_configure(SpeedCudaPipeline *p, const SpeedInternalOptions *opt, unsigned width,
@@ -317,6 +320,8 @@ int speed_cuda_pipeline_open(SpeedCudaPipeline **out, VmafCudaState *cu_state,
     int err = speed_configure(p, opt, width, height, bpc);
     if (!err)
         err = vmaf_cuda_kernel_lifecycle_init(&p->lc, cu_state);
+    if (!err)
+        err = vmaf_cuda_kernel_slots_init(&p->slots, cu_state);
     if (!err)
         err = speed_in_context(p, speed_load_kernels);
     if (!err)
@@ -461,8 +466,27 @@ int speed_cuda_pipeline_fence(SpeedCudaPipeline *p, CUstream stream)
     return vmaf_cuda_kernel_submit_post_record(&p->lc, p->cu_state);
 }
 
+int speed_cuda_pipeline_begin(SpeedCudaPipeline *p, CUstream stream, unsigned index)
+{
+    if (!p)
+        return -EINVAL;
+    if (p->slots.n > 1u && index > 0u) {
+        CHECK_CUDA_RETURN(p->cu_state->f,
+                          cuStreamWaitEvent(stream,
+                                            p->slots.finished[vmaf_cuda_slot_of(&p->slots, index - 1u)],
+                                            CU_EVENT_WAIT_DEFAULT));
+    }
+    return 0;
+}
+
 int speed_cuda_pipeline_submit(SpeedCudaPipeline *p, const SpeedGpuChannelBinding *bindings,
                                CUstream stream)
+{
+    return speed_cuda_pipeline_submit_frame(p, bindings, stream, 0u);
+}
+
+int speed_cuda_pipeline_submit_frame(SpeedCudaPipeline *p, const SpeedGpuChannelBinding *bindings,
+                                     CUstream stream, unsigned index)
 {
     if (!p || !bindings)
         return -EINVAL;
@@ -484,9 +508,11 @@ int speed_cuda_pipeline_submit(SpeedCudaPipeline *p, const SpeedGpuChannelBindin
     CudaFunctions *cu_f = p->cu_state->f;
     CHECK_CUDA_RETURN(cu_f, cuEventRecord(p->lc.submit, stream));
     CHECK_CUDA_RETURN(cu_f, cuStreamWaitEvent(p->lc.str, p->lc.submit, CU_EVENT_WAIT_DEFAULT));
-    CHECK_CUDA_RETURN(cu_f, cuMemcpyDtoHAsync(p->h_tail, speed_dptr(p, SPEED_BUF_TAIL),
-                                              p->tail.bytes, p->lc.str));
-    return vmaf_cuda_kernel_submit_post_record(&p->lc, p->cu_state);
+    const unsigned slot = vmaf_cuda_slot_of(&p->slots, index);
+    CHECK_CUDA_RETURN(cu_f, cuMemcpyDtoHAsync((char *)p->h_tail + (size_t)slot * p->tail.bytes,
+                                              speed_dptr(p, SPEED_BUF_TAIL), p->tail.bytes,
+                                              p->lc.str));
+    return vmaf_cuda_kernel_submit_post_record_slot(&p->lc, &p->slots, p->cu_state, slot);
 }
 
 int speed_cuda_pipeline_wait(SpeedCudaPipeline *p)
@@ -498,14 +524,22 @@ int speed_cuda_pipeline_wait(SpeedCudaPipeline *p)
 
 int speed_cuda_pipeline_collect(SpeedCudaPipeline *p, SpeedGpuFrameResult *out)
 {
-    if (!out)
+    return speed_cuda_pipeline_collect_frame(p, 0u, out);
+}
+
+int speed_cuda_pipeline_collect_frame(SpeedCudaPipeline *p, unsigned index, SpeedGpuFrameResult *out)
+{
+    if (!p || !out)
         return -EINVAL;
-    const int err = speed_cuda_pipeline_wait(p);
+    const unsigned slot = vmaf_cuda_slot_of(&p->slots, index);
+    const int err = vmaf_cuda_kernel_collect_wait_slot(&p->lc, &p->slots, p->cu_state, slot);
     if (err)
         return err;
     /* The host tail: entropies and score from the block just read back, with
      * speed.c's statements and the host's log2() (ADR-1477). */
-    return speed_internal_gpu_tail_scores(&p->config, p->channels, p->h_tail, p->h_entropy, out);
+    return speed_internal_gpu_tail_scores(&p->config, p->channels,
+                                          (const char *)p->h_tail + (size_t)slot * p->tail.bytes,
+                                          p->h_entropy, out);
 }
 
 /* NOLINTEND(modernize-use-nullptr) */

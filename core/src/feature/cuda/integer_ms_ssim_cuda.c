@@ -168,6 +168,9 @@ typedef struct MsSsimStateCuda {
      * (ADR-0246). Multi-buffer pyramid state stays outside the
      * template's single-pair readback bundle. */
     VmafCudaKernelLifecycle lc;
+    /* Frames in flight (kernel_template.h): each plane's h_sums holds one
+     * block of sums per slot. */
+    VmafCudaKernelSlots slots;
     CUfunction func_to_float;
     CUfunction func_decimate;
     CUfunction func_horiz;
@@ -429,10 +432,10 @@ static int ms_ssim_alloc_intermediates(VmafCudaState *cu_state, MsSsimStateCuda 
 }
 
 /* One plane's pinned readback of its per-scale sums. */
-static int ms_ssim_alloc_plane_host(VmafCudaState *cu_state, MsSsimPlaneCuda *pl)
+static int ms_ssim_alloc_plane_host(VmafCudaState *cu_state, MsSsimPlaneCuda *pl, unsigned slots)
 {
     return vmaf_cuda_buffer_host_alloc(cu_state, (void **)&pl->h_sums,
-                                       MS_SSIM_REDUCE_SUMS * sizeof(double));
+                                       slots * MS_SSIM_REDUCE_SUMS * sizeof(double));
 }
 
 /* Every buffer of the extractor. A failure leaves the rest NULL for
@@ -444,7 +447,7 @@ static int ms_ssim_alloc_buffers(VmafFeatureExtractor *fex, MsSsimStateCuda *s)
     for (unsigned p = 0u; p < s->n_planes && !ret; p++) {
         ret = ms_ssim_alloc_plane_device(cu_state, &s->planes[p]);
         if (!ret)
-            ret = ms_ssim_alloc_plane_host(cu_state, &s->planes[p]);
+            ret = ms_ssim_alloc_plane_host(cu_state, &s->planes[p], s->slots.n);
     }
     return ret;
 }
@@ -460,6 +463,8 @@ static int init_fex_cuda(VmafFeatureExtractor *fex, enum VmafPixelFormat pix_fmt
     ms_ssim_configure_scales(s, pix_fmt);
 
     err = vmaf_cuda_kernel_lifecycle_init(&s->lc, fex->cu_state);
+    if (!err)
+        err = vmaf_cuda_kernel_slots_init(&s->slots, fex->cu_state);
     if (err)
         return ms_ssim_init_failure(fex, err);
     err = ms_ssim_load_kernels(fex, s);
@@ -605,7 +610,8 @@ static int ms_ssim_submit_scale(MsSsimStateCuda *s, CudaFunctions *cu_f, const M
 /* Every scale's l, c and s sums of one plane, on the device in a fixed order
  * (ms_ssim_reduce.h), and their readback: two launches and 15 doubles per
  * plane instead of every window's terms. */
-static int ms_ssim_submit_sums(MsSsimStateCuda *s, CudaFunctions *cu_f, const MsSsimPlaneCuda *pl)
+static int ms_ssim_submit_sums(MsSsimStateCuda *s, CudaFunctions *cu_f, const MsSsimPlaneCuda *pl,
+                               unsigned slot)
 {
     MsSsimReduceArgs args;
     for (int i = 0; i < MS_SSIM_SCALES; i++) {
@@ -625,14 +631,15 @@ static int ms_ssim_submit_sums(MsSsimStateCuda *s, CudaFunctions *cu_f, const Ms
     CHECK_CUDA_RETURN(cu_f, cuLaunchKernel(s->func_reduce_partials, MS_SSIM_REDUCE_SUMS, 1, 1,
                                            MS_SSIM_REDUCE_THREADS, 1, 1, 0, s->lc.str,
                                            partials_params, NULL));
-    CHECK_CUDA_RETURN(cu_f, cuMemcpyDtoHAsync(pl->h_sums, sums,
-                                              MS_SSIM_REDUCE_SUMS * sizeof(double), s->lc.str));
+    CHECK_CUDA_RETURN(cu_f,
+                      cuMemcpyDtoHAsync(pl->h_sums + (size_t)slot * MS_SSIM_REDUCE_SUMS, sums,
+                                        MS_SSIM_REDUCE_SUMS * sizeof(double), s->lc.str));
     return 0;
 }
 
 /* One plane's whole frame: staging, pyramid and every scale's terms. */
 static int ms_ssim_submit_plane(VmafFeatureExtractor *fex, MsSsimStateCuda *s, VmafPicture *ref_pic,
-                                VmafPicture *dist_pic, unsigned plane)
+                                VmafPicture *dist_pic, unsigned plane, unsigned slot)
 {
     CudaFunctions *cu_f = fex->cu_state->f;
     const MsSsimPlaneCuda *pl = &s->planes[plane];
@@ -642,7 +649,7 @@ static int ms_ssim_submit_plane(VmafFeatureExtractor *fex, MsSsimStateCuda *s, V
     for (int i = 0; i < MS_SSIM_SCALES && !err; i++)
         err = ms_ssim_submit_scale(s, cu_f, pl, i);
     if (!err)
-        err = ms_ssim_submit_sums(s, cu_f, pl);
+        err = ms_ssim_submit_sums(s, cu_f, pl, slot);
     return err;
 }
 
@@ -656,7 +663,8 @@ static int submit_fex_cuda(VmafFeatureExtractor *fex, VmafPicture *ref_pic, Vmaf
 
     s->index = index;
     for (unsigned p = 0u; p < s->n_planes; p++) {
-        const int err = ms_ssim_submit_plane(fex, s, ref_pic, dist_pic, p);
+        const int err =
+            ms_ssim_submit_plane(fex, s, ref_pic, dist_pic, p, vmaf_cuda_slot_of(&s->slots, index));
         if (err)
             return err;
     }
@@ -667,13 +675,20 @@ static int submit_fex_cuda(VmafFeatureExtractor *fex, VmafPicture *ref_pic, Vmaf
      * false and collect() falls back to the legacy per-stream
      * cuStreamSynchronize via vmaf_cuda_kernel_collect_wait. */
     CHECK_CUDA_RETURN(cu_f, cuEventRecord(s->lc.finished, s->lc.str));
+    if (s->slots.n > 1u) {
+        /* lc.finished still orders the next frame's staging (above); the
+         * slot's event fences this frame's sums for its collect. */
+        CHECK_CUDA_RETURN(cu_f, cuEventRecord(s->slots.finished[vmaf_cuda_slot_of(&s->slots, index)],
+                                              s->lc.str));
+        return 0;
+    }
     (void)vmaf_cuda_drain_batch_register(&s->lc);
     return 0;
 }
 
 /* One plane's per-scale means, as iqa_ssim() returns them, and its score, as
  * ms_ssim.c combines them. */
-static void ms_ssim_plane_scores(const MsSsimPlaneCuda *pl, MsSsimPlaneScores *out)
+static void ms_ssim_plane_scores(const MsSsimPlaneCuda *pl, unsigned slot, MsSsimPlaneScores *out)
 {
     double *l_means = out->l;
     double *c_means = out->c;
@@ -682,7 +697,8 @@ static void ms_ssim_plane_scores(const MsSsimPlaneCuda *pl, MsSsimPlaneScores *o
         const unsigned w_final = pl->scale_w_final[i];
         const unsigned h_final = pl->scale_h_final[i];
         /* iqa_ssim()'s l_sum, c_sum and s_sum, added on the device. */
-        const double *sums = &pl->h_sums[i * MS_SSIM_REDUCE_TERMS];
+        const double *sums =
+            &pl->h_sums[(size_t)slot * MS_SSIM_REDUCE_SUMS + (size_t)i * MS_SSIM_REDUCE_TERMS];
         const double total_l = sums[0];
         const double total_c = sums[1];
         const double total_s = sums[2];
@@ -758,14 +774,15 @@ static int collect_fex_cuda(VmafFeatureExtractor *fex, unsigned index,
      * lc.finished as part of its batched flush, this is a no-op
      * (lc.drained is true → reset and return). Otherwise falls back
      * to cuStreamSynchronize(lc.str). */
-    const int wait_err = vmaf_cuda_kernel_collect_wait(&s->lc, fex->cu_state);
+    const unsigned slot = vmaf_cuda_slot_of(&s->slots, index);
+    const int wait_err = vmaf_cuda_kernel_collect_wait_slot(&s->lc, &s->slots, fex->cu_state, slot);
     if (wait_err)
         return wait_err;
 
     MsSsimPlaneScores scores[MS_SSIM_MAX_PLANES];
     memset(scores, 0, sizeof(scores));
     for (unsigned p = 0u; p < s->n_planes; p++) {
-        ms_ssim_plane_scores(&s->planes[p], &scores[p]);
+        ms_ssim_plane_scores(&s->planes[p], slot, &scores[p]);
         const int err = ms_ssim_validate_plane(&scores[p], p, index);
         if (err)
             return err;
@@ -834,6 +851,7 @@ static int close_fex_cuda(VmafFeatureExtractor *fex)
     if (ret)
         return ret;
 
+    ms_ssim_keep_first_error(&ret, vmaf_cuda_kernel_slots_close(&s->slots, fex->cu_state));
     ms_ssim_keep_first_error(&ret, ms_ssim_free_planes(fex->cu_state, s));
     ms_ssim_keep_first_error(&ret, ms_ssim_free_intermediates(fex->cu_state, s));
     ms_ssim_keep_first_error(&ret, vmaf_dictionary_free(&s->feature_name_dict));
@@ -856,7 +874,7 @@ VmafFeatureExtractor vmaf_fex_float_ms_ssim_cuda = {
     .options = options,
     .priv_size = sizeof(MsSsimStateCuda),
     .provided_features = provided_features,
-    .flags = VMAF_FEATURE_EXTRACTOR_CUDA,
+    .flags = VMAF_FEATURE_EXTRACTOR_CUDA | VMAF_FEATURE_EXTRACTOR_CUDA_SLOTS,
     .chars =
         {
             .n_dispatches_per_frame = 18,

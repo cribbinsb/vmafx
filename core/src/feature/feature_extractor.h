@@ -92,6 +92,10 @@ enum VmafFeatureExtractorFlags {
      * name skips it unless this flag is requested, so the C extractor stays
      * the default; vmaf_feature_extractor_impl_select() swaps it in. */
     VMAF_FEATURE_EXTRACTOR_RUST = 1 << 8,
+    /* A CUDA extractor whose submit()/collect() keep one result slot per frame
+     * in flight (cuda/kernel_template.h VmafCudaKernelSlots): the engine may
+     * submit frame N before it collects the frames before it. */
+    VMAF_FEATURE_EXTRACTOR_CUDA_SLOTS = 1 << 9,
 };
 
 struct VmafFeatureExtractorContext;

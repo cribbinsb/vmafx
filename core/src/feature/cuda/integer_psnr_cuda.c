@@ -87,7 +87,9 @@ typedef struct PsnrStateCuda {
     /* Per-plane readback slots (one (device SSE accumulator, pinned host)
      * pair per plane). The template's docstring explicitly authorises
      * multi-readback layouts for multi-plane reductions. */
-    VmafCudaKernelReadback rb[PSNR_NUM_PLANES];
+    VmafCudaKernelReadback rb[VMAF_CUDA_SLOTS_MAX][PSNR_NUM_PLANES];
+    /* One readback set per frame in flight (kernel_template.h). */
+    VmafCudaKernelSlots slots;
     CUfunction funcbpc8;
     CUfunction funcbpc16;
     /* PTX module backing the PSNR kernels — owned here so
@@ -200,11 +202,16 @@ static int psnr_init_unwind(VmafFeatureExtractor *fex, PsnrStateCuda *s, int cau
     const int phase_rc = vmaf_cuda_kernel_lifecycle_close(&s->lc, fex->cu_state);
     if (phase_rc)
         return rc ? rc : phase_rc;
+    const int slots_rc = vmaf_cuda_kernel_slots_close(&s->slots, fex->cu_state);
+    if (slots_rc && !rc)
+        rc = slots_rc;
 
-    for (unsigned p = 0; p < s->n_planes; p++) {
-        const int e = vmaf_cuda_kernel_readback_free(&s->rb[p], fex->cu_state);
-        if (e && !rc)
-            rc = e;
+    for (unsigned k = 0; k < VMAF_CUDA_SLOTS_MAX; k++) {
+        for (unsigned p = 0; p < s->n_planes; p++) {
+            const int e = vmaf_cuda_kernel_readback_free(&s->rb[k][p], fex->cu_state);
+            if (e && !rc)
+                rc = e;
+        }
     }
     int e = vmaf_dictionary_free(&s->feature_name_dict);
     if (e && !rc)
@@ -304,10 +311,15 @@ static int init_fex_cuda(VmafFeatureExtractor *fex, enum VmafPixelFormat pix_fmt
     /* Per-plane readback pairs (device SSE accumulator + pinned host
      * slot) via the template. One pair per plane — matches the
      * template's documented multi-plane PSNR pattern. */
-    for (unsigned p = 0; p < s->n_planes; p++) {
-        err = vmaf_cuda_kernel_readback_alloc(&s->rb[p], fex->cu_state, sizeof(uint64_t));
-        if (err)
-            return psnr_init_unwind(fex, s, err);
+    err = vmaf_cuda_kernel_slots_init(&s->slots, fex->cu_state);
+    if (err)
+        return psnr_init_unwind(fex, s, err);
+    for (unsigned k = 0; k < s->slots.n; k++) {
+        for (unsigned p = 0; p < s->n_planes; p++) {
+            err = vmaf_cuda_kernel_readback_alloc(&s->rb[k][p], fex->cu_state, sizeof(uint64_t));
+            if (err)
+                return psnr_init_unwind(fex, s, err);
+        }
     }
 
     s->feature_name_dict =
@@ -344,20 +356,21 @@ static int submit_fex_cuda(VmafFeatureExtractor *fex, VmafPicture *ref_pic, Vmaf
      * on the private readback stream could land after some of the chroma
      * kernel's atomic adds and erase them. */
     CUstream pic_stream = vmaf_cuda_picture_get_stream(ref_pic);
-    int err = vmaf_cuda_kernel_submit_pre_launch(&s->lc, fex->cu_state, &s->rb[0], pic_stream,
+    VmafCudaKernelReadback *const rb = s->rb[vmaf_cuda_slot_of(&s->slots, index)];
+    int err = vmaf_cuda_kernel_submit_pre_launch(&s->lc, fex->cu_state, &rb[0], pic_stream,
                                                  vmaf_cuda_picture_get_ready_event(dist_pic));
     if (err)
         return err;
     for (unsigned p = 1; p < s->n_planes; p++) {
         CHECK_CUDA_RETURN(cu_f,
-                          cuMemsetD8Async(s->rb[p].device->data, 0, s->rb[p].bytes, pic_stream));
+                          cuMemsetD8Async(rb[p].device->data, 0, rb[p].bytes, pic_stream));
     }
 
     /* One dispatch per active plane against per-plane (w, h). All
      * three execute on the picture stream so the per-frame ordering
      * with motion_cuda.c et al. is preserved. */
     for (unsigned p = 0; p < s->n_planes; p++) {
-        err = psnr_cuda_dispatch(ref_pic, dist_pic, s->rb[p].device, ref_pic->w[p], ref_pic->h[p],
+        err = psnr_cuda_dispatch(ref_pic, dist_pic, rb[p].device, ref_pic->w[p], ref_pic->h[p],
                                  p, s->bpc, s->funcbpc8, s->funcbpc16, cu_f, pic_stream);
         if (err)
             return err;
@@ -371,11 +384,11 @@ static int submit_fex_cuda(VmafFeatureExtractor *fex, VmafPicture *ref_pic, Vmaf
     CHECK_CUDA_RETURN(cu_f, cuEventRecord(s->lc.submit, pic_stream));
     CHECK_CUDA_RETURN(cu_f, cuStreamWaitEvent(s->lc.str, s->lc.submit, CU_EVENT_WAIT_DEFAULT));
     for (unsigned p = 0; p < s->n_planes; p++) {
-        CHECK_CUDA_RETURN(cu_f, cuMemcpyDtoHAsync(s->rb[p].host_pinned,
-                                                  (CUdeviceptr)s->rb[p].device->data,
-                                                  s->rb[p].bytes, s->lc.str));
+        CHECK_CUDA_RETURN(cu_f, cuMemcpyDtoHAsync(rb[p].host_pinned, (CUdeviceptr)rb[p].device->data,
+                                                  rb[p].bytes, s->lc.str));
     }
-    return vmaf_cuda_kernel_submit_post_record(&s->lc, fex->cu_state);
+    return vmaf_cuda_kernel_submit_post_record_slot(&s->lc, &s->slots, fex->cu_state,
+                                                    vmaf_cuda_slot_of(&s->slots, index));
 }
 
 /* Feature names — same arrays as the CPU path
@@ -390,7 +403,8 @@ static const char *const apsnr_name[PSNR_NUM_PLANES] = {"apsnr_y", "apsnr_cb", "
 static int psnr_cuda_emit_plane(PsnrStateCuda *s, unsigned p, unsigned index,
                                 VmafFeatureCollector *feature_collector)
 {
-    const uint64_t sse = *(const uint64_t *)s->rb[p].host_pinned;
+    const uint64_t sse =
+        *(const uint64_t *)s->rb[vmaf_cuda_slot_of(&s->slots, index)][p].host_pinned;
     if (s->enable_apsnr) {
         vmaf_psnr_clip_sse_add(&s->apsnr_sse[p], sse);
         s->apsnr_n_pixels[p] += (uint64_t)s->height[p] * s->width[p];
@@ -414,7 +428,8 @@ static int collect_fex_cuda(VmafFeatureExtractor *fex, unsigned index,
 
     /* Drain the private readback stream so the host pinned buffers are
      * safe to read. One drain covers all three plane accumulators. */
-    int err = vmaf_cuda_kernel_collect_wait(&s->lc, fex->cu_state);
+    int err = vmaf_cuda_kernel_collect_wait_slot(&s->lc, &s->slots, fex->cu_state,
+                                                 vmaf_cuda_slot_of(&s->slots, index));
     if (err)
         return err;
 
@@ -471,7 +486,8 @@ VmafFeatureExtractor vmaf_fex_psnr_cuda = {
     .provided_features = provided_features,
     /* TEMPORAL as the CPU psnr: `--subsample N` must still feed every frame
      * to the `enable_apsnr` totals, not one frame in N. */
-    .flags = VMAF_FEATURE_EXTRACTOR_CUDA | VMAF_FEATURE_EXTRACTOR_TEMPORAL,
+    .flags = VMAF_FEATURE_EXTRACTOR_CUDA | VMAF_FEATURE_EXTRACTOR_TEMPORAL |
+             VMAF_FEATURE_EXTRACTOR_CUDA_SLOTS,
     /* 3 dispatches/frame (one per plane), reduction-dominated; AUTO +
      * 1080p area matches motion's profile (see ADR-0181 / ADR-0182).
      * Three small dispatches are still well under the threshold where

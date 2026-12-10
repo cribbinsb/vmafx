@@ -68,6 +68,17 @@ int speed_cuda_pipeline_fence(SpeedCudaPipeline *pipeline, CUstream stream);
  * (speed_internal_gpu_tail_scores(), ADR-1477). */
 int speed_cuda_pipeline_collect(SpeedCudaPipeline *pipeline, SpeedGpuFrameResult *out);
 
+/* Frames in flight (VmafCudaState.frames_in_flight): `begin` makes the
+ * frame's stream wait (on the device) for the previous frame's readback,
+ * whose device block the frame overwrites; submit_frame / collect_frame use
+ * frame `index`'s host slot. */
+int speed_cuda_pipeline_begin(SpeedCudaPipeline *pipeline, CUstream stream, unsigned index);
+int speed_cuda_pipeline_submit_frame(SpeedCudaPipeline *pipeline,
+                                     const SpeedGpuChannelBinding *bindings, CUstream stream,
+                                     unsigned index);
+int speed_cuda_pipeline_collect_frame(SpeedCudaPipeline *pipeline, unsigned index,
+                                      SpeedGpuFrameResult *out);
+
 /* The same wait without a result (after speed_cuda_pipeline_fence()). */
 int speed_cuda_pipeline_wait(SpeedCudaPipeline *pipeline);
 

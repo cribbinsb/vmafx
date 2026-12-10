@@ -41,6 +41,9 @@ typedef struct VmafCudaBuffer {
 
 typedef struct CudaFunctions CudaFunctions;
 
+/* Most frames an extractor keeps in flight (VmafCudaState.frames_in_flight). */
+#define VMAF_CUDA_SLOTS_MAX 8u
+
 typedef struct VmafCudaState {
     CUcontext ctx;
     CUstream str;
@@ -48,6 +51,12 @@ typedef struct VmafCudaState {
     CudaFunctions *f;
     int release_ctx;
     bool imported;
+    /* Frames an extractor of a slotted context keeps in flight: its result
+     * slots, frame index % frames_in_flight (kernel_template.h,
+     * VmafCudaKernelSlots). 0 or 1: one slot, the drain-batch order (collect
+     * a frame before submitting the next). Set by the engine before the first
+     * extractor is initialised (libvmaf.c, cuda_frames_in_flight). */
+    unsigned frames_in_flight;
 } VmafCudaState;
 /* NOLINTEND(modernize-use-using) */
 

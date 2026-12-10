@@ -189,12 +189,14 @@ static int init_fex_cuda(VmafFeatureExtractor *fex, enum VmafPixelFormat pix_fmt
  * reference picture's stream after the distorted upload. The caller holds
  * the CUDA context. */
 static int sc_enqueue_frame(SpeedChromaCudaState *s, CudaFunctions *cu_f, VmafPicture *ref_pic,
-                            VmafPicture *dist_pic)
+                            VmafPicture *dist_pic, unsigned index)
 {
     CUstream stream = vmaf_cuda_picture_get_stream(ref_pic);
     CHECK_CUDA_RETURN(cu_f, cuStreamWaitEvent(stream, vmaf_cuda_picture_get_ready_event(dist_pic),
                                               CU_EVENT_WAIT_DEFAULT));
-    int err = speed_cuda_pipeline_stage(s->pipeline, 0u, ref_pic, 1u, stream);
+    int err = speed_cuda_pipeline_begin(s->pipeline, stream, index);
+    if (!err)
+        err = speed_cuda_pipeline_stage(s->pipeline, 0u, ref_pic, 1u, stream);
     if (!err)
         err = speed_cuda_pipeline_stage(s->pipeline, 1u, dist_pic, 1u, stream);
     if (!err)
@@ -209,7 +211,7 @@ static int sc_enqueue_frame(SpeedChromaCudaState *s, CudaFunctions *cu_f, VmafPi
         {.minuend = 2, .subtrahend = -1},
         {.minuend = 3, .subtrahend = -1},
     };
-    return speed_cuda_pipeline_submit(s->pipeline, bindings, stream);
+    return speed_cuda_pipeline_submit_frame(s->pipeline, bindings, stream, index);
 }
 
 static int submit_fex_cuda(VmafFeatureExtractor *fex, VmafPicture *ref_pic, VmafPicture *ref_pic_90,
@@ -217,11 +219,10 @@ static int submit_fex_cuda(VmafFeatureExtractor *fex, VmafPicture *ref_pic, Vmaf
 {
     (void)ref_pic_90;
     (void)dist_pic_90;
-    (void)index;
     SpeedChromaCudaState *s = fex->priv;
     CudaFunctions *cu_f = fex->cu_state->f;
     CHECK_CUDA_RETURN(cu_f, cuCtxPushCurrent(fex->cu_state->ctx));
-    const int err = sc_enqueue_frame(s, cu_f, ref_pic, dist_pic);
+    const int err = sc_enqueue_frame(s, cu_f, ref_pic, dist_pic, index);
     const CUresult pop = cu_f->cuCtxPopCurrent(NULL);
     return err ? err : vmaf_cuda_result_to_errno((int)pop);
 }
@@ -292,7 +293,7 @@ static int collect_fex_cuda(VmafFeatureExtractor *fex, unsigned index,
 {
     SpeedChromaCudaState *s = fex->priv;
     SpeedGpuFrameResult result;
-    const int err = speed_cuda_pipeline_collect(s->pipeline, &result);
+    const int err = speed_cuda_pipeline_collect_frame(s->pipeline, index, &result);
     if (err)
         return err;
     tally_frame(s, &result, index);
@@ -318,7 +319,7 @@ VmafFeatureExtractor vmaf_fex_speed_chroma_cuda = {
     .options = options,
     .priv_size = sizeof(SpeedChromaCudaState),
     .provided_features = provided_features,
-    .flags = VMAF_FEATURE_EXTRACTOR_CUDA,
+    .flags = VMAF_FEATURE_EXTRACTOR_CUDA | VMAF_FEATURE_EXTRACTOR_CUDA_SLOTS,
 };
 
 /* NOLINTEND(modernize-use-nullptr) */

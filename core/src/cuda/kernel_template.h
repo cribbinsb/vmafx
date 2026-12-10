@@ -389,6 +389,85 @@ static inline int vmaf_cuda_kernel_readback_free(VmafCudaKernelReadback *rb,
         rb->bytes = 0;
     return rc;
 }
+/*
+ * Result slots of a pipelined extractor. With cu_state->frames_in_flight = K
+ * > 1 the engine submits frame N before it collects frame N - K + 1, so a
+ * frame's readback must not share a host or device buffer (or a fence) with
+ * the frames still in flight: an extractor keeps K copies of them, frame
+ * index % K, and `finished[slot]` fences slot's readback. The device-side
+ * work stays on the picture stream, in frame order; only the readbacks
+ * overlap the next frames' kernels. n == 1: today's single slot and the
+ * lifecycle's own `finished` / drain-batch path.
+ */
+typedef struct VmafCudaKernelSlots {
+    unsigned n;
+    CUevent finished[VMAF_CUDA_SLOTS_MAX];
+} VmafCudaKernelSlots;
+
+static inline unsigned vmaf_cuda_slots_count(const VmafCudaState *cu_state)
+{
+    const unsigned k = cu_state->frames_in_flight;
+    return k < 1u ? 1u : (k > VMAF_CUDA_SLOTS_MAX ? VMAF_CUDA_SLOTS_MAX : k);
+}
+
+static inline unsigned vmaf_cuda_slot_of(const VmafCudaKernelSlots *slots, unsigned index)
+{
+    return slots->n > 1u ? index % slots->n : 0u;
+}
+
+/* The slot events (with the context pushed by the caller or not: pushes). */
+static inline int vmaf_cuda_kernel_slots_init(VmafCudaKernelSlots *slots, VmafCudaState *cu_state)
+{
+    slots->n = vmaf_cuda_slots_count(cu_state);
+    if (slots->n == 1u)
+        return 0;
+    CudaFunctions *cu_f = cu_state->f;
+    CHECK_CUDA_RETURN(cu_f, cuCtxPushCurrent(cu_state->ctx));
+    int err = 0;
+    for (unsigned i = 0; i < slots->n && !err; i++) {
+        const CUresult res = cu_f->cuEventCreate(&slots->finished[i], CU_EVENT_DISABLE_TIMING | CU_EVENT_BLOCKING_SYNC);
+        err = vmaf_cuda_result_to_errno((int)res);
+    }
+    (void)cu_f->cuCtxPopCurrent(NULL);
+    return err;
+}
+
+static inline int vmaf_cuda_kernel_slots_close(VmafCudaKernelSlots *slots, VmafCudaState *cu_state)
+{
+    int rc = 0;
+    for (unsigned i = 0; i < VMAF_CUDA_SLOTS_MAX; i++) {
+        if (slots->finished[i] != NULL) {
+            const int e = vmaf_cuda_event_destroy(cu_state, &slots->finished[i]);
+            if (e != 0 && rc == 0)
+                rc = e;
+        }
+    }
+    return rc;
+}
+
+/* submit(): fence slot's readback (enqueued on lc->str); one slot keeps the
+ * lifecycle's own fence and drain-batch registration. */
+static inline int vmaf_cuda_kernel_submit_post_record_slot(VmafCudaKernelLifecycle *lc,
+                                                           VmafCudaKernelSlots *slots,
+                                                           VmafCudaState *cu_state, unsigned slot)
+{
+    if (slots->n == 1u)
+        return vmaf_cuda_kernel_submit_post_record(lc, cu_state);
+    CHECK_CUDA_RETURN(cu_state->f, cuEventRecord(slots->finished[slot], lc->str));
+    return 0;
+}
+
+/* collect(): slot's readback is on the host. */
+static inline int vmaf_cuda_kernel_collect_wait_slot(VmafCudaKernelLifecycle *lc,
+                                                     VmafCudaKernelSlots *slots,
+                                                     VmafCudaState *cu_state, unsigned slot)
+{
+    if (slots->n == 1u)
+        return vmaf_cuda_kernel_collect_wait(lc, cu_state);
+    CHECK_CUDA_RETURN(cu_state->f, cuEventSynchronize(slots->finished[slot]));
+    return 0;
+}
+
 /* NOLINTEND(modernize-use-nullptr) */
 
 #ifdef __cplusplus

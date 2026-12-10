@@ -153,7 +153,8 @@ typedef struct CambiStateCuda {
     CUmodule module;
     CUfunction fn[CAMBI_FN_COUNT];
     VmafCudaBuffer *buf[CAMBI_BUF_COUNT];
-    CambiCudaResults *h_results; /* pinned */
+    CambiCudaResults *h_results; /* pinned: one block per slot */
+    VmafCudaKernelSlots slots;   /* frames in flight (kernel_template.h) */
 
     /* Configuration options (mirrors CambiState). */
     int enc_width;
@@ -532,6 +533,7 @@ static int cambi_release(CambiStateCuda *s, int rc)
         const int lc_rc = vmaf_cuda_kernel_lifecycle_close(&s->lc, s->cu_state);
         if (lc_rc)
             return cambi_preserve(rc, lc_rc);
+        rc = cambi_preserve(rc, vmaf_cuda_kernel_slots_close(&s->slots, s->cu_state));
         for (int id = 0; id < CAMBI_BUF_COUNT; id++)
             rc = cambi_preserve(rc, vmaf_cuda_buffer_free_owned(s->cu_state, &s->buf[id]));
         rc = cambi_preserve(rc,
@@ -574,7 +576,7 @@ static int cambi_allocate(CambiStateCuda *s)
             return err;
     }
     return vmaf_cuda_buffer_host_alloc(s->cu_state, (void **)&s->h_results,
-                                       sizeof(CambiCudaResults));
+                                       s->slots.n * sizeof(CambiCudaResults));
 }
 
 static int cambi_upload(CambiStateCuda *s, CambiCudaBufferId id, const void *host)
@@ -636,6 +638,8 @@ static int cambi_init_device(VmafFeatureExtractor *fex, CambiStateCuda *s)
     cambi_scale_geometry(s, topk, sms);
     s->cu_state = fex->cu_state;
     int err = vmaf_cuda_kernel_lifecycle_init(&s->lc, fex->cu_state);
+    if (!err)
+        err = vmaf_cuda_kernel_slots_init(&s->slots, fex->cu_state);
     if (!err)
         err = cambi_in_context(s, cambi_load_kernels);
     if (!err)
@@ -902,11 +906,19 @@ static int cambi_enqueue_scale_score(const CambiStateCuda *s, CUstream stream, i
 }
 
 /* The whole frame on the distorted picture's stream, then the one readback
- * on the private stream behind an event. Never waits. */
-static int cambi_enqueue_frame(CambiStateCuda *s, VmafPicture *dist)
+ * on the private stream behind an event. Never waits. With frames in flight
+ * the stream first waits (on the device) for the previous frame's readback:
+ * the reset below zeroes the result block that readback copies. */
+static int cambi_enqueue_frame(CambiStateCuda *s, VmafPicture *dist, unsigned index)
 {
     CudaFunctions *cu_f = s->cu_state->f;
     CUstream stream = vmaf_cuda_picture_get_stream(dist);
+    const unsigned slot = vmaf_cuda_slot_of(&s->slots, index);
+    if (s->slots.n > 1u && index > 0u) {
+        CHECK_CUDA_RETURN(cu_f, cuStreamWaitEvent(
+                                    stream, s->slots.finished[vmaf_cuda_slot_of(&s->slots, index - 1u)],
+                                    CU_EVENT_WAIT_DEFAULT));
+    }
     int err = cambi_enqueue_reset(s, stream);
     if (!err)
         err = cambi_enqueue_preprocess(s, stream, dist);
@@ -925,9 +937,10 @@ static int cambi_enqueue_frame(CambiStateCuda *s, VmafPicture *dist)
         return err;
     CHECK_CUDA_RETURN(cu_f, cuEventRecord(s->lc.submit, stream));
     CHECK_CUDA_RETURN(cu_f, cuStreamWaitEvent(s->lc.str, s->lc.submit, CU_EVENT_WAIT_DEFAULT));
-    CHECK_CUDA_RETURN(cu_f, cuMemcpyDtoHAsync(s->h_results, cambi_dptr(s, CAMBI_BUF_RESULTS),
-                                              sizeof(CambiCudaResults), s->lc.str));
-    return vmaf_cuda_kernel_submit_post_record(&s->lc, s->cu_state);
+    CHECK_CUDA_RETURN(cu_f,
+                      cuMemcpyDtoHAsync(s->h_results + slot, cambi_dptr(s, CAMBI_BUF_RESULTS),
+                                        sizeof(CambiCudaResults), s->lc.str));
+    return vmaf_cuda_kernel_submit_post_record_slot(&s->lc, &s->slots, s->cu_state, slot);
 }
 
 static int submit_fex_cuda(VmafFeatureExtractor *fex, VmafPicture *ref_pic, VmafPicture *ref_pic_90,
@@ -936,11 +949,10 @@ static int submit_fex_cuda(VmafFeatureExtractor *fex, VmafPicture *ref_pic, Vmaf
     (void)ref_pic;
     (void)ref_pic_90;
     (void)dist_pic_90;
-    (void)index;
     CambiStateCuda *s = fex->priv;
     CudaFunctions *cu_f = fex->cu_state->f;
     CHECK_CUDA_RETURN(cu_f, cuCtxPushCurrent(fex->cu_state->ctx));
-    const int err = cambi_enqueue_frame(s, dist_pic);
+    const int err = cambi_enqueue_frame(s, dist_pic, index);
     const CUresult pop = cu_f->cuCtxPopCurrent(NULL);
     return err ? err : vmaf_cuda_result_to_errno((int)pop);
 }
@@ -953,10 +965,11 @@ static int collect_fex_cuda(VmafFeatureExtractor *fex, unsigned index,
                             VmafFeatureCollector *feature_collector)
 {
     CambiStateCuda *s = fex->priv;
-    const int err = vmaf_cuda_kernel_collect_wait(&s->lc, fex->cu_state);
+    const unsigned slot = vmaf_cuda_slot_of(&s->slots, index);
+    const int err = vmaf_cuda_kernel_collect_wait_slot(&s->lc, &s->slots, fex->cu_state, slot);
     if (err)
         return err;
-    const CambiCudaResults *r = s->h_results;
+    const CambiCudaResults *r = s->h_results + slot;
     if (r->status & CAMBI_CUDA_STATUS_INVALID_INPUT) {
         vmaf_log(VMAF_LOG_LEVEL_ERROR,
                  "cambi_cuda: frame %u holds samples above the %u-bit maximum\n", index,
@@ -994,7 +1007,7 @@ VmafFeatureExtractor vmaf_fex_cambi_cuda = {
     .options = options,
     .priv_size = sizeof(CambiStateCuda),
     .provided_features = provided_features,
-    .flags = VMAF_FEATURE_EXTRACTOR_CUDA,
+    .flags = VMAF_FEATURE_EXTRACTOR_CUDA | VMAF_FEATURE_EXTRACTOR_CUDA_SLOTS,
     /* Device-resident (ADR-1379): about 68 launches per frame — validate,
      * preprocess, mask, and per scale two decimates, two filter passes, row
      * masks, c-values and seven top-K kernels — and one 88-byte readback. No

@@ -139,6 +139,17 @@ typedef struct VmafContext {
         } cfg;
         VmafCudaState state;
         VmafCudaCookie cookie;
+        /* Pipelined dispatch (cuda_frames_in_flight): whether it was decided,
+         * and the indices submitted and not yet collected, oldest first. */
+        bool inflight_decided;
+        unsigned inflight[VMAF_CUDA_SLOTS_MAX];
+        unsigned inflight_n;
+        /* The end of the last pipelined frame's submission on its reference
+         * and distorted picture streams: the next frame's picture streams
+         * wait for both, so a frame's kernels never overlap the previous
+         * frame's on the extractors' scratch buffers, whatever streams the
+         * pictures come with. */
+        CUevent frame_done[2];
         VmafGpuPicturePool *ring_buffer;
         struct {
             VmafCudaState *state;
@@ -2126,6 +2137,10 @@ static int vmaf_close_backends(VmafContext *vmaf)
             return err;
         vmaf->cuda.ring_buffer = NULL;
     }
+    for (unsigned i = 0; i < 2u; i++) {
+        if (vmaf->cuda.frame_done[i])
+            (void)vmaf_cuda_event_destroy(&vmaf->cuda.state, &vmaf->cuda.frame_done[i]);
+    }
     err = vmaf_cuda_drain_batch_thread_destroy(&vmaf->cuda.state);
     if (err)
         return err;
@@ -3357,6 +3372,8 @@ static int flush_context_serial(VmafContext *vmaf)
 }
 
 #ifdef HAVE_CUDA
+static int cuda_collect_inflight(VmafContext *vmaf, unsigned keep);
+
 static int flush_context_cuda(VmafContext *vmaf)
 {
     int err = 0;
@@ -3370,6 +3387,8 @@ static int flush_context_cuda(VmafContext *vmaf)
      * still catches any non-template-extractor stragglers. */
     err |= vmaf_cuda_drain_batch_flush(&vmaf->cuda.state);
     vmaf_cuda_drain_batch_close();
+    /* Pipelined frames still in flight, oldest first. */
+    err |= cuda_collect_inflight(vmaf, 0u);
     RegisteredFeatureExtractors rfe = vmaf->registered_feature_extractors;
     for (unsigned i = 0; i < rfe.cnt; i++) {
         if (rfe.fex_ctx[i]->fex->flags & VMAF_FEATURE_EXTRACTOR_CUDA) {
@@ -4038,12 +4057,136 @@ static int read_pictures_cuda_submit_current(VmafContext *vmaf, VmafPicture *ref
     return 0;
 }
 
+/* Frames in flight per run: VMAFX_FRAMES_IN_FLIGHT (default 1: off). Measured
+ * 2026-12-10 (one server, 12 clients, NVDEC input): K = 1 1,479-1,503 frames/s,
+ * K = 2 1,367-1,400, K = 4 1,379-1,412, scores identical: the other runs of the
+ * server already fill a run's gaps, and the per-extractor slot waits cost more
+ * than the overlap gains. Kept for a ring of per-frame CUDA graphs. Used when
+ * every CUDA extractor registered keeps one result slot per frame in
+ * flight (VMAF_FEATURE_EXTRACTOR_CUDA_SLOTS), none reads the previous picture
+ * through the engine, and every frame is scored (no subsample); else 1, the
+ * drain-batch order. Decided once, before any extractor is initialised (their
+ * init() sizes their slots from cu_state->frames_in_flight). */
+static unsigned cuda_frames_in_flight(const VmafContext *vmaf)
+{
+    const char *env = getenv("VMAFX_FRAMES_IN_FLIGHT");
+    unsigned k = env ? (unsigned)strtoul(env, NULL, 10) : 1u;
+    if (k < 2u || vmaf->cfg.n_subsample > 1u || vmaf->thread_pool)
+        return 1u;
+    k = k > VMAF_CUDA_SLOTS_MAX ? VMAF_CUDA_SLOTS_MAX : k;
+    RegisteredFeatureExtractors rfe = vmaf->registered_feature_extractors;
+    for (unsigned i = 0; i < rfe.cnt; i++) {
+        const uint64_t flags = rfe.fex_ctx[i]->fex->flags;
+        if (!(flags & VMAF_FEATURE_EXTRACTOR_CUDA))
+            continue;
+        if (!(flags & VMAF_FEATURE_EXTRACTOR_CUDA_SLOTS) ||
+            (flags & VMAF_FEATURE_EXTRACTOR_PREV_REF) || !rfe.fex_ctx[i]->fex->submit ||
+            !rfe.fex_ctx[i]->fex->collect)
+            return 1u;
+    }
+    return k;
+}
+
+/* Collect every CUDA extractor's results of frame `index` (pipelined). */
+static int cuda_collect_frame(VmafContext *vmaf, unsigned index)
+{
+    int err = 0;
+    RegisteredFeatureExtractors rfe = vmaf->registered_feature_extractors;
+    for (unsigned i = 0; i < rfe.cnt && !err; i++) {
+        VmafFeatureExtractorContext *fex_ctx = rfe.fex_ctx[i];
+        if ((fex_ctx->fex->flags & VMAF_FEATURE_EXTRACTOR_CUDA) && fex_ctx->fex->collect)
+            err = vmaf_feature_extractor_context_collect(fex_ctx, index, vmaf->feature_collector);
+    }
+    return err;
+}
+
+/* Collect the oldest frames until fewer than `keep` stay in flight. */
+static int cuda_collect_inflight(VmafContext *vmaf, unsigned keep)
+{
+    int err = 0;
+    while (vmaf->cuda.inflight_n > keep && !err) {
+        err = cuda_collect_frame(vmaf, vmaf->cuda.inflight[0]);
+        vmaf->cuda.inflight_n--;
+        memmove(vmaf->cuda.inflight, vmaf->cuda.inflight + 1,
+                vmaf->cuda.inflight_n * sizeof(vmaf->cuda.inflight[0]));
+    }
+    return err;
+}
+
+/* Pipelined frame: submit frame `index` to every CUDA extractor, then collect
+ * the frames that leave it more than frames_in_flight - 1 behind. */
+/* Order frame `index`'s picture streams after the previous frame's (`after`
+ * false: wait; true: record). */
+static int cuda_order_frames(VmafContext *vmaf, VmafPicture *ref, VmafPicture *dist, bool after)
+{
+    CudaFunctions *cu_f = vmaf->cuda.state.f;
+    CUstream streams[2] = {vmaf_cuda_picture_get_stream(ref), vmaf_cuda_picture_get_stream(dist)};
+    CHECK_CUDA_RETURN(cu_f, cuCtxPushCurrent(vmaf->cuda.state.ctx));
+    CUresult res = CUDA_SUCCESS;
+    for (unsigned i = 0; i < 2u && res == CUDA_SUCCESS; i++) {
+        if (!vmaf->cuda.frame_done[i])
+            res = cu_f->cuEventCreate(&vmaf->cuda.frame_done[i], CU_EVENT_DISABLE_TIMING);
+    }
+    for (unsigned i = 0; i < 2u && res == CUDA_SUCCESS; i++) {
+        if (after) {
+            res = cu_f->cuEventRecord(vmaf->cuda.frame_done[i], streams[i]);
+        }
+    }
+    /* After the submission each picture stream also waits for the other's
+     * work: extractors launched on one read both pictures, and with frames in
+     * flight no host wait orders a picture's release after those reads. */
+    for (unsigned i = 0; i < 2u && res == CUDA_SUCCESS; i++) {
+        if (after) {
+            res = cu_f->cuStreamWaitEvent(streams[i], vmaf->cuda.frame_done[1u - i], 0);
+        } else {
+            res = cu_f->cuStreamWaitEvent(streams[i], vmaf->cuda.frame_done[0], 0);
+            if (res == CUDA_SUCCESS)
+                res = cu_f->cuStreamWaitEvent(streams[i], vmaf->cuda.frame_done[1], 0);
+        }
+    }
+    (void)cu_f->cuCtxPopCurrent(NULL);
+    return vmaf_cuda_result_to_errno((int)res);
+}
+
+static int read_pictures_cuda_pipelined(VmafContext *vmaf, VmafPicture *ref_device,
+                                        VmafPicture *dist_device, unsigned index)
+{
+    if (vmaf->cuda.inflight_n > 0u) {
+        const int order_err = cuda_order_frames(vmaf, ref_device, dist_device, false);
+        if (order_err)
+            return order_err;
+    }
+    RegisteredFeatureExtractors rfe = vmaf->registered_feature_extractors;
+    for (unsigned i = 0; i < rfe.cnt; i++) {
+        VmafFeatureExtractorContext *fex_ctx = rfe.fex_ctx[i];
+        if (!(fex_ctx->fex->flags & VMAF_FEATURE_EXTRACTOR_CUDA))
+            continue;
+        int err = init_before_dispatch(fex_ctx, ref_device);
+        if (!err)
+            err = vmaf_feature_extractor_context_submit(fex_ctx, ref_device, NULL, dist_device,
+                                                        NULL, index);
+        if (err)
+            return err;
+    }
+    const int order_err = cuda_order_frames(vmaf, ref_device, dist_device, true);
+    if (order_err)
+        return order_err;
+    vmaf->cuda.inflight[vmaf->cuda.inflight_n++] = index;
+    return cuda_collect_inflight(vmaf, vmaf->cuda.state.frames_in_flight - 1u);
+}
+
 static int read_pictures_extractor_loop_cuda(VmafContext *vmaf, VmafPicture *ref_device,
                                              VmafPicture *dist_device, unsigned index)
 {
     if (!vmaf->cuda.state.ctx) {
         return 0;
     }
+    if (!vmaf->cuda.inflight_decided) {
+        vmaf->cuda.state.frames_in_flight = cuda_frames_in_flight(vmaf);
+        vmaf->cuda.inflight_decided = true;
+    }
+    if (vmaf->cuda.state.frames_in_flight > 1u)
+        return read_pictures_cuda_pipelined(vmaf, ref_device, dist_device, index);
     const int err = read_pictures_cuda_collect_pending(vmaf);
     if (err) {
         return err;

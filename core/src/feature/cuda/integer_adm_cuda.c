@@ -44,6 +44,7 @@
 #include "feature/integer_adm_kernels.h"
 #include "feature/nonfinite_score.h"
 #include "drain_batch.h"
+#include "cuda/kernel_template.h"
 #include "picture_cuda.h"
 
 #include <assert.h>
@@ -128,6 +129,12 @@ typedef struct AdmStateCuda {
      * rows x chunks words each, grown to the largest geometry seen. */
     CUdeviceptr aim_partials, cm_partials;
     size_t aim_partials_bytes, cm_partials_bytes;
+
+    /* Frames in flight (kernel_template.h): results_host holds one result
+     * block (both viewing distances) per slot; `read_slot` is the slot the
+     * current collect reads, `submit_slot` the one the current submit fills. */
+    VmafCudaKernelSlots slots;
+    unsigned read_slot, submit_slot;
 
     /* SM count of the device this state is bound to, queried once at init.
      * Used to size the AIM CM launch — see `adm_cm_aim_rows_per_thread`. Zero means the
@@ -911,7 +918,8 @@ typedef struct write_score_parameters_adm {
 /* The read-back result block of `view`. */
 static const int64_t *adm_view_results(const AdmStateCuda *s, unsigned view)
 {
-    return &((const int64_t *)s->buf.results_host)[(size_t)view * RES_BUFFER_SIZE];
+    return &((const int64_t *)s->buf.results_host)[((size_t)s->read_slot * ADM_VIEWS + view) *
+                                                   RES_BUFFER_SIZE];
 }
 
 /* Per-scale DLM numerator / denominator ([2 * scale] / [2 * scale + 1]) and
@@ -1377,9 +1385,24 @@ static int integer_compute_adm_cuda(VmafFeatureExtractor *fex, AdmStateCuda *s,
         return err;
     }
 
-    CHECK_CUDA_RETURN(cu_f, cuMemcpyDtoHAsync(s->buf.results_host, s->buf.tmp_res->data,
+    int64_t *const results = (int64_t *)s->buf.results_host +
+                             (size_t)s->submit_slot * ADM_VIEWS * RES_BUFFER_SIZE;
+    CHECK_CUDA_RETURN(cu_f, cuMemcpyDtoHAsync(results, s->buf.tmp_res->data,
                                               sizeof(int64_t) * RES_BUFFER_SIZE * views, s->str));
     CHECK_CUDA_RETURN(cu_f, cuEventRecord(s->finished, s->str));
+    if (s->slots.n > 1u) {
+        /* The slot's fence; all of ADM's work is on s->str, in frame order.
+         * The pictures' streams wait for it too: ADM reads them on s->str,
+         * and with frames in flight no host wait orders their release (their
+         * `finished` event, recorded on their stream after the submit, then
+         * covers ADM's reads). */
+        CHECK_CUDA_RETURN(cu_f, cuEventRecord(s->slots.finished[s->submit_slot], s->str));
+        CHECK_CUDA_RETURN(cu_f, cuStreamWaitEvent(vmaf_cuda_picture_get_stream(ref_pic), s->finished,
+                                                  CU_EVENT_WAIT_DEFAULT));
+        CHECK_CUDA_RETURN(cu_f, cuStreamWaitEvent(vmaf_cuda_picture_get_stream(dis_pic), s->finished,
+                                                  CU_EVENT_WAIT_DEFAULT));
+        return 0;
+    }
     /* Engine-scope fence batching opt-in (T-GPU-OPT-1, ADR-0242).
      * Best-effort: registration failure (overflow / no batch open)
      * silently degrades to the per-stream sync in collect(). */
@@ -1760,7 +1783,7 @@ static int adm_cuda_alloc_buffers(VmafCudaState *cu_state, AdmStateCuda *s, unsi
         return ret;
     }
     return vmaf_cuda_buffer_host_alloc(cu_state, &s->buf.results_host,
-                                       sizeof(uint64_t) * RES_BUFFER_SIZE * ADM_VIEWS);
+                                       s->slots.n * sizeof(uint64_t) * RES_BUFFER_SIZE * ADM_VIEWS);
 }
 
 /* Point the result slots and every DWT / CSF band at their share of the
@@ -1850,6 +1873,9 @@ static int init_fex_cuda(VmafFeatureExtractor *fex, enum VmafPixelFormat pix_fmt
     if (dev_err) {
         return dev_err;
     }
+    const int slots_err = vmaf_cuda_kernel_slots_init(&s->slots, fex->cu_state);
+    if (slots_err)
+        return adm_cuda_init_unwind(fex, s, slots_err);
 
     const int buf_err = adm_cuda_init_buffers(fex, s, w, h);
     if (buf_err)
@@ -1862,10 +1888,9 @@ static int submit_fex_cuda(VmafFeatureExtractor *fex, VmafPicture *ref_pic, Vmaf
 {
     (void)ref_pic_90;
     (void)dist_pic_90;
-    (void)index;
-
     AdmStateCuda *s = fex->priv;
 
+    s->submit_slot = vmaf_cuda_slot_of(&s->slots, index);
     s->submit_w = ref_pic->w[0];
     s->submit_h = ref_pic->h[0];
 
@@ -1878,7 +1903,10 @@ static int collect_fex_cuda(VmafFeatureExtractor *fex, unsigned index,
     AdmStateCuda *s = fex->priv;
     CudaFunctions *cu_f = fex->cu_state->f;
 
-    if (s->drained) {
+    s->read_slot = vmaf_cuda_slot_of(&s->slots, index);
+    if (s->slots.n > 1u) {
+        CHECK_CUDA_RETURN(cu_f, cuEventSynchronize(s->slots.finished[s->read_slot]));
+    } else if (s->drained) {
         s->drained = false;
     } else {
         CHECK_CUDA_RETURN(cu_f, cuStreamSynchronize(s->str));
@@ -1906,6 +1934,7 @@ static int close_fex_cuda(VmafFeatureExtractor *fex)
         (void)fex->cu_state->f->cuMemFreeAsync(s->cm_partials, s->str);
         s->cm_partials = 0;
     }
+    (void)vmaf_cuda_kernel_slots_close(&s->slots, fex->cu_state);
     int ret = adm_cuda_destroy_stream_events(fex->cu_state, s);
     if (ret)
         return ret;
@@ -1960,6 +1989,7 @@ VmafFeatureExtractor vmaf_fex_integer_adm_cuda = {.name = "adm_cuda",
                                                   .provided_features = provided_features,
                                                   .merge = vmaf_adm_merge_view_dist,
                                                   .extend_name_dict = vmaf_adm_extend_name_dict,
-                                                  .flags = VMAF_FEATURE_EXTRACTOR_CUDA};
+                                                  .flags = VMAF_FEATURE_EXTRACTOR_CUDA |
+                                                           VMAF_FEATURE_EXTRACTOR_CUDA_SLOTS};
 
 /* NOLINTEND(modernize-use-nullptr) */

@@ -57,6 +57,10 @@
  * returns once the sync overhead (fixed ~2 ms) is amortised over > 4 frames.
  */
 #define MOTION_BATCH_DEPTH 8
+/* Device and host SAD slots: a batch, and the frames the engine may have
+ * submitted beyond it (VmafCudaState.frames_in_flight): a frame submitted
+ * ahead never zeroes a slot a batch readback still reads. */
+#define MOTION_SAD_SLOTS (MOTION_BATCH_DEPTH + VMAF_CUDA_SLOTS_MAX)
 
 typedef struct MotionStateCuda {
     /* Recorded on the picture stream after each frame's copy and kernel.
@@ -78,7 +82,7 @@ typedef struct MotionStateCuda {
      * ADR-0845). Each submit zeroes its slot and the kernel atomic-adds
      * into it; collect batch-drains all MOTION_BATCH_DEPTH slots in one
      * cuStreamSynchronize instead of one sync per frame. */
-    VmafCudaBuffer *sad[MOTION_BATCH_DEPTH];
+    VmafCudaBuffer *sad[MOTION_SAD_SLOTS];
     /* Single pinned host array of MOTION_BATCH_DEPTH uint64_t values.
      * Index: sad_host[index % MOTION_BATCH_DEPTH]. Allocated once via
      * vmaf_cuda_buffer_host_alloc with size = MOTION_BATCH_DEPTH * 8. */
@@ -293,7 +297,7 @@ static int motion_release_buffers(VmafFeatureExtractor *fex, MotionStateCuda *s,
     motion_preserve_error(&rc, vmaf_cuda_buffer_free_owned(fex->cu_state, &s->raw[0]));
     motion_preserve_error(&rc, vmaf_cuda_buffer_free_owned(fex->cu_state, &s->raw[1]));
     motion_preserve_error(&rc, vmaf_cuda_buffer_free_owned(fex->cu_state, &s->raw[2]));
-    for (int b = 0; b < MOTION_BATCH_DEPTH; b++)
+    for (unsigned b = 0; b < MOTION_SAD_SLOTS; b++)
         motion_preserve_error(&rc, vmaf_cuda_buffer_free_owned(fex->cu_state, &s->sad[b]));
     motion_preserve_error(&rc,
                           vmaf_cuda_buffer_host_free_owned(fex->cu_state, (void **)&s->sad_host));
@@ -401,14 +405,14 @@ static int motion_alloc_buffers(VmafFeatureExtractor *fex, MotionStateCuda *s, u
     }
     /* Allocate MOTION_BATCH_DEPTH device SAD slots (ADR-0845).
      * Each slot is 8 bytes; slots are zeroed per-frame in submit(). */
-    for (int b = 0; b < MOTION_BATCH_DEPTH; b++) {
+    for (unsigned b = 0; b < MOTION_SAD_SLOTS; b++) {
         ret = vmaf_cuda_buffer_alloc(fex->cu_state, &s->sad[b], sizeof(uint64_t));
         if (ret)
             return motion_init_unwind(fex, s, ret);
     }
     /* Single pinned host buffer — MOTION_BATCH_DEPTH × 8 bytes. */
     ret = vmaf_cuda_buffer_host_alloc(fex->cu_state, (void **)&s->sad_host,
-                                      MOTION_BATCH_DEPTH * sizeof(uint64_t));
+                                      MOTION_SAD_SLOTS * sizeof(uint64_t));
     if (ret)
         return motion_init_unwind(fex, s, ret);
     return 0;
@@ -490,15 +494,15 @@ static int motion_readback_slots(MotionStateCuda *s, CudaFunctions *cu_f, unsign
                                  unsigned last)
 {
     for (unsigned i = first; i <= last; i++) {
-        const unsigned slot = i % MOTION_BATCH_DEPTH;
+        const unsigned slot = i % MOTION_SAD_SLOTS;
         CHECK_CUDA_RETURN(cu_f, cuMemcpyDtoHAsync(&s->sad_host[slot], s->sad[slot]->data,
                                                   sizeof(uint64_t), s->str));
     }
     CHECK_CUDA_RETURN(cu_f, cuStreamSynchronize(s->str));
 
     for (unsigned i = first; i <= last; i++) {
-        const unsigned slot = i % MOTION_BATCH_DEPTH;
-        s->score_ring[slot] = normalize_and_scale_sad(s->sad_host[slot], s->frame_w, s->frame_h);
+        s->score_ring[i % MOTION_BATCH_DEPTH] =
+            normalize_and_scale_sad(s->sad_host[i % MOTION_SAD_SLOTS], s->frame_w, s->frame_h);
     }
     return 0;
 }
@@ -698,7 +702,7 @@ static int submit_fex_cuda(VmafFeatureExtractor *fex, VmafPicture *ref_pic, Vmaf
         .pic = ref_pic,
         .cur = s->raw[index % s->ring]->data,
         .prev = has_prev ? s->raw[(index + 1u) % s->ring]->data : 0,
-        .sad = s->sad[index % MOTION_BATCH_DEPTH]->data,
+        .sad = s->sad[index % MOTION_SAD_SLOTS]->data,
         .prev_done = (index > 0u) ? s->event : NULL,
         .width = s->frame_w,
         .height = s->frame_h,
@@ -925,7 +929,8 @@ VmafFeatureExtractor vmaf_fex_integer_motion_cuda = {
     .options = options,
     .priv_size = sizeof(MotionStateCuda),
     .provided_features = provided_features,
-    .flags = VMAF_FEATURE_EXTRACTOR_TEMPORAL | VMAF_FEATURE_EXTRACTOR_CUDA,
+    .flags = VMAF_FEATURE_EXTRACTOR_TEMPORAL | VMAF_FEATURE_EXTRACTOR_CUDA |
+             VMAF_FEATURE_EXTRACTOR_CUDA_SLOTS,
 };
 
 /* NOLINTEND(modernize-use-nullptr) */
