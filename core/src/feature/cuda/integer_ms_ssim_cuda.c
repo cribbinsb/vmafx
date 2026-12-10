@@ -137,14 +137,10 @@ typedef struct MsSsimPlaneCuda {
     VmafCudaBuffer *pyramid_ref[MS_SSIM_SCALES];
     VmafCudaBuffer *pyramid_cmp[MS_SSIM_SCALES];
 
-    /* Per-scale term planes, one term per window in raster order
-     * (ADR-1465): l and c as doubles, s as the float it is. Allocated per
-     * scale (T-GPU-OPT-2 / ADR-0271) so that all 5 scales' horiz + vert_lcs
-     * launches and DtoH copies queue back-to-back on s->lc.str and the
-     * readbacks coalesce with the engine's drain batch. */
-    VmafCudaBuffer *l_terms[MS_SSIM_SCALES];
-    VmafCudaBuffer *c_terms[MS_SSIM_SCALES];
-    VmafCudaBuffer *s_terms[MS_SSIM_SCALES];
+    /* Where each scale's per-block l, c and s partials sit in `partials`
+     * (ms_ssim_vert_lcs_sum writes them, ms_ssim_sum_partials adds them). */
+    MsSsimPartialsLayout layout;
+    unsigned partial_count;
     /* On-device term sums (ms_ssim_reduce.h): first-pass partials, the
      * per-scale l, c and s sums, and their pinned host copy (safe to read
      * after the lifecycle's finished event has been waited on, either via
@@ -175,7 +171,6 @@ typedef struct MsSsimStateCuda {
     CUfunction func_decimate;
     CUfunction func_horiz;
     CUfunction func_vert_lcs;
-    CUfunction func_reduce_terms;
     CUfunction func_reduce_partials;
 
     /* Luma geometry; planes[p] holds each scored plane's own. */
@@ -334,6 +329,13 @@ static void ms_ssim_configure_plane_scales(MsSsimPlaneCuda *pl)
             (pl->scale_h_final[i] + (unsigned)MS_SSIM_BLOCK_Y - 1) / (unsigned)MS_SSIM_BLOCK_Y;
         pl->scale_window_count[i] = (size_t)pl->scale_w_final[i] * pl->scale_h_final[i];
     }
+    unsigned base = 0u;
+    for (int i = 0; i < MS_SSIM_SCALES; i++) {
+        pl->layout.base[i] = base;
+        pl->layout.blocks[i] = pl->scale_grid_x[i] * pl->scale_grid_y[i];
+        base += MS_SSIM_REDUCE_TERMS * pl->layout.blocks[i];
+    }
+    pl->partial_count = base;
 }
 
 static void ms_ssim_configure_scales(MsSsimStateCuda *s, enum VmafPixelFormat pix_fmt)
@@ -371,12 +373,10 @@ static int ms_ssim_load_kernels(VmafFeatureExtractor *fex, MsSsimStateCuda *s)
     CHECK_CUDA_GOTO(cu_f, cuModuleGetFunction(&s->func_decimate, s->module, "ms_ssim_decimate"),
                     fail);
     CHECK_CUDA_GOTO(cu_f, cuModuleGetFunction(&s->func_horiz, s->module, "ms_ssim_horiz"), fail);
-    CHECK_CUDA_GOTO(cu_f, cuModuleGetFunction(&s->func_vert_lcs, s->module, "ms_ssim_vert_lcs"),
-                    fail);
     CHECK_CUDA_GOTO(
-        cu_f, cuModuleGetFunction(&s->func_reduce_terms, s->module, "ms_ssim_reduce_terms"), fail);
+        cu_f, cuModuleGetFunction(&s->func_vert_lcs, s->module, "ms_ssim_vert_lcs_sum"), fail);
     CHECK_CUDA_GOTO(
-        cu_f, cuModuleGetFunction(&s->func_reduce_partials, s->module, "ms_ssim_reduce_partials"),
+        cu_f, cuModuleGetFunction(&s->func_reduce_partials, s->module, "ms_ssim_sum_partials"),
         fail);
     CHECK_CUDA_GOTO(cu_f, cuCtxPopCurrent(NULL), fail);
     return 0;
@@ -393,21 +393,12 @@ static int ms_ssim_alloc_plane_device(VmafCudaState *cu_state, MsSsimPlaneCuda *
     int ret = 0;
     for (int i = 0; i < MS_SSIM_SCALES && !ret; i++) {
         const size_t plane_bytes = (size_t)pl->scale_w[i] * pl->scale_h[i] * sizeof(float);
-        const size_t windows = pl->scale_window_count[i];
         ret = vmaf_cuda_buffer_alloc(cu_state, &pl->pyramid_ref[i], plane_bytes);
         if (!ret)
             ret = vmaf_cuda_buffer_alloc(cu_state, &pl->pyramid_cmp[i], plane_bytes);
-        if (!ret)
-            ret = vmaf_cuda_buffer_alloc(cu_state, &pl->l_terms[i], windows * sizeof(double));
-        if (!ret)
-            ret = vmaf_cuda_buffer_alloc(cu_state, &pl->c_terms[i], windows * sizeof(double));
-        if (!ret)
-            ret = vmaf_cuda_buffer_alloc(cu_state, &pl->s_terms[i], windows * sizeof(float));
     }
-    if (!ret) {
-        ret = vmaf_cuda_buffer_alloc(cu_state, &pl->partials,
-                                     MS_SSIM_REDUCE_SUMS * MS_SSIM_REDUCE_BLOCKS * sizeof(double));
-    }
+    if (!ret)
+        ret = vmaf_cuda_buffer_alloc(cu_state, &pl->partials, pl->partial_count * sizeof(double));
     if (!ret)
         ret = vmaf_cuda_buffer_alloc(cu_state, &pl->sums, MS_SSIM_REDUCE_SUMS * sizeof(double));
     return ret;
@@ -595,11 +586,13 @@ static int ms_ssim_submit_scale(MsSsimStateCuda *s, CudaFunctions *cu_f, const M
     CHECK_CUDA_RETURN(cu_f, cuLaunchKernel(s->func_horiz, grid_x, grid_y, 1, MS_SSIM_BLOCK_X,
                                            MS_SSIM_BLOCK_Y, 1, 0, s->lc.str, horiz_params, NULL));
 
+    CUdeviceptr partials = pl->partials->data;
+    unsigned base = pl->layout.base[i];
     void *vert_params[] = {
-        (void *)s->h_ref_mu, (void *)s->h_cmp_mu,    (void *)s->h_ref_sq,    (void *)s->h_cmp_sq,
-        (void *)s->h_refcmp, (void *)pl->l_terms[i], (void *)pl->c_terms[i], (void *)pl->s_terms[i],
-        (void *)&w_horiz,    (void *)&w_final,       (void *)&h_final,       (void *)&s->c1,
-        (void *)&s->c2,      (void *)&s->c3,
+        (void *)s->h_ref_mu, (void *)s->h_cmp_mu, (void *)s->h_ref_sq, (void *)s->h_cmp_sq,
+        (void *)s->h_refcmp, (void *)&partials,   (void *)&base,       (void *)&w_horiz,
+        (void *)&w_final,    (void *)&h_final,    (void *)&s->c1,      (void *)&s->c2,
+        (void *)&s->c3,
     };
     CHECK_CUDA_RETURN(cu_f, cuLaunchKernel(s->func_vert_lcs, pl->scale_grid_x[i],
                                            pl->scale_grid_y[i], 1, MS_SSIM_BLOCK_X, MS_SSIM_BLOCK_Y,
@@ -613,21 +606,10 @@ static int ms_ssim_submit_scale(MsSsimStateCuda *s, CudaFunctions *cu_f, const M
 static int ms_ssim_submit_sums(MsSsimStateCuda *s, CudaFunctions *cu_f, const MsSsimPlaneCuda *pl,
                                unsigned slot)
 {
-    MsSsimReduceArgs args;
-    for (int i = 0; i < MS_SSIM_SCALES; i++) {
-        args.l_terms[i] = (uint64_t)pl->l_terms[i]->data;
-        args.c_terms[i] = (uint64_t)pl->c_terms[i]->data;
-        args.s_terms[i] = (uint64_t)pl->s_terms[i]->data;
-        args.windows[i] = (uint64_t)pl->scale_window_count[i];
-    }
+    MsSsimPartialsLayout layout = pl->layout;
     CUdeviceptr partials = pl->partials->data;
-    void *terms_params[] = {&args, &partials};
-    CHECK_CUDA_RETURN(cu_f, cuLaunchKernel(s->func_reduce_terms, MS_SSIM_REDUCE_BLOCKS,
-                                           MS_SSIM_SCALES, 1, MS_SSIM_REDUCE_THREADS, 1, 1, 0,
-                                           s->lc.str, terms_params, NULL));
-    unsigned n_partials = MS_SSIM_REDUCE_BLOCKS;
     CUdeviceptr sums = pl->sums->data;
-    void *partials_params[] = {&partials, &n_partials, &sums};
+    void *partials_params[] = {&layout, &partials, &sums};
     CHECK_CUDA_RETURN(cu_f, cuLaunchKernel(s->func_reduce_partials, MS_SSIM_REDUCE_SUMS, 1, 1,
                                            MS_SSIM_REDUCE_THREADS, 1, 1, 0, s->lc.str,
                                            partials_params, NULL));
@@ -811,9 +793,6 @@ static int ms_ssim_free_plane_scale(VmafCudaState *cu_state, MsSsimPlaneCuda *pl
 {
     int rc = ms_ssim_free_device_buffer(cu_state, &pl->pyramid_ref[i]);
     ms_ssim_keep_first_error(&rc, ms_ssim_free_device_buffer(cu_state, &pl->pyramid_cmp[i]));
-    ms_ssim_keep_first_error(&rc, ms_ssim_free_device_buffer(cu_state, &pl->l_terms[i]));
-    ms_ssim_keep_first_error(&rc, ms_ssim_free_device_buffer(cu_state, &pl->c_terms[i]));
-    ms_ssim_keep_first_error(&rc, ms_ssim_free_device_buffer(cu_state, &pl->s_terms[i]));
     return rc;
 }
 

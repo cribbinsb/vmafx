@@ -18,19 +18,16 @@
 #include <stdint.h>
 
 #define MS_SSIM_REDUCE_SCALES 5
-/* Partial sums per scale (grid x of the first pass). */
-#define MS_SSIM_REDUCE_BLOCKS 64
 /* Threads per block of both passes; a power of two. */
 #define MS_SSIM_REDUCE_THREADS 256
 /* l, c and s. */
 #define MS_SSIM_REDUCE_TERMS 3
 
-/* Device addresses of one plane's term planes, by scale. */
-typedef struct MsSsimReduceArgs {
-    uint64_t l_terms[MS_SSIM_REDUCE_SCALES];
-    uint64_t c_terms[MS_SSIM_REDUCE_SCALES];
-    uint64_t s_terms[MS_SSIM_REDUCE_SCALES];
-    uint64_t windows[MS_SSIM_REDUCE_SCALES];
-} MsSsimReduceArgs;
+/* Where each scale's block partials sit in the partials buffer: scale i's
+ * term t starts at base[i] + t * blocks[i] (ms_ssim_vert_lcs_sum). */
+typedef struct MsSsimPartialsLayout {
+    uint32_t base[MS_SSIM_REDUCE_SCALES];
+    uint32_t blocks[MS_SSIM_REDUCE_SCALES];
+} MsSsimPartialsLayout;
 
 #endif /* MS_SSIM_REDUCE_H_ */

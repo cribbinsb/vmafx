@@ -207,9 +207,14 @@ __device__ __forceinline__ MsLcs ms_lcs_terms(const MsStats &st, float C1, float
     const float sigma_xy_geom = __fsqrt_rn(ref_var * cmp_var);
     const float clamped_covar = (covar < 0.0f && sigma_xy_geom <= 0.0f) ? 0.0f : covar;
     MsLcs out;
-    out.l = (2.0 * (double)ref_mu * (double)cmp_mu + (double)C1) /
-            (double)(ref_mu * ref_mu + cmp_mu * cmp_mu + C1);
-    out.c = (2.0 * (double)sigma_xy_geom + (double)C2) / (double)(ref_var + cmp_var + C2);
+    /* fp32 quotients (owner, 2026-12-10: good enough, not bit exact): the
+     * reference promotes the numerators to fp64, and the two fp64 divisions
+     * per window dominated this kernel on cards with 1/64-rate fp64; the
+     * per-window error is an fp32 rounding, averaged over every window of a
+     * scale before it reaches the score. */
+    out.l = (double)__fdiv_rn(__fadd_rn(__fmul_rn(2.0f * ref_mu, cmp_mu), C1),
+                              ref_mu * ref_mu + cmp_mu * cmp_mu + C1);
+    out.c = (double)__fdiv_rn(__fadd_rn(2.0f * sigma_xy_geom, C2), ref_var + cmp_var + C2);
     out.s = (double)((clamped_covar + C3) / (sigma_xy_geom + C3));
     return out;
 }
@@ -341,90 +346,89 @@ __global__ void ms_ssim_horiz(VmafCudaBuffer ref_in, VmafCudaBuffer cmp_in, Vmaf
  * ms_ssim_reduce_terms widens it the same way. Nothing is reduced here.
  * c1..c3 arrive as doubles
  * holding the reference's fp32 constants exactly. */
-__global__ void ms_ssim_vert_lcs(VmafCudaBuffer h_ref_mu_buf, VmafCudaBuffer h_cmp_mu_buf,
-                                 VmafCudaBuffer h_ref_sq_buf, VmafCudaBuffer h_cmp_sq_buf,
-                                 VmafCudaBuffer h_refcmp_buf, VmafCudaBuffer l_terms,
-                                 VmafCudaBuffer c_terms, VmafCudaBuffer s_terms, unsigned w_horiz,
-                                 unsigned w_final, unsigned h_final, double c1, double c2,
-                                 double c3)
+/* Fixed-order tree sum of `blockDim.x * blockDim.y` (a power of two) doubles
+ * in `shared`, leaving the total in shared[0]. */
+__device__ static void ms_block_tree_sum(double *shared, unsigned tid, unsigned n)
 {
-    const unsigned x = blockIdx.x * blockDim.x + threadIdx.x;
-    const unsigned y = blockIdx.y * blockDim.y + threadIdx.y;
-    if (x >= w_final || y >= h_final) {
-        return;
-    }
-    MsHorizPlanes planes;
-    planes.ref_mu = VMAF_CUDA_DPTR(const float, h_ref_mu_buf.data);
-    planes.cmp_mu = VMAF_CUDA_DPTR(const float, h_cmp_mu_buf.data);
-    planes.ref_sq = VMAF_CUDA_DPTR(const float, h_ref_sq_buf.data);
-    planes.cmp_sq = VMAF_CUDA_DPTR(const float, h_cmp_sq_buf.data);
-    planes.refcmp = VMAF_CUDA_DPTR(const float, h_refcmp_buf.data);
-    const MsStats stats = ms_vertical_stats(planes, y * w_horiz + x, w_horiz);
-    const MsLcs terms = ms_lcs_terms(stats, (float)c1, (float)c2, (float)c3);
-    const size_t window = (size_t)y * w_final + x;
-    VMAF_CUDA_DPTR(double, l_terms.data)[window] = terms.l;
-    VMAF_CUDA_DPTR(double, c_terms.data)[window] = terms.c;
-    /* Exact: terms.s is the fp32 quotient, widened. */
-    VMAF_CUDA_DPTR(float, s_terms.data)[window] = (float)terms.s;
-}
-
-/* Fixed-order tree sum of `blockDim.x` (a power of two) doubles in `shared`,
- * leaving the total in shared[0]. */
-__device__ static void ms_block_tree_sum(double *shared)
-{
-    for (unsigned half = blockDim.x / 2u; half > 0u; half /= 2u) {
+    for (unsigned half = n / 2u; half > 0u; half /= 2u) {
         __syncthreads();
-        if (threadIdx.x < half)
-            shared[threadIdx.x] += shared[threadIdx.x + half];
+        if (tid < half)
+            shared[tid] += shared[tid + half];
     }
     __syncthreads();
 }
 
-/* First pass of the on-device term sums (ms_ssim_reduce.h): block
- * (b, scale) adds windows [b * chunk, (b + 1) * chunk) of every term plane of
- * that scale, thread t the windows t, t + blockDim.x, ... of the range, and
- * writes partials[(scale * 3 + term) * gridDim.x + b]. */
-__global__ void ms_ssim_reduce_terms(MsSsimReduceArgs args, double *partials)
+/* Vertical 11-tap pass, l / c / s of every window, and their sums: each block
+ * adds its windows' terms in a fixed tree and writes one partial per term to
+ * partials[base + term * gridDim.x * gridDim.y + block]. The per-window term
+ * planes (24 bytes a window) are never stored. The sum's order differs from
+ * the former raster-order planes plus fixed-order reduction only by double
+ * rounding (owner, 2026-12-10: good enough, not bit exact). */
+__global__ void ms_ssim_vert_lcs_sum(VmafCudaBuffer h_ref_mu_buf, VmafCudaBuffer h_cmp_mu_buf,
+                                     VmafCudaBuffer h_ref_sq_buf, VmafCudaBuffer h_cmp_sq_buf,
+                                     VmafCudaBuffer h_refcmp_buf, double *partials, unsigned base,
+                                     unsigned w_horiz, unsigned w_final, unsigned h_final,
+                                     double c1, double c2, double c3)
 {
-    __shared__ double shared[MS_SSIM_REDUCE_TERMS][MS_SSIM_REDUCE_THREADS];
-    const unsigned scale = blockIdx.y;
-    const uint64_t n = args.windows[scale];
-    const uint64_t chunk = (n + gridDim.x - 1u) / gridDim.x;
-    const uint64_t begin = (uint64_t)blockIdx.x * chunk;
-    const uint64_t end = begin + chunk < n ? begin + chunk : n;
-    const double *l = (const double *)args.l_terms[scale];
-    const double *c = (const double *)args.c_terms[scale];
-    const float *st = (const float *)args.s_terms[scale];
-    double sum_l = 0.0;
-    double sum_c = 0.0;
-    double sum_s = 0.0;
-    for (uint64_t j = begin + threadIdx.x; j < end; j += blockDim.x) {
-        sum_l += l[j];
-        sum_c += c[j];
-        sum_s += (double)st[j];
+    const unsigned x = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned y = blockIdx.y * blockDim.y + threadIdx.y;
+    const unsigned tid = threadIdx.y * blockDim.x + threadIdx.x;
+    double l = 0.0;
+    double c = 0.0;
+    double sv = 0.0;
+    if (x < w_final && y < h_final) {
+        MsHorizPlanes planes;
+        planes.ref_mu = VMAF_CUDA_DPTR(const float, h_ref_mu_buf.data);
+        planes.cmp_mu = VMAF_CUDA_DPTR(const float, h_cmp_mu_buf.data);
+        planes.ref_sq = VMAF_CUDA_DPTR(const float, h_ref_sq_buf.data);
+        planes.cmp_sq = VMAF_CUDA_DPTR(const float, h_cmp_sq_buf.data);
+        planes.refcmp = VMAF_CUDA_DPTR(const float, h_refcmp_buf.data);
+        const MsStats stats = ms_vertical_stats(planes, y * w_horiz + x, w_horiz);
+        const MsLcs terms = ms_lcs_terms(stats, (float)c1, (float)c2, (float)c3);
+        l = terms.l;
+        c = terms.c;
+        sv = (double)(float)terms.s; /* the float the term plane held */
     }
-    shared[0][threadIdx.x] = sum_l;
-    shared[1][threadIdx.x] = sum_c;
-    shared[2][threadIdx.x] = sum_s;
+    /* Warp sums (shuffles, a fixed tree), then the block's warps in order. */
+    double v[MS_SSIM_REDUCE_TERMS] = {l, c, sv};
     for (unsigned term = 0u; term < MS_SSIM_REDUCE_TERMS; term++) {
-        ms_block_tree_sum(shared[term]);
-        if (threadIdx.x == 0u)
-            partials[(scale * MS_SSIM_REDUCE_TERMS + term) * gridDim.x + blockIdx.x] =
-                shared[term][0];
+        for (unsigned off = 16u; off > 0u; off /= 2u)
+            v[term] += __shfl_down_sync(0xFFFFFFFFu, v[term], off);
+    }
+    __shared__ double warp_sums[BLOCK_SIZE / 32][MS_SSIM_REDUCE_TERMS];
+    if (tid % 32u == 0u) {
+        for (unsigned term = 0u; term < MS_SSIM_REDUCE_TERMS; term++)
+            warp_sums[tid / 32u][term] = v[term];
+    }
+    __syncthreads();
+    if (tid == 0u) {
+        const unsigned blocks = gridDim.x * gridDim.y;
+        const unsigned block = blockIdx.y * gridDim.x + blockIdx.x;
+        for (unsigned term = 0u; term < MS_SSIM_REDUCE_TERMS; term++) {
+            double total = 0.0;
+            for (unsigned w = 0u; w < BLOCK_SIZE / 32u; w++)
+                total += warp_sums[w][term];
+            partials[base + term * blocks + block] = total;
+        }
     }
 }
 
-/* Second pass: block `row` (one per scale and term) adds the `n_partials`
- * partial sums of its row with the same fixed tree into sums[row]. */
-__global__ void ms_ssim_reduce_partials(const double *partials, unsigned n_partials, double *sums)
+/* Second pass: block `row` (scale * 3 + term) adds that scale's block
+ * partials with one fixed tree into sums[row]. */
+__global__ void ms_ssim_sum_partials(MsSsimPartialsLayout layout, const double *partials,
+                                     double *sums)
 {
     __shared__ double shared[MS_SSIM_REDUCE_THREADS];
     const unsigned row = blockIdx.x;
+    const unsigned scale = row / MS_SSIM_REDUCE_TERMS;
+    const unsigned term = row % MS_SSIM_REDUCE_TERMS;
+    const unsigned n = layout.blocks[scale];
+    const double *p = partials + layout.base[scale] + (size_t)term * n;
     double sum = 0.0;
-    for (unsigned j = threadIdx.x; j < n_partials; j += blockDim.x)
-        sum += partials[row * n_partials + j];
+    for (unsigned j = threadIdx.x; j < n; j += blockDim.x)
+        sum += p[j];
     shared[threadIdx.x] = sum;
-    ms_block_tree_sum(shared);
+    ms_block_tree_sum(shared, threadIdx.x, blockDim.x);
     if (threadIdx.x == 0u)
         sums[row] = shared[0];
 }
