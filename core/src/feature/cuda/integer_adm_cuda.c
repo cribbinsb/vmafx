@@ -119,7 +119,7 @@ typedef struct AdmStateCuda {
         /* AIM CM kernels (ADR-0746). Two `rows_per_thread` instantiations;
          * `adm_cm_aim_line` picks between them per launch (ADR-1226). */
         func_adm_cm_aim_line_kernel_2, func_adm_cm_aim_line_kernel_4,
-        func_i4_adm_cm_aim_line_kernel_fused,
+        func_i4_adm_cm_aim_line_kernel_fused, func_i4_adm_cm_aim_line_kernel_shared,
         /* Scale-0 AIM CM with its columns split over blocks, and the pass
          * that rounds each row's summed partials (adm_cm_aim_device). */
         func_adm_cm_aim_split_kernel_2, func_adm_cm_aim_split_kernel_4,
@@ -653,6 +653,10 @@ static int adm_cm_device(AdmStateCuda *s, AdmBufferCuda *buf, int w, int h, int 
     return 0;
 }
 
+/* Dynamic shared memory the shared-csf_r AIM kernel may take without an
+ * opt-in (cuFuncSetAttribute): the default per-block limit. */
+#define ADM_CM_AIM_SHARED_MAX (48u * 1024u)
+
 /* AIM CM dispatch for scales 1-3 (i4 path) — ADR-0746. */
 static int i4_adm_cm_aim_device(AdmStateCuda *s, AdmBufferCuda *buf, int w, int h, int src_stride,
                                 int csf_a_stride, int scale, AdmFixedParametersCuda *p,
@@ -685,8 +689,14 @@ static int i4_adm_cm_aim_device(AdmStateCuda *s, AdmBufferCuda *buf, int w, int 
                     &scale,
                     (void *)&buf->adm_aim_cm[scale],
                     p};
-    CHECK_CUDA_RETURN(cu_f, cuLaunchKernel(s->func_i4_adm_cm_aim_line_kernel_fused, 1, buffer_h, 3,
-                                           BLOCKX, 1, 1, 0, c_stream, args, NULL));
+    /* The row's csf_r values in shared memory when they fit the default 48 KB
+     * (bands up to 1,364 samples wide: 2,728-wide pictures at scale 1). */
+    const size_t shared = (size_t)9 * (size_t)(end_col - start_col + 2) * sizeof(int32_t);
+    const bool fits = shared <= ADM_CM_AIM_SHARED_MAX;
+    CHECK_CUDA_RETURN(cu_f, cuLaunchKernel(fits ? s->func_i4_adm_cm_aim_line_kernel_shared :
+                                                  s->func_i4_adm_cm_aim_line_kernel_fused,
+                                           1, buffer_h, 3, BLOCKX, 1, 1,
+                                           fits ? (unsigned)shared : 0u, c_stream, args, NULL));
     return 0;
 }
 
@@ -1607,6 +1617,9 @@ static int adm_cuda_get_cm_functions(CudaFunctions *cu_f, AdmStateCuda *s)
     CHECK_CUDA_RETURN(cu_f,
                       cuModuleGetFunction(&s->func_i4_adm_cm_aim_line_kernel_fused,
                                           s->adm_cm_module, "i4_adm_cm_aim_line_kernel_fused"));
+    CHECK_CUDA_RETURN(cu_f,
+                      cuModuleGetFunction(&s->func_i4_adm_cm_aim_line_kernel_shared,
+                                          s->adm_cm_module, "i4_adm_cm_aim_line_kernel_shared"));
     CHECK_CUDA_RETURN(cu_f, cuModuleGetFunction(&s->func_adm_cm_aim_split_kernel_2,
                                                 s->adm_cm_module, "adm_cm_aim_split_kernel_2"));
     CHECK_CUDA_RETURN(cu_f, cuModuleGetFunction(&s->func_adm_cm_aim_split_kernel_4,

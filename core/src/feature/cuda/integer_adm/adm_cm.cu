@@ -798,6 +798,45 @@ __device__ __forceinline__ int32_t i4_aim_threshold(const I4CmParams &p, const i
     return thr;
 }
 
+/* i4_aim_threshold() from the row's csf_r values held in shared memory:
+ * csf[(theta * 3 + r) * span + c - base] is csf_r of row r (above, at,
+ * below) and column c, the same values and the same sums in the same order. */
+__device__ __forceinline__ int32_t i4_aim_threshold_shared(const int32_t *csf, int span, int base,
+                                                           CmNeighbours cols, int j)
+{
+    int32_t thr = 0;
+    for (int theta = 0; theta < 3; ++theta) {
+        const int32_t *top = csf + (theta * 3 + 0) * span - base;
+        const int32_t *mid = csf + (theta * 3 + 1) * span - base;
+        const int32_t *bot = csf + (theta * 3 + 2) * span - base;
+        int32_t sum = 0;
+        sum += i4_cm_weight(I4_FIX_ONE_BY_30, top[cols.lo]);
+        sum += i4_cm_weight(I4_FIX_ONE_BY_30, top[j]);
+        sum += i4_cm_weight(I4_FIX_ONE_BY_30, top[cols.hi]);
+        sum += i4_cm_weight(I4_FIX_ONE_BY_30, mid[cols.lo]);
+        sum += i4_cm_weight(I4_ONE_BY_15, mid[j]); /* center: I4_ONE_BY_15 */
+        sum += i4_cm_weight(I4_FIX_ONE_BY_30, mid[cols.hi]);
+        sum += i4_cm_weight(I4_FIX_ONE_BY_30, bot[cols.lo]);
+        sum += i4_cm_weight(I4_FIX_ONE_BY_30, bot[j]);
+        sum += i4_cm_weight(I4_FIX_ONE_BY_30, bot[cols.hi]);
+        thr += sum;
+    }
+    return thr;
+}
+
+/* The AIM CM term of a pixel from its threshold. */
+__device__ __forceinline__ int64_t i4_aim_term(const I4CmParams &p, const int (&row_offset)[3],
+                                               int j, int32_t thr)
+{
+    const int32_t shift_sub = 0;
+    /* Signal: rfactor * a_val = CSF of decouple_a. */
+    int32_t x = inline_i4_csf_a(p.ref, p.dis, row_offset[1] + j, (int)blockIdx.z, p.rfactor,
+                                p.adm_enhn_gain_limit);
+    x = abs(x) - (thr >> shift_sub);
+    const int32_t accum_thread = x < 0 ? 0 : x;
+    return cm_cube(accum_thread, p.cube);
+}
+
 /* AIM CM contribution of scale 1-3 pixel [i, j] to the band blockIdx.z. */
 __device__ __forceinline__ int64_t i4_aim_pixel(const I4CmParams &p, const int (&row_offset)[3],
                                                 CmNeighbours cols, int j)
@@ -841,6 +880,50 @@ __global__ void i4_adm_cm_aim_line_kernel_fused(AdmBufferCuda buf, int h, int w,
         }
     }
 
+    i4_cm_flush_row(thread_accum, i < end_row, &accum_global[blockIdx.z], p);
+}
+
+/* i4_adm_cm_aim_line_kernel_fused with the row's csf_r values computed once
+ * into shared memory (dynamic: 9 x (end_col - start_col + 2) words): each
+ * pixel's 3x3 threshold window then reads them instead of recomputing all
+ * 27 (fp64 enhancement-gain arithmetic included): 3x fewer csf_r per
+ * output. Same values, same sums, same order: identical results. */
+__global__ void i4_adm_cm_aim_line_kernel_shared(AdmBufferCuda buf, int h, int w, int top,
+                                                 int bottom, int left, int right, int start_row,
+                                                 int end_row, int start_col, int end_col,
+                                                 int src_stride, int /* csf_a_stride */, int scale,
+                                                 int64_t *accum_global,
+                                                 AdmFixedParametersCuda params)
+{
+    extern __shared__ int32_t csf[];
+    const I4CmParams p = i4_cm_params(buf, params, scale, w, h);
+    const int i = start_row + (int)blockIdx.y;
+    const int span = end_col - start_col + 2;
+    const int base = start_col - 1;
+    int row_offset[3] = {0, 0, 0};
+    if (i < end_row) {
+        const CmNeighbours rows = i4_cm_neighbours(i, h, top, bottom);
+        row_offset[0] = rows.lo * src_stride;
+        row_offset[1] = i * src_stride;
+        row_offset[2] = rows.hi * src_stride;
+        const double egl = p.adm_enhn_gain_limit;
+        for (int idx = (int)threadIdx.x; idx < 9 * span; idx += (int)blockDim.x) {
+            const int theta = idx / (3 * span);
+            const int r = (idx / span) % 3;
+            const int c = base + idx % span;
+            if (c >= 0 && c < w)
+                csf[idx] = inline_i4_csf_r(p.ref, p.dis, row_offset[r] + c, theta, p.rfactor, egl);
+        }
+    }
+    __syncthreads();
+    int64_t thread_accum = 0;
+    if (i < end_row) {
+        for (int j = start_col + (int)threadIdx.x; j < end_col; j += (int)blockDim.x) {
+            const int32_t thr =
+                i4_aim_threshold_shared(csf, span, base, i4_cm_neighbours(j, w, left, right), j);
+            thread_accum += i4_aim_term(p, row_offset, j, thr);
+        }
+    }
     i4_cm_flush_row(thread_accum, i < end_row, &accum_global[blockIdx.z], p);
 }
 
