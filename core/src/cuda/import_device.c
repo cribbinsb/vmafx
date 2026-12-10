@@ -27,6 +27,7 @@
 #include <string.h>
 
 #include "common.h"
+#include "resource_cache.h"
 #include "cuda_helper.cuh"
 #include "libvmaf/libvmaf_cuda.h"
 #include "log.h"
@@ -67,6 +68,12 @@ static void driver_load(void)
         driver.f = NULL;
         return;
     }
+    /* The imports' per-frame events, streams and modules come from the
+     * process-wide cache when it is on (a scoring server): created and
+     * destroyed per frame they cost ~0.45 ms of host time each under the
+     * driver's lock, the largest host cost of a server scoring imported
+     * frames (nsys, 12 runs: ~6 per frame pair). */
+    vmaf_cuda_resource_cache_install(f);
     driver.init = f->cuInit(0);
     /* An entry point of the driver the nv-codec-headers table does not load
      * (dlsym / GetProcAddress hand a function back as an object pointer). */
