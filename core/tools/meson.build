@@ -74,7 +74,7 @@ vmaf_cli_sources = [
 if host_machine.system() != 'windows'
     vmaf_cli_sources += ['vmaf_serve.cpp']
     if get_option('enable_cuda')
-        vmaf_cli_sources += ['vmaf_nvdec.cpp']
+        vmaf_cli_sources += ['vmaf_nvdec.cpp', 'vmaf_reference.cpp', 'vmaf_device_pool.cpp']
     endif
 endif
 # ADR-1366: vmaf.cpp reads each input on a std::thread (frame read-ahead).

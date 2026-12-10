@@ -1,0 +1,334 @@
+/* Copyright 2026 nanocodec contributors
+ * SPDX-License-Identifier: EUPL-1.2
+ *
+ * Reference pictures on the device, and the process-wide cache of them
+ * (vmaf_reference.h).
+ *
+ * A cached picture is read only: many runs import the same buffer at once.
+ * Each import's release event is kept with its entry; an entry is evicted
+ * only when no frame over it is alive, and its buffer goes back to the pool
+ * only after every recorded event has completed.
+ */
+#include "vmaf_reference.h"
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cstdlib>
+#include <list>
+#include <unordered_map>
+
+#include "vmaf_device_pool.h"
+
+namespace
+{
+
+using vmaf_device::Buffer;
+using vmaf_device::ContextScope;
+using vmaf_device::driver;
+using vmaf_device::PlaneLayout;
+using vmaf_device::Pool;
+
+constexpr size_t kDefaultCacheMib = 8192;
+
+/* One reference picture on the device. `users`: live frames over it. */
+struct Entry {
+    Buffer *buffer = nullptr;
+    std::string key; /* empty: not cached, freed with its last frame */
+    unsigned users = 0;
+    std::vector<VmafxFence> fences;
+    std::list<Entry *>::iterator lru;
+};
+
+class Cache
+{
+  public:
+    static Cache &get()
+    {
+        static Cache cache;
+        return cache;
+    }
+
+    /* The cached picture `key`, held for one more frame; nullptr on a miss. */
+    Entry *find(const std::string &key)
+    {
+        if (budget_ == 0)
+            return nullptr;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        auto it = map_.find(key);
+        if (it == map_.end())
+            return nullptr;
+        Entry *e = it->second;
+        lru_.splice(lru_.begin(), lru_, e->lru);
+        e->users++;
+        return e;
+    }
+
+    /* `b` as picture `key` (empty: uncached), held for one frame. Another
+     * run's copy of the same picture wins; `b` then goes back to the pool. */
+    Entry *add(const std::string &key, Buffer *b)
+    {
+        auto *fresh = new Entry;
+        fresh->buffer = b;
+        fresh->users = 1;
+        if (budget_ == 0 || key.empty() || b->bytes > budget_)
+            return fresh;
+        std::vector<Entry *> evicted;
+        Entry *result = fresh;
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            auto it = map_.find(key);
+            if (it != map_.end()) {
+                result = it->second;
+                result->users++;
+                lru_.splice(lru_.begin(), lru_, result->lru);
+            } else {
+                for (auto victim = lru_.end(); bytes_ + b->bytes > budget_ && victim != lru_.begin();) {
+                    --victim;
+                    Entry *v = *victim;
+                    if (v->users)
+                        continue;
+                    victim = lru_.erase(victim);
+                    map_.erase(v->key);
+                    bytes_ -= v->buffer->bytes;
+                    evicted.push_back(v);
+                }
+                if (bytes_ + b->bytes <= budget_) {
+                    fresh->key = key;
+                    lru_.push_front(fresh);
+                    fresh->lru = lru_.begin();
+                    map_[key] = fresh;
+                    bytes_ += b->bytes;
+                }
+            }
+        }
+        for (Entry *v : evicted)
+            destroy(v);
+        if (result != fresh) {
+            Pool::get().give_back(b);
+            delete fresh;
+        }
+        return result;
+    }
+
+    /* Keep the release event of a frame over `e`, dropping completed ones. */
+    void keep_fence(Entry *e, const VmafxFence &fence)
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        auto &f = e->fences;
+        for (size_t i = 0; i < f.size();) {
+            if (driver().cu->cuEventQuery(reinterpret_cast<CUevent>(f[i].handle)) == CUDA_SUCCESS) {
+                (void)vmafx_fence_destroy(&f[i], nullptr);
+                f[i] = f.back();
+                f.pop_back();
+            } else {
+                i++;
+            }
+        }
+        f.push_back(fence);
+    }
+
+    /* A frame's release callback: `user` is the Entry. */
+    static void released(void *user)
+    {
+        auto *e = static_cast<Entry *>(user);
+        Cache &cache = get();
+        bool drop = false;
+        {
+            const std::lock_guard<std::mutex> lock(cache.mutex_);
+            drop = --e->users == 0 && e->key.empty();
+        }
+        if (drop)
+            destroy(e);
+    }
+
+  private:
+    Cache()
+    {
+        const char *mib = std::getenv("VMAFX_REFERENCE_CACHE_MIB");
+        budget_ = (mib ? std::strtoull(mib, nullptr, 10) : kDefaultCacheMib) << 20;
+    }
+
+    /* Wait for the readers, then hand the buffer back. */
+    static void destroy(Entry *e)
+    {
+        const ContextScope scope;
+        for (VmafxFence &f : e->fences) {
+            (void)vmafx_fence_wait(&f, UINT64_MAX, nullptr);
+            (void)vmafx_fence_destroy(&f, nullptr);
+        }
+        Pool::get().give_back(e->buffer);
+        delete e;
+    }
+
+    std::mutex mutex_;
+    std::unordered_map<std::string, Entry *> map_;
+    std::list<Entry *> lru_; /* most recent first */
+    size_t bytes_ = 0;
+    size_t budget_ = 0;
+};
+
+class ReferenceInputImpl final : public ReferenceInput
+{
+  public:
+    ~ReferenceInputImpl() override
+    {
+        const ContextScope scope;
+        if (staging_)
+            driver().cu->cuMemFreeHost(staging_);
+        if (stream_)
+            driver().cu->cuStreamDestroy(stream_);
+        if (fd_ >= 0)
+            close(fd_);
+    }
+
+    bool init(const char *path, unsigned w, unsigned h, VmafxDevice *device, std::string *why)
+    {
+        w_ = w;
+        h_ = h;
+        device_ = device;
+        frame_bytes_ = size_t{w} * h * 3 / 2;
+        fd_ = ::open(path, O_RDONLY | O_CLOEXEC);
+        struct stat st = {};
+        if (fd_ < 0 || fstat(fd_, &st) != 0) {
+            *why = std::string("cannot open the reference ") + path;
+            return false;
+        }
+        if (S_ISREG(st.st_mode)) {
+            frames_ = static_cast<uint64_t>(st.st_size) / frame_bytes_;
+            key_ = std::to_string(st.st_dev) + ":" + std::to_string(st.st_ino) + ":" +
+                   std::to_string(st.st_size) + ":" + std::to_string(st.st_mtim.tv_sec) + "." +
+                   std::to_string(st.st_mtim.tv_nsec) + ":" + std::to_string(w) + "x" +
+                   std::to_string(h) + ":";
+        }
+        const ContextScope scope;
+        if (driver().cu->cuStreamCreate(&stream_, CU_STREAM_NON_BLOCKING) != CUDA_SUCCESS ||
+            driver().cu->cuMemHostAlloc(&staging_, frame_bytes_, 0) != CUDA_SUCCESS) {
+            staging_ = nullptr;
+            *why = "no stream or pinned memory for the reference";
+            return false;
+        }
+        return true;
+    }
+
+    int next(VmafPicture *pic) override
+    {
+        const uint64_t index = index_++;
+        if (!key_.empty() && index >= frames_)
+            return 1;
+        const std::string key = key_.empty() ? std::string() : key_ + std::to_string(index);
+        Entry *e = key.empty() ? nullptr : Cache::get().find(key);
+        if (!e) {
+            const int ret = upload(index, key, &e);
+            if (ret)
+                return ret;
+        }
+        const size_t pitch_y = vmaf_device::align_up(w_, vmaf_device::kPitchAlign);
+        const size_t pitch_c = vmaf_device::align_up(w_ / 2, vmaf_device::kPitchAlign);
+        const PlaneLayout layout[3] = {{0, pitch_y},
+                                       {pitch_y * h_, pitch_c},
+                                       {pitch_y * h_ + pitch_c * (h_ / 2), pitch_c}};
+        VmafxFence fence = VMAFX_FENCE_INIT;
+        std::string why;
+        VmafxFrame *frame = vmaf_device::import_buffer(device_, e->buffer, VMAFX_PIXEL_FORMAT_YUV420P,
+                                                       w_, h_, 3, layout, Cache::released, e,
+                                                       &fence, &why);
+        if (!frame) {
+            Cache::released(e);
+            return fail(why);
+        }
+        Cache::get().keep_fence(e, fence);
+        VmafxError *err = nullptr;
+        const VmafxStatus status = vmafx_frame_to_picture(frame, pic, &err);
+        vmafx_frame_unref(frame);
+        if (status != VMAFX_OK) {
+            fail(std::string("reference picture: ") + vmafx_error_message(err));
+            vmafx_error_free(err);
+            return -1;
+        }
+        return 0;
+    }
+
+    const std::string &error() const override { return error_; }
+
+  private:
+    /* Read frame `index` and upload it into a new entry (cached as `key`). */
+    int upload(uint64_t index, const std::string &key, Entry **out)
+    {
+        auto *dst = static_cast<uint8_t *>(staging_);
+        size_t got = 0;
+        while (got < frame_bytes_) {
+            const ssize_t n = key_.empty() ?
+                                  read(fd_, dst + got, frame_bytes_ - got) :
+                                  pread(fd_, dst + got, frame_bytes_ - got,
+                                        static_cast<off_t>(index * frame_bytes_ + got));
+            if (n < 0)
+                return fail("cannot read the reference");
+            if (n == 0)
+                return got == 0 ? 1 : fail("the reference ends inside a frame");
+            got += static_cast<size_t>(n);
+        }
+        const ContextScope scope;
+        const size_t pitch_y = vmaf_device::align_up(w_, vmaf_device::kPitchAlign);
+        const size_t pitch_c = vmaf_device::align_up(w_ / 2, vmaf_device::kPitchAlign);
+        Buffer *b = Pool::get().acquire(pitch_y * h_ + 2 * pitch_c * (h_ / 2), stream_);
+        if (!b)
+            return fail("no device memory for a reference picture");
+        const size_t src_offset[3] = {0, size_t{w_} * h_, size_t{w_} * h_ * 5 / 4};
+        const size_t dst_offset[3] = {0, pitch_y * h_, pitch_y * h_ + pitch_c * (h_ / 2)};
+        const size_t widths[3] = {w_, w_ / 2, w_ / 2};
+        const size_t heights[3] = {h_, h_ / 2, h_ / 2};
+        const size_t pitches[3] = {pitch_y, pitch_c, pitch_c};
+        CUresult res = CUDA_SUCCESS;
+        for (unsigned i = 0; i < 3 && res == CUDA_SUCCESS; i++) {
+            CUDA_MEMCPY2D m = {};
+            m.srcMemoryType = CU_MEMORYTYPE_HOST;
+            m.srcHost = dst + src_offset[i];
+            m.srcPitch = widths[i];
+            m.dstMemoryType = CU_MEMORYTYPE_DEVICE;
+            m.dstDevice = b->ptr + dst_offset[i];
+            m.dstPitch = pitches[i];
+            m.WidthInBytes = widths[i];
+            m.Height = heights[i];
+            res = driver().cu->cuMemcpy2DAsync(&m, stream_);
+        }
+        res = res == CUDA_SUCCESS ? driver().cu->cuStreamSynchronize(stream_) : res;
+        if (res != CUDA_SUCCESS) {
+            Pool::get().give_back(b);
+            return fail("reference upload failed");
+        }
+        *out = Cache::get().add(key, b);
+        return 0;
+    }
+
+    int fail(const std::string &why)
+    {
+        if (error_.empty())
+            error_ = why;
+        return -1;
+    }
+
+    unsigned w_ = 0, h_ = 0;
+    size_t frame_bytes_ = 0;
+    uint64_t frames_ = 0;
+    uint64_t index_ = 0;
+    int fd_ = -1;
+    std::string key_; /* empty: not a regular file, never cached */
+    VmafxDevice *device_ = nullptr;
+    CUstream stream_ = nullptr;
+    void *staging_ = nullptr;
+    std::string error_;
+};
+
+} // namespace
+
+std::unique_ptr<ReferenceInput> ReferenceInput::open(const char *path, unsigned width,
+                                                     unsigned height, VmafxDevice *device,
+                                                     std::string *why)
+{
+    auto input = std::make_unique<ReferenceInputImpl>();
+    if (!input->init(path, width, height, device, why))
+        return nullptr;
+    return input;
+}

@@ -8,10 +8,8 @@
  * Every picture is in device memory from decode to score: the decoder's
  * output surface is copied on the device into a pool buffer (the surface goes
  * back to the decoder at once; NVDEC has only a few) and imported as NV12.
- * The reference's host picture is uploaded into a pool buffer and imported as
- * planar 4:2:0, since libvmaf scores a pair only from one kind of memory.
- * A buffer goes back to the pool when VMAFx drops the frame's last reference;
- * its next writer waits on the device for the frame's release event first.
+ * A buffer goes back to the pool (vmaf_device_pool.h) when VMAFx drops the
+ * frame's last reference.
  */
 #include "vmaf_nvdec.h"
 
@@ -28,22 +26,18 @@
 #include <sstream>
 #include <vector>
 
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#include <ffnvcodec/dynlink_loader.h>
-#pragma GCC diagnostic pop
-
-#include "vmafx/vmafx.h"
-#include "vmafx/libvmaf_bridge.h"
+#include "vmaf_device_pool.h"
 
 namespace
 {
 
-/* Row pitch of every pool buffer plane: the extractors bind planes whose rows
- * are 8-byte aligned (import_frame.c); 256 matches cuMemAlloc's alignment. */
-constexpr size_t kPitchAlign = 256;
-/* Idle pool buffers kept for the next run; past this they are freed. */
-constexpr size_t kPoolIdleBytes = size_t{1} << 30;
+using vmaf_device::align_up;
+using vmaf_device::Buffer;
+using vmaf_device::ContextScope;
+using vmaf_device::driver;
+using vmaf_device::kPitchAlign;
+using vmaf_device::Pool;
+
 /* Annex B input is fed to the parser in pieces of this size. */
 constexpr size_t kAnnexBChunk = 256 * 1024;
 /* Pictures the parser may hold back before display (NVIDIA recommends 2-4:
@@ -53,125 +47,6 @@ constexpr unsigned kDisplayDelay = 2;
 constexpr unsigned kExtraDecodeSurfaces = 4;
 constexpr size_t kIvfHeader = 32;
 constexpr size_t kIvfFrameHeader = 12;
-
-size_t align_up(size_t v, size_t a) { return (v + a - 1) / a * a; }
-
-/* The driver's CUDA and NVDEC entry points, loaded once per process. */
-struct Driver {
-    CudaFunctions *cu = nullptr;
-    CuvidFunctions *cuvid = nullptr;
-    CUcontext ctx = nullptr; /* device 0's primary context, as libvmaf's */
-    std::string error;
-};
-
-Driver &driver()
-{
-    static Driver d;
-    static std::once_flag once;
-    std::call_once(once, [] {
-        CUdevice dev = 0;
-        if (cuda_load_functions(&d.cu, nullptr) < 0 || cuvid_load_functions(&d.cuvid, nullptr) < 0) {
-            d.error = "cannot load libcuda / libnvcuvid";
-            return;
-        }
-        if (d.cu->cuInit(0) != CUDA_SUCCESS || d.cu->cuDeviceGet(&dev, 0) != CUDA_SUCCESS ||
-            d.cu->cuDevicePrimaryCtxRetain(&d.ctx, dev) != CUDA_SUCCESS) {
-            d.error = "no CUDA device 0";
-            d.ctx = nullptr;
-        }
-    });
-    return d;
-}
-
-/* The primary context current on this thread for the object's lifetime. */
-class ContextScope
-{
-  public:
-    ContextScope() { driver().cu->cuCtxPushCurrent(driver().ctx); }
-    ~ContextScope()
-    {
-        CUcontext popped = nullptr;
-        driver().cu->cuCtxPopCurrent(&popped);
-    }
-    ContextScope(const ContextScope &) = delete;
-    ContextScope &operator=(const ContextScope &) = delete;
-};
-
-/* One device allocation of the pool. `fence` is the release event of the
- * frame that last read it; the next writer's stream waits on it. */
-struct Buffer {
-    CUdeviceptr ptr = 0;
-    size_t bytes = 0;
-    VmafxFence fence = VMAFX_FENCE_INIT;
-};
-
-/* The process-wide pool (a server keeps its buffers across runs). */
-class Pool
-{
-  public:
-    static Pool &get()
-    {
-        static Pool pool;
-        return pool;
-    }
-
-    /* A buffer of `bytes`, writable on `stream` (which waits for its last
-     * reader). nullptr when the device has no memory. */
-    Buffer *acquire(size_t bytes, CUstream stream)
-    {
-        Buffer *b = nullptr;
-        {
-            const std::lock_guard<std::mutex> lock(mutex_);
-            auto &list = free_[bytes];
-            if (!list.empty()) {
-                b = list.back();
-                list.pop_back();
-                idle_ -= bytes;
-            }
-        }
-        if (!b) {
-            b = new Buffer;
-            b->bytes = bytes;
-            if (driver().cu->cuMemAlloc(&b->ptr, bytes) != CUDA_SUCCESS) {
-                delete b;
-                return nullptr;
-            }
-        }
-        if (b->fence.kind == VMAFX_FENCE_CUDA_EVENT) {
-            driver().cu->cuStreamWaitEvent(stream, reinterpret_cast<CUevent>(b->fence.handle), 0);
-            (void)vmafx_fence_destroy(&b->fence, nullptr);
-            b->fence = VMAFX_FENCE_INIT;
-        }
-        return b;
-    }
-
-    /* VMAFx's release callback: the frame's last reference is gone. */
-    static void released(void *user) { get().give_back(static_cast<Buffer *>(user)); }
-
-    void give_back(Buffer *b)
-    {
-        {
-            const std::lock_guard<std::mutex> lock(mutex_);
-            if (idle_ + b->bytes <= kPoolIdleBytes) {
-                free_[b->bytes].push_back(b);
-                idle_ += b->bytes;
-                return;
-            }
-        }
-        const ContextScope scope;
-        if (b->fence.kind == VMAFX_FENCE_CUDA_EVENT) {
-            (void)vmafx_fence_wait(&b->fence, UINT64_MAX, nullptr);
-            (void)vmafx_fence_destroy(&b->fence, nullptr);
-        }
-        driver().cu->cuMemFree(b->ptr);
-        delete b;
-    }
-
-  private:
-    std::mutex mutex_;
-    std::map<size_t, std::vector<Buffer *>> free_;
-    size_t idle_ = 0;
-};
 
 /* Reads the whole stream and yields the parser's packets: an IVF frame each,
  * or Annex B in fixed pieces. */
@@ -336,45 +211,6 @@ class NvdecInputImpl final : public NvdecInput
         return 0;
     }
 
-    int upload_reference(VmafPicture *pic) override
-    {
-        const ContextScope scope;
-        const size_t pitch_y = align_up(pic->w[0], kPitchAlign);
-        const size_t pitch_c = align_up(pic->w[1], kPitchAlign);
-        const size_t bytes = pitch_y * pic->h[0] + 2 * pitch_c * pic->h[1];
-        Buffer *b = Pool::get().acquire(bytes, stream_);
-        if (!b)
-            return fail("no device memory for a reference picture");
-        const size_t pitch[3] = {pitch_y, pitch_c, pitch_c};
-        const size_t offset[3] = {0, pitch_y * pic->h[0], pitch_y * pic->h[0] + pitch_c * pic->h[1]};
-        for (unsigned i = 0; i < 3; i++) {
-            CUDA_MEMCPY2D m = {};
-            m.srcMemoryType = CU_MEMORYTYPE_HOST;
-            m.srcHost = pic->data[i];
-            m.srcPitch = static_cast<size_t>(pic->stride[i]);
-            m.dstMemoryType = CU_MEMORYTYPE_DEVICE;
-            m.dstDevice = b->ptr + offset[i];
-            m.dstPitch = pitch[i];
-            m.WidthInBytes = pic->w[i];
-            m.Height = pic->h[i];
-            if (driver().cu->cuMemcpy2DAsync(&m, stream_) != CUDA_SUCCESS) {
-                Pool::get().give_back(b);
-                return fail("reference upload failed");
-            }
-        }
-        const unsigned w = pic->w[0];
-        const unsigned h = pic->h[0];
-        driver().cu->cuStreamSynchronize(stream_);
-        (void)vmaf_picture_unref(pic);
-        VmafxFrame *frame = import(b, VMAFX_PIXEL_FORMAT_YUV420P, w, h, 3, pitch, offset);
-        if (!frame)
-            return -1;
-        VmafxError *err = nullptr;
-        const VmafxStatus status = vmafx_frame_to_picture(frame, pic, &err);
-        vmafx_frame_unref(frame);
-        return status == VMAFX_OK ? 0 : fail_vmafx("reference picture", err);
-    }
-
     VmafxDevice *device() const override { return device_; }
     const std::string &error() const override { return error_; }
     bool unsupported() const override { return unsupported_; }
@@ -427,9 +263,7 @@ class NvdecInputImpl final : public NvdecInput
         }
         Buffer *b = decoded_.front();
         decoded_.pop_front();
-        const size_t pitch[3] = {align_up(width_, kPitchAlign), align_up(width_, kPitchAlign), 0};
-        const size_t offset[3] = {0, pitch[0] * height_, 0};
-        VmafxFrame *frame = import(b, VMAFX_PIXEL_FORMAT_NV12, width_, height_, 2, pitch, offset);
+        VmafxFrame *frame = import(b);
         if (!frame)
             return false;
         if (current_)
@@ -441,35 +275,17 @@ class NvdecInputImpl final : public NvdecInput
 
     /* A frame over pool buffer `b`; the buffer returns to the pool with the
      * frame's last reference (its release event recorded in `b->fence`). */
-    VmafxFrame *import(Buffer *b, uint32_t pix_fmt, unsigned w, unsigned h, uint32_t planes,
-                       const size_t pitch[3], const size_t offset[3])
+    VmafxFrame *import(Buffer *b)
     {
-        VmafxFrameImport d = VMAFX_FRAME_IMPORT_INIT;
-        d.memory = VMAFX_MEMORY_DEVICE_POINTER;
-        d.pix_fmt = pix_fmt;
-        d.bpc = 8;
-        d.w = w;
-        d.h = h;
-        d.n_planes = planes;
-        for (uint32_t i = 0; i < planes; i++) {
-            d.plane[i].handle = static_cast<uintptr_t>(b->ptr);
-            d.plane[i].offset = offset[i];
-            d.plane[i].pitch = pitch[i];
-            d.plane[i].size = b->bytes;
-        }
-        d.release = Pool::released;
-        d.user = b;
-        VmafxFrame *frame = nullptr;
-        VmafxError *err = nullptr;
-        if (vmafx_frame_import(device_, &d, &frame, &err) != VMAFX_OK) {
+        const size_t pitch = align_up(width_, kPitchAlign);
+        const vmaf_device::PlaneLayout layout[3] = {{0, pitch}, {pitch * height_, pitch}, {0, 0}};
+        std::string why;
+        VmafxFrame *frame = vmaf_device::import_buffer(device_, b, VMAFX_PIXEL_FORMAT_NV12, width_,
+                                                       height_, 2, layout, Pool::released, b,
+                                                       &b->fence, &why);
+        if (!frame) {
             Pool::get().give_back(b);
-            fail_vmafx("import", err);
-            return nullptr;
-        }
-        if (vmafx_frame_release_fence(frame, VMAFX_FENCE_CUDA_EVENT, &b->fence, &err) != VMAFX_OK) {
-            vmafx_frame_unref(frame);
-            fail_vmafx("release fence", err);
-            return nullptr;
+            fail(why);
         }
         return frame;
     }

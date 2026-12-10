@@ -8,9 +8,8 @@
  * copied on the device into a buffer of the process-wide pool and handed to
  * the scorer through the VMAFx device import (an NV12 import: the luma is
  * bound in place, the chroma de-interleaved on the device, no resampling).
- * The reference is still read from its raw file; since libvmaf scores a pair
- * only when both pictures live in the same kind of memory, each reference
- * picture is uploaded into a device buffer of the same pool as well.
+ * The reference goes to the device too (vmaf_reference.h): libvmaf scores a
+ * pair only when both pictures live in the same kind of memory.
  *
  * Codecs: h264 and hevc (Annex B), av1 and vp9 (IVF), 8-bit 4:2:0 at one
  * size throughout. Anything else ends the run with
@@ -56,9 +55,6 @@ class NvdecInput
      * of the slots (or of the stream), -1 on an error (`error()` says which;
      * `unsupported()` tells a stream NVDEC cannot take from a failure). */
     [[nodiscard]] virtual int next_distorted(VmafPicture *pic) = 0;
-
-    /* Replace the host picture `pic` (consumed) by a device copy of it. */
-    [[nodiscard]] virtual int upload_reference(VmafPicture *pic) = 0;
 
     /* The device the pictures live on: the context must score on it. */
     [[nodiscard]] virtual VmafxDevice *device() const = 0;

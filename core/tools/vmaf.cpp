@@ -74,6 +74,7 @@
 #include "libvmaf/libvmaf_cuda.h"
 #if defined(HAVE_CUDA) && !defined(_WIN32)
 #include "vmaf_nvdec.h"
+#include "vmaf_reference.h"
 #define VMAF_CLI_NVDEC 1
 #endif
 #endif
@@ -1985,16 +1986,9 @@ FrameLoopResult run_frame_loop(VmafContext *vmaf, video_input *vid_ref, video_in
 namespace
 {
 
-struct UploadedReference {
-    FrameReader *host;
-    NvdecInput *nvdec;
-    [[nodiscard]] int next(VmafPicture *pic)
-    {
-        const int ret = host->next(pic);
-        if (ret)
-            return ret;
-        return nvdec->upload_reference(pic) ? -1 : 0;
-    }
+struct DeviceReference {
+    ReferenceInput *input;
+    [[nodiscard]] int next(VmafPicture *pic) { return input->next(pic); }
 };
 
 struct DecodedDistorted {
@@ -2002,21 +1996,21 @@ struct DecodedDistorted {
     [[nodiscard]] int next(VmafPicture *pic) { return nvdec->next_distorted(pic); }
 };
 
-FrameLoopResult run_nvdec_frame_loop(VmafContext *vmaf, video_input *vid_ref, NvdecInput *nvdec,
-                                     const CLISettings *c, int common_bitdepth, int istty)
+FrameLoopResult run_nvdec_frame_loop(VmafContext *vmaf, ReferenceInput *reference,
+                                     NvdecInput *nvdec, const CLISettings *c, int istty)
 {
     const unsigned limit = c->frame_cnt ? c->frame_cnt : UINT_MAX;
-    FrameReader host(vmaf, vid_ref, common_bitdepth, true, limit);
-    host.start();
-    UploadedReference ref = {.host = &host, .nvdec = nvdec};
+    DeviceReference ref = {.input = reference};
     DecodedDistorted dist = {.nvdec = nvdec};
     FrameLoopResult result = score_frames(vmaf, &ref, &dist, c, limit, istty);
-    host.request_stop();
-    host.join();
-    if (result.exit_code && !nvdec->error().empty()) {
-        (void)fprintf(stderr, "%s\n", nvdec->error().c_str());
-        if (nvdec->unsupported())
-            result.exit_code = VMAF_EXIT_NVDEC_UNSUPPORTED;
+    if (result.exit_code) {
+        if (!reference->error().empty())
+            (void)fprintf(stderr, "%s\n", reference->error().c_str());
+        if (!nvdec->error().empty()) {
+            (void)fprintf(stderr, "%s\n", nvdec->error().c_str());
+            if (nvdec->unsupported())
+                result.exit_code = VMAF_EXIT_NVDEC_UNSUPPORTED;
+        }
     }
     return result;
 }
@@ -2024,8 +2018,10 @@ FrameLoopResult run_nvdec_frame_loop(VmafContext *vmaf, video_input *vid_ref, Nv
 /* The bitstream input, opened once the CUDA backend is up. */
 [[nodiscard]] int open_nvdec_input(const CLISettings *c, std::unique_ptr<NvdecInput> *out)
 {
-    if (c->frame_skip_dist || c->frame_skip_ref) {
-        (void)fprintf(stderr, "--distorted-codec: frame skips are not supported\n");
+    if (c->frame_skip_dist || c->frame_skip_ref || !c->use_yuv || c->input_layout ||
+        c->pix_fmt != VMAF_PIX_FMT_YUV420P || c->bitdepth != 8) {
+        (void)fprintf(stderr, "--distorted-codec: the reference must be raw 8-bit 4:2:0 "
+                              "(-w/-h -p 420 -b 8), with no frame skips\n");
         return -1;
     }
     const NvdecInputConfig config = {.codec = c->dist_codec,
@@ -2123,7 +2119,8 @@ struct CliRunState {
     VmafPictureConfiguration pic_cfg = {};
     bool readahead = false; /* ADR-1366: inputs are read on reader threads */
 #ifdef VMAF_CLI_NVDEC
-    std::unique_ptr<NvdecInput> nvdec; /* --distorted-codec */
+    std::unique_ptr<NvdecInput> nvdec;         /* --distorted-codec */
+    std::unique_ptr<ReferenceInput> reference; /* its reference, on the device */
 #endif
     /* RC4 WP5: the command line, recorded in the provenance record. */
     int argc = 0;
@@ -2339,6 +2336,10 @@ namespace
             },
         .pic_cnt = scoring_pics + readahead_pics,
     };
+    /* --distorted-codec: both inputs are device pictures of their own
+     * (vmaf_nvdec.h, vmaf_reference.h); no host picture pool. */
+    if (state->c.dist_codec)
+        return 0;
     const int err = vmaf_preallocate_pictures(state->vmaf, state->pic_cfg);
     if (err) {
         (void)fprintf(stderr, "problem during vmaf_preallocate_pictures\n");
@@ -2487,8 +2488,8 @@ namespace
 {
 #ifdef VMAF_CLI_NVDEC
     if (state->nvdec)
-        return run_nvdec_frame_loop(state->vmaf, &state->vid_ref, state->nvdec.get(), &state->c,
-                                    state->common_bitdepth, istty);
+        return run_nvdec_frame_loop(state->vmaf, state->reference.get(), state->nvdec.get(),
+                                    &state->c, istty);
 #endif
     if (state->c.dist_codec) {
         (void)fprintf(stderr, "--distorted-codec needs a CUDA build\n");
@@ -2539,6 +2540,13 @@ namespace
         if (err)
             return err;
         state->gpu.nvdec_device = state->nvdec->device();
+        std::string why;
+        state->reference = ReferenceInput::open(state->c.path_ref, state->c.width_ref,
+                                                state->c.height_ref, state->nvdec->device(), &why);
+        if (!state->reference) {
+            (void)fprintf(stderr, "%s\n", why.c_str());
+            return -1;
+        }
     }
 #endif
     err = cli_annotate_run(state->vmaf, state->argc, state->argv);
