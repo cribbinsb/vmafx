@@ -18,12 +18,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <fstream>
 #include <map>
 #include <mutex>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 #include "vmaf_device_pool.h"
@@ -45,6 +47,9 @@ constexpr size_t kAnnexBChunk = 256 * 1024;
 constexpr unsigned kDisplayDelay = 2;
 /* Decode surfaces beyond the stream's minimum, for that delay. */
 constexpr unsigned kExtraDecodeSurfaces = 4;
+/* Decoded pictures the decode thread may hold ahead of the scorer: enough to
+ * hide a copy's wait, few enough to bound a run's device memory. */
+constexpr size_t kDecodeAhead = 4;
 constexpr size_t kIvfHeader = 32;
 constexpr size_t kIvfFrameHeader = 12;
 
@@ -117,7 +122,16 @@ class NvdecInputImpl final : public NvdecInput
   public:
     ~NvdecInputImpl() override
     {
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            stop_ = true;
+        }
+        changed_.notify_all();
+        if (worker_.joinable())
+            worker_.join();
         const ContextScope scope;
+        if (copied_)
+            driver().cu->cuEventDestroy(copied_);
         if (current_)
             vmafx_frame_unref(current_);
         for (Buffer *b : decoded_)
@@ -170,7 +184,9 @@ class NvdecInputImpl final : public NvdecInput
             return false;
         }
         const ContextScope scope;
-        if (driver().cu->cuStreamCreate(&stream_, CU_STREAM_NON_BLOCKING) != CUDA_SUCCESS) {
+        if (driver().cu->cuStreamCreate(&stream_, CU_STREAM_NON_BLOCKING) != CUDA_SUCCESS ||
+            driver().cu->cuEventCreate(&copied_, CU_EVENT_BLOCKING_SYNC | CU_EVENT_DISABLE_TIMING) !=
+                CUDA_SUCCESS) {
             *why = "NVDEC: cannot create a stream";
             return false;
         }
@@ -189,6 +205,7 @@ class NvdecInputImpl final : public NvdecInput
         }
         if (const char *dump = std::getenv("VMAFX_NVDEC_DUMP"))
             dump_ = std::fopen(dump, "wb");
+        worker_ = std::thread([this] { decode_all(); });
         return true;
     }
 
@@ -197,7 +214,7 @@ class NvdecInputImpl final : public NvdecInput
         const uint64_t slot = shown_++;
         if (slots_.empty()) {
             if (!advance())
-                return failed_ ? -1 : 1;
+                return failed() ? -1 : 1;
         } else {
             if (!current_ && !advance())
                 return -1;
@@ -238,11 +255,14 @@ class NvdecInputImpl final : public NvdecInput
         return true;
     }
 
-    /* Make the next decoded picture current; false at the end or on error. */
-    bool advance()
+    /* The decode thread: feeds the parser (whose display callback queues each
+     * picture, waiting while kDecodeAhead are queued) until the end, an error
+     * or the run's end. */
+    void decode_all()
     {
         const ContextScope scope;
-        while (decoded_.empty() && !failed_ && !ended_) {
+        bool more = true;
+        while (more && !failed() && !stopping()) {
             CUVIDSOURCEDATAPACKET pkt = {};
             const uint8_t *payload = nullptr;
             size_t size = 0;
@@ -251,18 +271,36 @@ class NvdecInputImpl final : public NvdecInput
                 pkt.payload_size = static_cast<unsigned long>(size);
             } else {
                 pkt.flags = CUVID_PKT_ENDOFSTREAM;
-                ended_ = true;
+                more = false;
             }
-            if (driver().cuvid->cuvidParseVideoData(parser_, &pkt) != CUDA_SUCCESS && !failed_)
+            if (driver().cuvid->cuvidParseVideoData(parser_, &pkt) != CUDA_SUCCESS)
                 fail("the parser refused the stream");
         }
-        if (decoded_.empty()) {
-            if (!failed_ && !slots_.empty())
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            ended_ = true;
+        }
+        changed_.notify_all();
+    }
+
+    /* Make the next decoded picture current; false at the end or on error. */
+    bool advance()
+    {
+        Buffer *b = nullptr;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            changed_.wait(lock, [this] { return !decoded_.empty() || ended_; });
+            if (!decoded_.empty()) {
+                b = decoded_.front();
+                decoded_.pop_front();
+            }
+        }
+        changed_.notify_all();
+        if (!b) {
+            if (!failed() && !slots_.empty())
                 fail("the stream has fewer pictures than --distorted-slots");
             return false;
         }
-        Buffer *b = decoded_.front();
-        decoded_.pop_front();
         VmafxFrame *frame = import(b);
         if (!frame)
             return false;
@@ -292,10 +330,23 @@ class NvdecInputImpl final : public NvdecInput
 
     int fail(const std::string &why)
     {
+        const std::lock_guard<std::mutex> lock(mutex_);
         if (!failed_)
             error_ = "NVDEC: " + why;
         failed_ = true;
         return -1;
+    }
+
+    bool failed()
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return failed_;
+    }
+
+    bool stopping()
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return stop_;
     }
 
     int fail_vmafx(const char *what, VmafxError *err)
@@ -307,7 +358,7 @@ class NvdecInputImpl final : public NvdecInput
 
     int refuse(const std::string &why)
     {
-        unsupported_ = true;
+        unsupported_ = true; /* read by the scoring thread only after ended_ */
         fail(why);
         return 0;
     }
@@ -377,7 +428,7 @@ class NvdecInputImpl final : public NvdecInput
     /* Copy a decoded surface into a pool buffer (NV12, kPitchAlign rows). */
     int copy_out(CUVIDPARSERDISPINFO *d)
     {
-        if (failed_)
+        if (failed())
             return 0;
         CUVIDPROCPARAMS pp = {};
         pp.progressive_frame = d->progressive_frame;
@@ -415,7 +466,9 @@ class NvdecInputImpl final : public NvdecInput
             m.dstDevice = b->ptr + pitch * height_;
             m.Height = height_ / 2;
             res = res == CUDA_SUCCESS ? driver().cu->cuMemcpy2DAsync(&m, stream_) : res;
-            res = res == CUDA_SUCCESS ? driver().cu->cuStreamSynchronize(stream_) : res;
+            /* a blocking wait: the thread sleeps instead of spinning */
+            res = res == CUDA_SUCCESS ? driver().cu->cuEventRecord(copied_, stream_) : res;
+            res = res == CUDA_SUCCESS ? driver().cu->cuEventSynchronize(copied_) : res;
         }
         driver().cuvid->cuvidUnmapVideoFrame(decoder_, src);
         if (res != CUDA_SUCCESS) {
@@ -425,7 +478,12 @@ class NvdecInputImpl final : public NvdecInput
         }
         if (dump_)
             dump(b, pitch);
-        decoded_.push_back(b);
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            changed_.wait(lock, [this] { return decoded_.size() < kDecodeAhead || stop_; });
+            decoded_.push_back(b);
+        }
+        changed_.notify_all();
         return 1;
     }
 
@@ -456,13 +514,18 @@ class NvdecInputImpl final : public NvdecInput
     CUstream stream_ = nullptr;
     CUvideoparser parser_ = nullptr;
     CUvideodecoder decoder_ = nullptr;
+    CUevent copied_ = nullptr; /* the decode thread's copies are done */
+    std::thread worker_;
+    std::mutex mutex_; /* guards decoded_, ended_, stop_, failed_, error_ */
+    std::condition_variable changed_;
     std::deque<Buffer *> decoded_;
-    VmafxFrame *current_ = nullptr; /* the picture shown now */
+    bool ended_ = false, stop_ = false, failed_ = false;
+    std::string error_;
+    bool unsupported_ = false;      /* decode thread; read after ended_ */
+    VmafxFrame *current_ = nullptr; /* scoring thread: the picture shown now */
     size_t next_picture_ = 0;       /* decoded pictures made current so far */
     uint64_t shown_ = 0;
-    bool ended_ = false, failed_ = false, unsupported_ = false;
-    std::string error_;
-    FILE *dump_ = nullptr;
+    FILE *dump_ = nullptr; /* decode thread */
 };
 
 } // namespace

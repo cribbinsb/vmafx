@@ -177,6 +177,8 @@ class ReferenceInputImpl final : public ReferenceInput
         const ContextScope scope;
         if (staging_)
             driver().cu->cuMemFreeHost(staging_);
+        if (uploaded_)
+            driver().cu->cuEventDestroy(uploaded_);
         if (stream_)
             driver().cu->cuStreamDestroy(stream_);
         if (fd_ >= 0)
@@ -204,6 +206,8 @@ class ReferenceInputImpl final : public ReferenceInput
         }
         const ContextScope scope;
         if (driver().cu->cuStreamCreate(&stream_, CU_STREAM_NON_BLOCKING) != CUDA_SUCCESS ||
+            driver().cu->cuEventCreate(&uploaded_, CU_EVENT_BLOCKING_SYNC | CU_EVENT_DISABLE_TIMING) !=
+                CUDA_SUCCESS ||
             driver().cu->cuMemHostAlloc(&staging_, frame_bytes_, 0) != CUDA_SUCCESS) {
             staging_ = nullptr;
             *why = "no stream or pinned memory for the reference";
@@ -293,7 +297,9 @@ class ReferenceInputImpl final : public ReferenceInput
             m.Height = heights[i];
             res = driver().cu->cuMemcpy2DAsync(&m, stream_);
         }
-        res = res == CUDA_SUCCESS ? driver().cu->cuStreamSynchronize(stream_) : res;
+        /* a blocking wait: the thread sleeps instead of spinning */
+        res = res == CUDA_SUCCESS ? driver().cu->cuEventRecord(uploaded_, stream_) : res;
+        res = res == CUDA_SUCCESS ? driver().cu->cuEventSynchronize(uploaded_) : res;
         if (res != CUDA_SUCCESS) {
             Pool::get().give_back(b);
             return fail("reference upload failed");
@@ -317,6 +323,7 @@ class ReferenceInputImpl final : public ReferenceInput
     std::string key_; /* empty: not a regular file, never cached */
     VmafxDevice *device_ = nullptr;
     CUstream stream_ = nullptr;
+    CUevent uploaded_ = nullptr;
     void *staging_ = nullptr;
     std::string error_;
 };
