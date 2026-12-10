@@ -1039,6 +1039,12 @@ void handle_video_input_flag(const int o, const char *const optarg, const char *
     case 'd':
         settings->path_dist = const_cast<char *>(optarg);
         break;
+    case ARG_DISTORTED_CODEC:
+        settings->dist_codec = optarg;
+        break;
+    case ARG_DISTORTED_SLOTS:
+        settings->dist_slots = optarg;
+        break;
     case 'w':
         settings->width = parse_dimension(optarg, 'w', "width", app);
         settings->use_yuv = true;
@@ -1507,6 +1513,8 @@ bool handle_primary_cli_opt(const int o, const char *const optarg, const char *c
     case ARG_WIDTH_DIST:
     case ARG_HEIGHT_REF:
     case ARG_HEIGHT_DIST:
+    case ARG_DISTORTED_CODEC:
+    case ARG_DISTORTED_SLOTS:
     case 'p':
     case 'b':
     case 'o':

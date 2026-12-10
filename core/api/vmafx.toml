@@ -4650,6 +4650,20 @@ surfaces = ["cli"]
 cli = ["--height_dist"]
 
 [[option_groups.options]]
+name = "distorted_codec"
+type = "string"
+doc = "The distorted input is a bitstream of this codec (h264 or hevc: Annex B; av1 or vp9: IVF), decoded by NVDEC to device memory and scored there (CUDA backend only)."
+surfaces = ["cli"]
+cli = ["--distorted-codec"]
+
+[[option_groups.options]]
+name = "distorted_slots"
+type = "string"
+doc = "With --distorted-codec: a file with each decoded picture's display slot, one integer per line in output order; a slot with no picture of its own shows the previous one."
+surfaces = ["cli"]
+cli = ["--distorted-slots"]
+
+[[option_groups.options]]
 name = "pixel_format"
 type = "enum"
 enum = ["400", "420", "422", "444", "nv12", "nv16", "nv24", "p010", "p016", "p210", "p216", "p410", "p416", "yuyv422", "uyvy422", "v210", "y210", "y212", "xv30", "xv36", "vuyx", "ayuv", "yuv444p16msb", "rgb", "rgba", "bgra"]

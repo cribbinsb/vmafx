@@ -66,6 +66,10 @@ typedef struct {
     /* --- Pointers --- */
     char *path_ref;
     char *path_dist;
+    /* --distorted-codec / --distorted-slots: the distorted input is a
+     * bitstream decoded by NVDEC (vmaf_nvdec.h); NULL: raw frames. */
+    const char *dist_codec;
+    const char *dist_slots;
     char *output_path;
     /* --backend exclusive selector: "auto" (default, all enabled
      * backends compete by registry order), "cpu", "cuda", "sycl",

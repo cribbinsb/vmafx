@@ -2197,6 +2197,8 @@
     "width_dist": "--width_dist",
     "height_ref": "--height_ref",
     "height_dist": "--height_dist",
+    "distorted_codec": "--distorted-codec",
+    "distorted_slots": "--distorted-slots",
     "pixel_format": "-p",
     "bitdepth": "-b",
     "check_sample_range": "--check-sample-range",

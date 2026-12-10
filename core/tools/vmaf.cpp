@@ -72,6 +72,10 @@
 #include "libvmaf/dnn.h"
 #ifdef HAVE_CUDA
 #include "libvmaf/libvmaf_cuda.h"
+#if defined(HAVE_CUDA) && !defined(_WIN32)
+#include "vmaf_nvdec.h"
+#define VMAF_CLI_NVDEC 1
+#endif
 #endif
 #ifdef HAVE_SYCL
 #include "libvmaf/libvmaf_sycl.h"
@@ -709,6 +713,8 @@ namespace
     }
     *vid_ref_open = true;
     *file_ref = nullptr; /* ownership transferred to vid_ref */
+    if (c->dist_codec)
+        return 0; /* a bitstream: NVDEC decodes it (vmaf_nvdec.h) */
 
     if (c->use_yuv) {
         err = open_raw_input(vid_dist, file_dist, c, c->width_dist, c->height_dist);
@@ -745,6 +751,9 @@ struct GpuStates {
 #ifdef HAVE_CUDA
     VmafCudaState *cuda_state;
     bool cuda_active;
+    /* --distorted-codec: the NVDEC input's device, which the context must
+     * score on (an imported frame is admitted only on its own device). */
+    VmafxDevice *nvdec_device;
 #endif
 #ifdef HAVE_HIP
     VmafHipState *hip_state;
@@ -851,6 +860,20 @@ namespace
 #ifdef HAVE_SYCL
     if (states->sycl_active)
         return 0;
+#endif
+#ifdef VMAF_CLI_NVDEC
+    if (states->nvdec_device) {
+        VmafxError *error = nullptr;
+        if (vmafx_context_use_device(vmafx_context_from_libvmaf(vmaf), states->nvdec_device,
+                                     &error) != VMAFX_OK) {
+            (void)fprintf(stderr, "vmaf: cannot score on the NVDEC device: %s\n",
+                          vmafx_error_message(error));
+            vmafx_error_free(error);
+            return VMAF_INIT_GPU_EXPLICIT_FAIL;
+        }
+        states->cuda_active = true;
+        return 0;
+    }
 #endif
     const VmafCudaConfiguration cfg = {nullptr};
     int err = vmaf_cuda_state_init(&states->cuda_state, cfg);
@@ -1879,7 +1902,8 @@ void report_score_failure(unsigned picture_index, int err)
                   err);
 }
 
-FrameLoopResult score_frames(VmafContext *vmaf, FrameReader *ref, FrameReader *dist,
+template <typename RefSource, typename DistSource>
+FrameLoopResult score_frames(VmafContext *vmaf, RefSource *ref, DistSource *dist,
                              const CLISettings *c, unsigned limit, int istty)
 {
     float fps = 0.;
@@ -1954,6 +1978,72 @@ FrameLoopResult run_frame_loop(VmafContext *vmaf, video_input *vid_ref, video_in
 }
 
 } // namespace
+
+#ifdef VMAF_CLI_NVDEC
+/* --distorted-codec: the reference read as before, each picture uploaded to
+ * the device; the distorted pictures decoded on the device (vmaf_nvdec.h). */
+namespace
+{
+
+struct UploadedReference {
+    FrameReader *host;
+    NvdecInput *nvdec;
+    [[nodiscard]] int next(VmafPicture *pic)
+    {
+        const int ret = host->next(pic);
+        if (ret)
+            return ret;
+        return nvdec->upload_reference(pic) ? -1 : 0;
+    }
+};
+
+struct DecodedDistorted {
+    NvdecInput *nvdec;
+    [[nodiscard]] int next(VmafPicture *pic) { return nvdec->next_distorted(pic); }
+};
+
+FrameLoopResult run_nvdec_frame_loop(VmafContext *vmaf, video_input *vid_ref, NvdecInput *nvdec,
+                                     const CLISettings *c, int common_bitdepth, int istty)
+{
+    const unsigned limit = c->frame_cnt ? c->frame_cnt : UINT_MAX;
+    FrameReader host(vmaf, vid_ref, common_bitdepth, true, limit);
+    host.start();
+    UploadedReference ref = {.host = &host, .nvdec = nvdec};
+    DecodedDistorted dist = {.nvdec = nvdec};
+    FrameLoopResult result = score_frames(vmaf, &ref, &dist, c, limit, istty);
+    host.request_stop();
+    host.join();
+    if (result.exit_code && !nvdec->error().empty()) {
+        (void)fprintf(stderr, "%s\n", nvdec->error().c_str());
+        if (nvdec->unsupported())
+            result.exit_code = VMAF_EXIT_NVDEC_UNSUPPORTED;
+    }
+    return result;
+}
+
+/* The bitstream input, opened once the CUDA backend is up. */
+[[nodiscard]] int open_nvdec_input(const CLISettings *c, std::unique_ptr<NvdecInput> *out)
+{
+    if (c->frame_skip_dist || c->frame_skip_ref) {
+        (void)fprintf(stderr, "--distorted-codec: frame skips are not supported\n");
+        return -1;
+    }
+    const NvdecInputConfig config = {.codec = c->dist_codec,
+                                     .path = c->path_dist,
+                                     .slots_path = c->dist_slots,
+                                     .width = c->width_ref,
+                                     .height = c->height_ref};
+    std::string why;
+    bool unsupported = false;
+    *out = NvdecInput::open(config, &why, &unsupported);
+    if (*out)
+        return 0;
+    (void)fprintf(stderr, "%s\n", why.c_str());
+    return unsupported ? VMAF_EXIT_NVDEC_UNSUPPORTED : -1;
+}
+
+} // namespace
+#endif
 
 /* Compute and report pooled VMAF scores for all loaded models and model
  * collections. Called only when c->no_prediction is false. Returns 0 on
@@ -2032,6 +2122,9 @@ struct CliRunState {
     int common_bitdepth = 0;
     VmafPictureConfiguration pic_cfg = {};
     bool readahead = false; /* ADR-1366: inputs are read on reader threads */
+#ifdef VMAF_CLI_NVDEC
+    std::unique_ptr<NvdecInput> nvdec; /* --distorted-codec */
+#endif
     /* RC4 WP5: the command line, recorded in the provenance record. */
     int argc = 0;
     char *const *argv = nullptr;
@@ -2149,6 +2242,9 @@ void print_cli_banner(const CLISettings *c, int istty)
         (void)fprintf(stderr, "could not open file: %s\n", ref_path);
         return -1;
     }
+    if (state->c.dist_codec)
+        return open_input_videos(&state->c, &state->file_ref, &state->file_dist, &state->vid_ref,
+                                 &state->vid_dist, &state->vid_ref_open, &state->vid_dist_open);
     state->file_dist = vmaf_fopen_utf8(state->c.path_dist, "rb");
     if (!state->file_dist) {
         (void)fprintf(stderr, "could not open file: %s\n", state->c.path_dist);
@@ -2222,7 +2318,8 @@ namespace
     video_input_info info;
     video_input_get_info(&state->vid_ref, &info);
     /* ADR-1366: each reader thread holds up to kReadaheadDepth extra pictures. */
-    state->readahead = inputs_read_independently(state->vid_ref.fin, state->vid_dist.fin);
+    state->readahead = state->c.dist_codec != nullptr ||
+                       inputs_read_independently(state->vid_ref.fin, state->vid_dist.fin);
     const unsigned readahead_pics = state->readahead ? 2 * kReadaheadDepth : 0;
     /* The pool is sized before the models are loaded, so it must already
      * suit an extractor that reads frame n-2 (the five-frame motion window of
@@ -2386,13 +2483,26 @@ namespace
 namespace
 {
 
-[[nodiscard]] int score_cli_inputs(CliRunState *state, int istty)
+[[nodiscard]] FrameLoopResult run_cli_frame_loop(CliRunState *state, int istty)
 {
+#ifdef VMAF_CLI_NVDEC
+    if (state->nvdec)
+        return run_nvdec_frame_loop(state->vmaf, &state->vid_ref, state->nvdec.get(), &state->c,
+                                    state->common_bitdepth, istty);
+#endif
+    if (state->c.dist_codec) {
+        (void)fprintf(stderr, "--distorted-codec needs a CUDA build\n");
+        return {.frames = 0, .exit_code = -1};
+    }
     skip_initial_frames(state->vmaf, &state->vid_ref, &state->vid_dist, &state->c,
                         state->common_bitdepth);
-    const FrameLoopResult loop =
-        run_frame_loop(state->vmaf, &state->vid_ref, &state->vid_dist, &state->c,
-                       state->common_bitdepth, istty, state->readahead);
+    return run_frame_loop(state->vmaf, &state->vid_ref, &state->vid_dist, &state->c,
+                          state->common_bitdepth, istty, state->readahead);
+}
+
+[[nodiscard]] int score_cli_inputs(CliRunState *state, int istty)
+{
+    const FrameLoopResult loop = run_cli_frame_loop(state, istty);
     if (loop.exit_code)
         return loop.exit_code;
     if (loop.frames == 0) {
@@ -2423,6 +2533,14 @@ namespace
     err = init_cli_context(state);
     if (err)
         return err;
+#ifdef VMAF_CLI_NVDEC
+    if (state->c.dist_codec) {
+        err = open_nvdec_input(&state->c, &state->nvdec);
+        if (err)
+            return err;
+        state->gpu.nvdec_device = state->nvdec->device();
+    }
+#endif
     err = cli_annotate_run(state->vmaf, state->argc, state->argv);
     if (err)
         return err;

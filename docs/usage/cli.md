@@ -113,6 +113,8 @@ list from the same source.
 | `--width_dist` | | uint >= 1 | | Width of the raw .yuv distorted video in pixels, if it differs from --width. Only models that scale their inputs accept different sizes. |
 | `--height_ref` | | uint >= 1 | | Height of the raw .yuv reference in pixels, if it differs from --height. Only models that scale their inputs accept different sizes. |
 | `--height_dist` | | uint >= 1 | | Height of the raw .yuv distorted video in pixels, if it differs from --height. Only models that scale their inputs accept different sizes. |
+| `--distorted-codec` | | string | | The distorted input is a bitstream of this codec (h264 or hevc: Annex B; av1 or vp9: IVF), decoded by NVDEC to device memory and scored there (CUDA backend only). |
+| `--distorted-slots` | | string | | With --distorted-codec: a file with each decoded picture's display slot, one integer per line in output order; a slot with no picture of its own shows the previous one. |
 | `--pixel_format` | `-p` | `400` \| `420` \| `422` \| `444` \| `nv12` \| `nv16` \| `nv24` \| `p010` \| `p016` \| `p210` \| `p216` \| `p410` \| `p416` \| `yuyv422` \| `uyvy422` \| `v210` \| `y210` \| `y212` \| `xv30` \| `xv36` \| `vuyx` \| `ayuv` \| `yuv444p16msb` \| `rgb` \| `rgba` \| `bgra` | | Layout of raw .yuv input: 400 (luma only), 420, 422 or 444 planar, or a layout of the input format table (semi-planar, packed, or RGB converted to Y'CbCr with the rgb_* statement, ADR-2145, ADR-2146). |
 | `--bitdepth` | `-b` | uint 8..16 | | Bits per sample of raw .yuv input, 8 to 16 (implied by a layout that fixes it). |
 | `--check-sample-range`, `--check_sample_range` | | bool | `false` | Refuse a frame with a sample above 2^bpc - 1 and name the plane, row, column and value (ADR-1918). |
