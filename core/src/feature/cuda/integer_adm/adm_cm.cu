@@ -868,29 +868,18 @@ __device__ __forceinline__ void s0_aim_thresholds(const S0CmParams &p, int x, in
     }
 }
 
-/* AIM CM device function for scale 0 (int16 path).
- * Mirrors adm_cm_line_kernel<rows_per_thread> with signal/threshold swapped.
- * Signal = inline_s0_csf_a; threshold = inline_s0_csf_r 3×3 neighbourhood. */
+/* The AIM CM cube terms of the 30-column tiles from tile_lo (up to tile_hi),
+ * rows y .. y + rows_per_thread, added to accum_row. Each tile computes its
+ * own halo (lanes 0 and 31), so any split of the tiles adds the same terms. */
 template <int rows_per_thread>
-__device__ __forceinline__ void adm_cm_aim_line_kernel(
-    const AdmBufferCuda &buf, int h, int w, int start_row, int end_row, int start_col, int end_col,
-    int src_stride, const AdmFixedParametersCuda &params, int64_t *accum_global,
-    const WarpShift &ws, const uint32_t shift_inner_accum, const uint32_t add_shift_inner_accum)
+__device__ __forceinline__ void s0_aim_tiles(const S0CmParams &p, int y, int end_row, int tile_lo,
+                                             int tile_hi, int end_col, int w, int src_stride,
+                                             const CmCubeShifts &cube, int32_t shift_sub_block,
+                                             uint64_cu (&accum_row)[rows_per_thread])
 {
-    const S0CmParams p = s0_cm_params(buf, params, h, src_stride);
-
-    const int cta_y = (blockDim.y * blockIdx.y + threadIdx.y) * rows_per_thread;
-    const int y = start_row + cta_y;
-
-    const int band2 = blockIdx.z;
-    const CmCubeShifts cube = s0_cm_cube_shifts(ws, band2);
-    const int32_t shift_sub_block = shift_sub[blockIdx.z];
-
-    uint64_cu accum_row[rows_per_thread] = {0};
-
     /* Lanes 1..30 produce outputs. Lanes 0 and 31 supply the halo so every
      * shuffle has an active source, including in the partial final tile. */
-    for (int tile = start_col; tile < end_col; tile += 30) {
+    for (int tile = tile_lo; tile < tile_hi; tile += 30) {
         const int lane = threadIdx.x;
         const int x = min(abs(tile + lane - 1), w - 1);
 
@@ -909,9 +898,57 @@ __device__ __forceinline__ void adm_cm_aim_line_kernel(
             accum_row[row] += static_cast<uint64_cu>(cm_cube(accum_thread_val, cube));
         }
     }
+}
 
+/* AIM CM device function for scale 0 (int16 path).
+ * Mirrors adm_cm_line_kernel<rows_per_thread> with signal/threshold swapped.
+ * Signal = inline_s0_csf_a; threshold = inline_s0_csf_r 3×3 neighbourhood. */
+template <int rows_per_thread>
+__device__ __forceinline__ void adm_cm_aim_line_kernel(
+    const AdmBufferCuda &buf, int h, int w, int start_row, int end_row, int start_col, int end_col,
+    int src_stride, const AdmFixedParametersCuda &params, int64_t *accum_global,
+    const WarpShift &ws, const uint32_t shift_inner_accum, const uint32_t add_shift_inner_accum)
+{
+    const S0CmParams p = s0_cm_params(buf, params, h, src_stride);
+    const int y = start_row + (int)(blockDim.y * blockIdx.y + threadIdx.y) * rows_per_thread;
+    const int band2 = blockIdx.z;
+    uint64_cu accum_row[rows_per_thread] = {0};
+    s0_aim_tiles<rows_per_thread>(p, y, end_row, start_col, end_col, end_col, w, src_stride,
+                                  s0_cm_cube_shifts(ws, band2), shift_sub[band2], accum_row);
     s0_cm_flush_rows<rows_per_thread>(accum_row, y, end_row, &accum_global[band2],
                                       shift_inner_accum, add_shift_inner_accum);
+}
+
+/* The same terms with the tiles split over gridDim.x blocks: block x adds
+ * its share of each row and writes the unrounded row partial to
+ * partials[(band * rows + row) * gridDim.x + x]; adm_cm_aim_finish_kernel
+ * adds a row's partials (integer sums: any order gives the same total) and
+ * rounds the whole row once, as s0_cm_flush_rows() does. */
+template <int rows_per_thread>
+__device__ __forceinline__ void adm_cm_aim_split_kernel(
+    const AdmBufferCuda &buf, int h, int w, int start_row, int end_row, int start_col, int end_col,
+    int src_stride, const AdmFixedParametersCuda &params, const WarpShift &ws,
+    uint64_cu *partials)
+{
+    const S0CmParams p = s0_cm_params(buf, params, h, src_stride);
+    const int y = start_row + (int)(blockDim.y * blockIdx.y + threadIdx.y) * rows_per_thread;
+    const int band2 = blockIdx.z;
+    const int tiles = (end_col - start_col + 29) / 30;
+    const int per_chunk = (tiles + (int)gridDim.x - 1) / (int)gridDim.x;
+    const int tile_lo = start_col + 30 * per_chunk * (int)blockIdx.x;
+    const int tile_hi = min(end_col, tile_lo + 30 * per_chunk);
+    uint64_cu accum_row[rows_per_thread] = {0};
+    s0_aim_tiles<rows_per_thread>(p, y, end_row, tile_lo, tile_hi, end_col, w, src_stride,
+                                  s0_cm_cube_shifts(ws, band2), shift_sub[band2], accum_row);
+    const int rows = end_row - start_row;
+#pragma unroll
+    for (int row = 0; row < rows_per_thread; ++row) {
+        const uint64_cu part = warp_reduce_u64(accum_row[row]);
+        if (threadIdx.x == 0 && (y + row) < end_row) {
+            partials[((size_t)band2 * rows + (y + row - start_row)) * gridDim.x + blockIdx.x] =
+                part;
+        }
+    }
 }
 
 } // namespace
@@ -955,4 +992,31 @@ __device__ __forceinline__ void adm_cm_aim_line_kernel(
 extern "C" {
 ADM_CM_AIM_LINE(2); /* adm_cm_aim_line_kernel_2 */
 ADM_CM_AIM_LINE(4); /* adm_cm_aim_line_kernel_4 */
+
+#define ADM_CM_AIM_SPLIT(rows_per_thread)                                                          \
+    __global__ void adm_cm_aim_split_kernel_##rows_per_thread(                                     \
+        AdmBufferCuda buf, int h, int w, int start_row, int end_row, int start_col, int end_col,   \
+        int src_stride, AdmFixedParametersCuda params, WarpShift ws, uint64_cu *partials)          \
+    {                                                                                              \
+        adm_cm_aim_split_kernel<rows_per_thread>(buf, h, w, start_row, end_row, start_col,         \
+                                                 end_col, src_stride, params, ws, partials);       \
+    }
+ADM_CM_AIM_SPLIT(2); /* adm_cm_aim_split_kernel_2 */
+ADM_CM_AIM_SPLIT(4); /* adm_cm_aim_split_kernel_4 */
+
+/* One thread per (band, row): the row's partials summed, rounded once, added
+ * to the band's accumulator (see adm_cm_aim_split_kernel). */
+__global__ void adm_cm_aim_finish_kernel(const uint64_cu *partials, int rows, int chunks,
+                                         int64_t *accum_global, uint32_t shift_inner_accum,
+                                         uint32_t add_shift_inner_accum)
+{
+    const int idx = (int)(blockIdx.x * blockDim.x + threadIdx.x);
+    if (idx >= 3 * rows)
+        return;
+    uint64_cu total = 0;
+    for (int c = 0; c < chunks; ++c)
+        total += partials[(size_t)idx * chunks + c];
+    atomicAdd(reinterpret_cast<uint64_cu *>(&accum_global[idx / rows]),
+              adm_cm_round_row_total_s0(total, add_shift_inner_accum, shift_inner_accum));
+}
 }
