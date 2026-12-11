@@ -74,6 +74,7 @@
 #include "libvmaf/libvmaf_cuda.h"
 #if defined(HAVE_CUDA) && !defined(_WIN32)
 #include "vmaf_nvdec.h"
+#include "vmaf_device_pool.h"
 #include "vmaf_reference.h"
 #define VMAF_CLI_NVDEC 1
 #endif
@@ -2666,12 +2667,22 @@ void serve_start()
         (void)fprintf(stderr, "vmaf --serve: no CUDA context; each job creates its own\n");
 #endif
 }
+/* An idle server's release (vmaf_serve.h): the device inputs' pools, decoder
+ * sessions and the reference cache down to its idle floor. */
+void serve_idle()
+{
+#ifdef VMAF_CLI_NVDEC
+    reference_release_idle();
+    nvdec_release_idle();
+    vmaf_device::release_idle();
+#endif
+}
 } // namespace
 
 int main(int argc, char *argv[])
 {
     if (argc > 1 && std::string_view{argv[1]} == "--serve")
-        return vmaf_serve_main(argc, argv, serve_job, serve_start);
+        return vmaf_serve_main(argc, argv, serve_job, serve_start, serve_idle);
     if (argc > 1 && std::string_view{argv[1]} == "--via-server")
         return vmaf_serve_client_main(argc, argv);
     if (argc > 1 && std::string_view{argv[1]} == "--drain-server")

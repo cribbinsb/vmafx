@@ -63,4 +63,7 @@ class NvdecInput
     [[nodiscard]] virtual bool unsupported() const = 0;
 };
 
+/* An idle server gives back its idle decoder sessions. */
+void nvdec_release_idle();
+
 #endif /* VMAF_NVDEC_H_ */

@@ -127,6 +127,11 @@ int vmafx_cuda_pop(const VmafxCudaDevice *dev, int err);
  * the last reader, its host release fence signalled by a host function there,
  * its converted planes freed in stream order, its lane state freed. */
 int vmafx_cuda_release_frame(VmafxCudaFrame *cf, VmafxHostFence *fence);
+/* A release that cannot run on the device (its context could not be pushed): the
+ * frame's release event is marked failed (waits on it fail; it is never recorded),
+ * `fence` (if any) fails and is dropped, and `cf` is kept (leaked): its device
+ * resources may still be read. No CUDA call. */
+void vmafx_cuda_release_failed(VmafxCudaFrame *cf, VmafxHostFence *fence);
 /* Unmap and unregister the GL textures of an import (import_gl.c). */
 int vmafx_cuda_gl_release(VmafxCudaFrame *cf);
 /* Free one lane state that never reached the device (failed import). */

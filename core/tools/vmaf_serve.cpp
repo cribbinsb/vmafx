@@ -70,6 +70,8 @@ namespace
 using Clock = std::chrono::steady_clock;
 
 constexpr int DEFAULT_IDLE_SECONDS = 60;
+/* No run for this long: the server gives back what it keeps between runs (idle_fn). */
+constexpr int IDLE_RELEASE_SECONDS = 10;
 /* Jobs scored at once; later ones wait for a free slot. A server holds
  * ~0.5 GB plus ~0.2 GB per live 720p job (~0.4 GB at 1080p), at most 3 GiB
  * of unused cached buffers (src/cuda/resource_cache.h), 3 GiB of idle input
@@ -190,6 +192,11 @@ struct Job {
     int conn = -1;
     std::vector<int> inputs;
     std::vector<std::string> args;
+    /* Who asked and for what, taken when the request arrives (`describe_job`): the
+     * connection is closed early on a stall or disconnect, and the relays rewrite
+     * passed inputs to /dev/fd/N, so neither can be read back at a failure. */
+    ucred peer = {};
+    std::string described;
 };
 
 /* What a connection asked for. */
@@ -646,6 +653,7 @@ int32_t run_scorer(Job *job, VmafServeJobFn fn, ServerState *state, bool *answer
     const int scorer_done = eventfd(0, EFD_CLOEXEC);
     if (scorer_done < 0) {
         close_relays(&relays);
+        *why = std::string("no event descriptor for the scorer: ") + std::strerror(errno);
         return EXIT_FAILURE;
     }
     std::vector<char *> argv;
@@ -694,36 +702,56 @@ int32_t run_scorer(Job *job, VmafServeJobFn fn, ServerState *state, bool *answer
     return *answered ? result : status.load();
 }
 
-/* One line in the server log for every run that did not succeed: when, which
- * client (pid, uid), its exit status and the inputs it named. The scorer's own
- * messages share the log without a run's name, so a failure is never anonymous
- * only through this line (owner, 2026-12-11). */
+/* The client's credentials and the inputs a run names, while the connection and
+ * the passed descriptors are still the request's own: a passed input (INPUT_TOKEN)
+ * is named by the file its descriptor refers to. */
+void describe_job(Job *job)
+{
+    socklen_t len = sizeof(job->peer);
+    if (getsockopt(job->conn, SOL_SOCKET, SO_PEERCRED, &job->peer, &len) != 0)
+        job->peer = {};
+    std::string out;
+    for (size_t i = 0; i + 1 < job->args.size(); i++) {
+        const std::string &a = job->args[i];
+        if (a != "-r" && a != "--reference" && a != "-d" && a != "--distorted" &&
+            a != "--distorted-codec" && a != "--frame_cnt" && a != "-w" && a != "-h")
+            continue;
+        std::string value = job->args[i + 1];
+        if (value.compare(0, INPUT_TOKEN.size(), INPUT_TOKEN) == 0) {
+            const size_t index = std::strtoul(value.c_str() + INPUT_TOKEN.size(), nullptr, 10);
+            char target[PATH_MAX] = {};
+            const std::string link = "/proc/self/fd/" +
+                                     std::to_string(index < job->inputs.size() ? job->inputs[index] : -1);
+            if (readlink(link.c_str(), target, sizeof(target) - 1) > 0)
+                value = target;
+        }
+        out += " " + a + " " + value;
+    }
+    job->described = out;
+}
+
+/* One line in the server log for every run that did not succeed: when, why, its
+ * exit status, which client (pid, uid, taken when the request arrived) and the
+ * inputs it named. The scorer's own messages share the log without a run's name,
+ * so a failure is never anonymous only through this line (owner, 2026-12-11). */
 void log_failed_job(const Job &job, int32_t status, const std::string &why)
 {
-    ucred peer = {};
-    socklen_t len = sizeof(peer);
-    if (getsockopt(job.conn, SOL_SOCKET, SO_PEERCRED, &peer, &len) != 0)
-        peer = {};
     static std::atomic<unsigned long> failures{0};
-    std::string inputs;
-    for (size_t i = 0; i + 1 < job.args.size(); i++) {
-        const std::string &a = job.args[i];
-        if (a == "-r" || a == "--reference" || a == "-d" || a == "--distorted" ||
-            a == "--distorted-codec" || a == "--frame_cnt" || a == "-w" || a == "-h")
-            inputs += " " + a + " " + job.args[i + 1];
-    }
     const std::time_t now = std::time(nullptr);
+    std::tm local = {};
     char when[32] = {};
-    (void)std::strftime(when, sizeof(when), "%Y-%m-%dT%H:%M:%S", std::localtime(&now));
+    if (localtime_r(&now, &local))
+        (void)std::strftime(when, sizeof(when), "%Y-%m-%dT%H:%M:%S", &local);
     (void)std::fprintf(stderr,
                        "vmaf --serve: %s FAILED run #%lu: %s; exit status %d; client pid %d uid %d;"
                        "%s\n",
-                       when, ++failures, why.c_str(), (int)status, (int)peer.pid, (int)peer.uid,
-                       inputs.c_str());
+                       when, ++failures, why.c_str(), (int)status, (int)job.peer.pid,
+                       (int)job.peer.uid, job.described.c_str());
 }
 
 void serve_job(Job job, VmafServeJobFn fn, ServerState *state, DeviceMemory *memory)
 {
+    describe_job(&job);
     const Admission admission = state->begin_job(job.conn);
     if (admission != Admission::Run) {
         close_job_inputs(&job);
@@ -811,7 +839,8 @@ int vmaf_serve_retired_main(int argc, char *argv[])
     return serve_retired(argv[2], std::atoi(argv[3]));
 }
 
-int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStartFn start_fn)
+int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStartFn start_fn,
+                    VmafServeIdleFn idle_fn)
 {
     if (argc < 3) {
         (void)fprintf(stderr, "usage: %s --serve NAME [IDLE_SECONDS [MAX_JOBS]]\n", argv[0]);
@@ -849,6 +878,7 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
     ServerState state(name, max_jobs);
 
     auto idle_since = Clock::now();
+    bool released = true; /* nothing kept yet */
     for (;;) {
         pollfd pfd = {listener, POLLIN, 0};
         const int ready = poll(&pfd, 1, 1000);
@@ -857,6 +887,14 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
         if (ready <= 0) {
             if (state.running() > 0) {
                 idle_since = Clock::now();
+                released = false;
+            } else if (!released && idle_fn &&
+                       Clock::now() - idle_since > std::chrono::seconds(IDLE_RELEASE_SECONDS)) {
+                /* A server idle between passes gives the card back to its other
+                 * users down to a bounded floor (2026-12-11: a server holding 21.6 GB
+                 * starved them). */
+                idle_fn();
+                released = true;
             } else if (state.draining()) {
                 become_retired(name, listener);
             } else if (Clock::now() - idle_since > std::chrono::seconds(idle_seconds)) {

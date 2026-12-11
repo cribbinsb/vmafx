@@ -22,8 +22,13 @@ typedef int (*VmafServeJobFn)(int argc, char *argv[]);
  * live as long as the server (e.g. a reference to the device's context). */
 typedef void (*VmafServeStartFn)(void);
 
+/* Called when the server has had no run for IDLE_RELEASE_SECONDS (once per
+ * idle spell): give back what it keeps between runs, down to a bounded floor. */
+typedef void (*VmafServeIdleFn)(void);
+
 /* argv: {prog, "--serve", NAME[, IDLE_SECONDS[, MAX_JOBS]]}. */
-int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job, VmafServeStartFn start);
+int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job, VmafServeStartFn start,
+                    VmafServeIdleFn idle);
 
 /* argv: {prog, "--via-server", NAME, args...}; paths in args must be absolute
  * and the distorted (or reference) input may be /dev/stdin. The client opens

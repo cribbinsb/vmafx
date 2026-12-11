@@ -82,6 +82,14 @@ void withhold(const char *what)
 
 size_t withheld() { return withheld_count.load(); }
 
+void release_idle()
+{
+    const ContextScope scope;
+    Pool::get().release_idle();
+    LanePool::get().release_idle();
+    HostPool::get().release_idle();
+}
+
 bool reuse_enabled(const char *env)
 {
     const char *v = std::getenv(env);
@@ -132,6 +140,19 @@ void LanePool::give_back(Lane lane)
     driver().cu->cuStreamDestroy(lane.stream);
 }
 
+void LanePool::release_idle()
+{
+    std::vector<Lane> lanes;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        lanes.swap(free_);
+    }
+    for (const Lane &l : lanes) {
+        driver().cu->cuEventDestroy(l.done);
+        driver().cu->cuStreamDestroy(l.stream);
+    }
+}
+
 size_t LanePool::idle()
 {
     const std::lock_guard<std::mutex> lock(mutex_);
@@ -162,6 +183,18 @@ void *HostPool::acquire(size_t bytes, size_t *got)
         return nullptr;
     *got = bytes;
     return p;
+}
+
+void HostPool::release_idle()
+{
+    std::multimap<size_t, void *> idle;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        idle.swap(free_);
+        idle_ = 0;
+    }
+    for (const auto &kv : idle)
+        driver().cu->cuMemFreeHost(kv.second);
 }
 
 void HostPool::give_back(void *ptr, size_t bytes)
@@ -286,6 +319,28 @@ size_t Pool::fenced()
 }
 
 void Pool::released(void *user) { get().give_back(static_cast<Buffer *>(user)); }
+
+void Pool::release_idle()
+{
+    std::vector<Buffer *> idle;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        for (auto &entry : free_)
+            for (Buffer *b : entry.second)
+                idle.push_back(b);
+        free_.clear();
+        idle_ = 0;
+        fenced_ = 0;
+    }
+    for (Buffer *b : idle) {
+        if (!wait_and_destroy(&b->fence)) {
+            withhold("an idle pool buffer (its reader's fence failed)");
+            continue;
+        }
+        driver().cu->cuMemFree(b->ptr);
+        delete b;
+    }
+}
 
 void Pool::give_back(Buffer *b)
 {

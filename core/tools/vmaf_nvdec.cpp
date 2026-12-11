@@ -234,6 +234,21 @@ class DecoderPool
             driver().cuvid->cuvidDestroyDecoder(x);
     }
 
+    /* Destroy every idle session (an idle server, vmaf_serve.cpp). */
+    void release_idle()
+    {
+        std::vector<CUvideodecoder> doomed;
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            for (auto &kv : idle_)
+                doomed.push_back(kv.second.decoder);
+            idle_.clear();
+        }
+        const ContextScope scope;
+        for (CUvideodecoder d : doomed)
+            driver().cuvid->cuvidDestroyDecoder(d);
+    }
+
     std::string report()
     {
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -242,9 +257,9 @@ class DecoderPool
     }
 
   private:
-    /* Idle sessions kept at most: one per codec and size of a pass's mix (the
-     * bp4 history mix has 28: 4 NVDEC codecs x 7 sizes). */
-    static constexpr size_t kMaxIdle = 32;
+    /* Idle sessions kept at most: a pass is ordered by clip, so a few sizes are
+     * live at once (2026-12-11: 32 at 1080p held about 2 GB of the card). */
+    static constexpr size_t kMaxIdle = 12;
     struct Idle {
         CUvideodecoder decoder;
         uint64_t returned; /* clock_ when it came back: the oldest goes first */
@@ -744,6 +759,8 @@ class NvdecInputImpl final : public NvdecInput
 };
 
 } // namespace
+
+void nvdec_release_idle() { DecoderPool::get().release_idle(); }
 
 std::unique_ptr<NvdecInput> NvdecInput::open(const NvdecInputConfig &config, std::string *why,
                                              bool *unsupported)

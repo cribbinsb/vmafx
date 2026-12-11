@@ -73,6 +73,9 @@ class Pool
     Buffer *acquire(size_t bytes, CUstream stream);
     /* Back to the pool; freed when the idle buffers pass kIdleBytes. */
     void give_back(Buffer *b);
+    /* Free every idle buffer whose reader is done; a buffer whose fence failed
+     * stays withheld (the primary context must be current). */
+    void release_idle();
     /* A VmafxFrameReleaseCallback: `user` is the Buffer. */
     static void released(void *user);
     /* Idle buffers still holding a release fence (the long-run check). */
@@ -87,9 +90,9 @@ class Pool
      * until reused (2026-12-10: a 5,810-stream pass ran out at ~1,400). */
     void sweep_locked();
 
-    /* 3 GiB: a mixed-size pass kept freeing and reallocating at 1 GiB
-     * (2026-12-11: 30 cuMemFree a run, warm). */
-    static constexpr size_t kIdleBytes = size_t{3} << 30;
+    /* 1 GiB: at 3 GiB, with the other caches, a server held 21.6 GB and starved
+     * the card's other users (2026-12-11). */
+    static constexpr size_t kIdleBytes = size_t{1} << 30;
     /* Idle buffers holding a fence that trigger a sweep. */
     static constexpr size_t kFenceSweepAt = 64;
     std::mutex mutex_;
@@ -112,6 +115,11 @@ bool inject_fault(const char *point);
  * still write. */
 void withhold(const char *what);
 size_t withheld();
+
+/* An idle server (no run for a while, vmaf_serve.cpp) gives back what it keeps
+ * between runs: idle buffers, lanes, pinned staging, decoder sessions, and the
+ * reference cache down to its idle floor (vmaf_reference.cpp). */
+void release_idle();
 
 /* Whether a `--serve` process keeps a kind of per-run resource for the next
  * run: on unless `env` is "0" (VMAFX_REUSE_STREAMS, VMAFX_REUSE_DECODERS; the
@@ -138,6 +146,8 @@ class LanePool
     /* Back to the pool after its work completes; destroyed past kIdle. */
     void give_back(Lane lane);
     size_t idle();
+    /* Destroy every idle lane (the primary context must be current). */
+    void release_idle();
 
   private:
     static constexpr size_t kIdle = 64;
@@ -155,6 +165,8 @@ class HostPool
      * (the primary context must be current). */
     void *acquire(size_t bytes, size_t *got);
     void give_back(void *ptr, size_t bytes);
+    /* Free every idle buffer. */
+    void release_idle();
 
   private:
     static constexpr size_t kIdleBytes = size_t{256} << 20;

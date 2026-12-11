@@ -32,6 +32,9 @@ using vmaf_device::PlaneLayout;
 using vmaf_device::Pool;
 
 constexpr size_t kDefaultCacheMib = 8192;
+/* What an idle server keeps of the cache (VMAFX_REFERENCE_CACHE_IDLE_MIB): the most
+ * recently used pictures, so a pass that resumes soon still finds its clip. */
+constexpr size_t kDefaultIdleMib = 2048;
 
 /* One reference picture on the device. `users`: live frames over it. */
 struct Entry {
@@ -127,6 +130,34 @@ class Cache
             for (auto &kv : map_)
                 prune_locked(kv.second);
         }
+    }
+
+    /* Evict unused pictures, least recently used first, until the cache holds at
+     * most `floor` bytes (an idle server, vmaf_serve.cpp). */
+    void shrink(size_t floor)
+    {
+        std::vector<Entry *> evicted;
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            for (auto victim = lru_.end(); bytes_ > floor && victim != lru_.begin();) {
+                --victim;
+                Entry *v = *victim;
+                if (v->users)
+                    continue;
+                victim = lru_.erase(victim);
+                map_.erase(v->key);
+                bytes_ -= v->buffer->bytes;
+                evicted.push_back(v);
+            }
+        }
+        for (Entry *v : evicted)
+            destroy(v);
+    }
+
+    static size_t idle_floor()
+    {
+        const char *mib = std::getenv("VMAFX_REFERENCE_CACHE_IDLE_MIB");
+        return (mib ? std::strtoull(mib, nullptr, 10) : kDefaultIdleMib) << 20;
     }
 
     /* Fences of the frames alive and of the cache (for the long-run test). */
@@ -393,6 +424,8 @@ class ReferenceInputImpl final : public ReferenceInput
 };
 
 } // namespace
+
+void reference_release_idle() { Cache::get().shrink(Cache::idle_floor()); }
 
 std::unique_ptr<ReferenceInput> ReferenceInput::open(const char *path, unsigned width,
                                                      unsigned height, VmafxDevice *device,

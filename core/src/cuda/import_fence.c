@@ -32,6 +32,7 @@
  */
 
 #include <assert.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -130,6 +131,23 @@ static int release_event_record(VmafxCudaFrame *cf, CUstream stream)
 {
     return vmafx_release_events_record(&release_events, &cf->release_slot, record_on,
                                        (void *)stream);
+}
+
+/* A "record" that cannot run: the release event is marked failed. */
+static int record_impossible(uintptr_t event, void *arg)
+{
+    (void)event;
+    (void)arg;
+    return -EIO;
+}
+
+void vmafx_cuda_release_failed(VmafxCudaFrame *cf, VmafxHostFence *fence)
+{
+    (void)vmafx_release_events_record(&release_events, &cf->release_slot, record_impossible,
+                                      NULL);
+    if (fence) {
+        vmafx_host_fence_fail_unref(fence);
+    }
 }
 
 /* ---- Completion --------------------------------------------------------------- */

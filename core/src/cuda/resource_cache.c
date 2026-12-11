@@ -24,8 +24,9 @@
  * geometries does not keep every geometry's set for good. (Until 2026-12-11 it
  * returned every unused buffer at 1 GiB, so a pass mixing sizes freed and
  * reallocated its buffers on most runs: 30 cuMemFree a run, each a device-wide
- * call that stalls the server's other runs.) */
-#define CACHE_FREE_LIMIT ((size_t)3 << 30)
+ * call that stalls the server's other runs. 3 GiB held a server at 21.6 GB with the
+ * other caches and starved the card's other users, 2026-12-11: 1 GiB, oldest first.) */
+#define CACHE_FREE_LIMIT ((size_t)1 << 30)
 
 typedef enum ResourceKind {
     KIND_DEVICE,       /* cuMemAlloc: key bytes */

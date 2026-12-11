@@ -29,6 +29,7 @@
  */
 
 #include <assert.h>
+#include <errno.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -733,7 +734,7 @@ int vmafx_cuda_frame_release(VmafxFrame *frame, VmafPicture *pic)
     VmafxCudaDevice *const dev = cf->dev;
     VmafxHostFence *const fence = atomic_exchange(&frame->released, (VmafxHostFence *)NULL);
     frame->lane = NULL;
-    int err = vmafx_cuda_push(dev);
+    int err = vmafx_test_fault("release_push") ? -EIO : vmafx_cuda_push(dev);
     if (!err) {
         if (frame->pool) {
             vmafx_cuda_pool_frame_released(frame, dev->state.str);
@@ -746,8 +747,11 @@ int vmafx_cuda_frame_release(VmafxFrame *frame, VmafPicture *pic)
         vmafx_cuda_picture_detach(dev, pic);
         err = vmafx_cuda_pop(dev, err);
     } else {
-        /* No context: the frame's state cannot be freed on the device. */
+        /* No context: the frame's state cannot be freed on the device. Its waiters
+         * must not wait for good: the release event and the HOST fence fail, and
+         * the frame's device state is kept (its readers' completion is unknown). */
         vmaf_log(VMAF_LOG_LEVEL_ERROR, "vmafx: backend cuda: cannot release a frame (%d)\n", err);
+        vmafx_cuda_release_failed(cf, fence);
     }
     return err;
 }

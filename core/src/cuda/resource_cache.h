@@ -16,7 +16,7 @@
  *  kind and shape; a module is loaded once and shared (the kernels' modules
  *  hold no state a run writes: no cuModuleGetGlobal user). The driver is
  *  only called on a miss. Live resources are bounded by the runs in
- *  flight; unused device and pinned buffers by 3 GiB each (past that, the
+ *  flight; unused device and pinned buffers by 1 GiB each (past that, the
  *  unused ones returned longest ago go back to the driver).
  *
  *  Opt-in: active when VMAFX_CUDA_RESOURCE_CACHE=1 is in the environment
