@@ -244,7 +244,11 @@ class DecoderPool
                 doomed.push_back(kv.second.decoder);
             idle_.clear();
         }
+        if (doomed.empty())
+            return;
         const ContextScope scope;
+        if (!scope.pushed())
+            return; /* without a context the sessions stay (they cannot be destroyed) */
         for (CUvideodecoder d : doomed)
             driver().cuvid->cuvidDestroyDecoder(d);
     }
@@ -760,7 +764,11 @@ class NvdecInputImpl final : public NvdecInput
 
 } // namespace
 
-void nvdec_release_idle() { DecoderPool::get().release_idle(); }
+void nvdec_release_idle()
+{
+    if (vmaf_device::driver_usable())
+        DecoderPool::get().release_idle();
+}
 
 std::unique_ptr<NvdecInput> NvdecInput::open(const NvdecInputConfig &config, std::string *why,
                                              bool *unsupported)

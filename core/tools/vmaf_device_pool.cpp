@@ -32,10 +32,21 @@ Driver &driver()
     return d;
 }
 
-ContextScope::ContextScope() { driver().cu->cuCtxPushCurrent(driver().ctx); }
+bool driver_usable()
+{
+    const Driver &d = driver();
+    return d.error.empty() && d.cu && d.cuvid && d.ctx;
+}
+
+ContextScope::ContextScope()
+{
+    pushed_ = driver_usable() && driver().cu->cuCtxPushCurrent(driver().ctx) == CUDA_SUCCESS;
+}
 
 ContextScope::~ContextScope()
 {
+    if (!pushed_)
+        return;
     CUcontext popped = nullptr;
     driver().cu->cuCtxPopCurrent(&popped);
 }
@@ -85,6 +96,8 @@ size_t withheld() { return withheld_count.load(); }
 void release_idle()
 {
     const ContextScope scope;
+    if (!scope.pushed()) /* no usable driver: nothing of the device was kept */
+        return;
     Pool::get().release_idle();
     LanePool::get().release_idle();
     HostPool::get().release_idle();

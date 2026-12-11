@@ -48,15 +48,24 @@ struct Driver {
 };
 Driver &driver();
 
-/* The primary context current on this thread for the object's lifetime. */
+/* The primary context current on this thread for the object's lifetime;
+ * `pushed()` false when there is no usable driver or the push failed (then
+ * nothing is popped). */
 class ContextScope
 {
   public:
     ContextScope();
     ~ContextScope();
+    bool pushed() const { return pushed_; }
     ContextScope(const ContextScope &) = delete;
     ContextScope &operator=(const ContextScope &) = delete;
+
+  private:
+    bool pushed_ = false;
 };
+
+/* A driver this process can use: loaded, with device 0's primary context. */
+bool driver_usable();
 
 struct Buffer {
     CUdeviceptr ptr = 0;

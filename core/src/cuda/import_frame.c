@@ -736,10 +736,12 @@ int vmafx_cuda_frame_release(VmafxFrame *frame, VmafPicture *pic)
     frame->lane = NULL;
     int err = vmafx_test_fault("release_push") ? -EIO : vmafx_cuda_push(dev);
     if (!err) {
-        if (frame->pool) {
-            vmafx_cuda_pool_frame_released(frame, dev->state.str);
-        }
+        /* A pool frame's idle event (vmafx_cuda_pool_frame_arm waits on it):
+         * a failed record must fail the release, or the pool would hand the
+         * planes out again behind an event of an earlier lease. */
+        const int idle = frame->pool ? vmafx_cuda_pool_frame_released(frame, dev->state.str) : 0;
         err = vmafx_cuda_gl_release(cf);
+        err = err ? err : idle;
         const int signalled = vmafx_cuda_vulkan_release(cf);
         err = err ? err : signalled;
         const int freed = vmafx_cuda_release_frame(cf, fence);

@@ -30,6 +30,7 @@
 
 #include "error_internal.h"
 #include "internal.h"
+#include "log.h"
 #ifdef HAVE_CUDA
 #include "cuda/vmafx_cuda.h"
 #endif
@@ -120,10 +121,18 @@ static int pool_frame_release(VmafPicture *pic, void *cookie)
      * after this returns; the frame's own picture forgets them now. */
     frame->pic.priv = NULL;
     frame->pic.ref = NULL;
-    (void)pthread_mutex_lock(&pool->lock);
-    assert(pool->n_free < pool->count);
-    pool->free_frames[pool->n_free++] = frame;
-    (void)pthread_mutex_unlock(&pool->lock);
+    if (err) {
+        /* The release failed: its readers' completion is not known, so the
+         * planes must not be handed out again. The slot is quarantined: it
+         * never returns to the free list (the pool has one frame fewer). */
+        vmaf_log(VMAF_LOG_LEVEL_ERROR,
+                 "vmafx: a pool frame's release failed (%d); the frame is not reused\n", err);
+    } else {
+        (void)pthread_mutex_lock(&pool->lock);
+        assert(pool->n_free < pool->count);
+        pool->free_frames[pool->n_free++] = frame;
+        (void)pthread_mutex_unlock(&pool->lock);
+    }
     pool_unref(pool);
     return err;
 }

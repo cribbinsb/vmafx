@@ -425,7 +425,11 @@ class ReferenceInputImpl final : public ReferenceInput
 
 } // namespace
 
-void reference_release_idle() { Cache::get().shrink(Cache::idle_floor()); }
+void reference_release_idle()
+{
+    if (vmaf_device::driver_usable())
+        Cache::get().shrink(Cache::idle_floor());
+}
 
 std::unique_ptr<ReferenceInput> ReferenceInput::open(const char *path, unsigned width,
                                                      unsigned height, VmafxDevice *device,

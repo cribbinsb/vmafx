@@ -114,9 +114,11 @@ int vmafx_cuda_pool_frame_arm(VmafxFrame *frame)
     return 0;
 }
 
-void vmafx_cuda_pool_frame_released(VmafxFrame *frame, CUstream stream)
+int vmafx_cuda_pool_frame_released(VmafxFrame *frame, CUstream stream)
 {
-    (void)vmafx_cuda_dev(frame->device)->state.f->cuEventRecord(idle_event(frame), stream);
+    const CUresult res =
+        vmafx_cuda_dev(frame->device)->state.f->cuEventRecord(idle_event(frame), stream);
+    return res == CUDA_SUCCESS ? 0 : vmaf_cuda_result_to_errno((int)res);
 }
 
 void vmafx_cuda_pool_frame_free(VmafxFrame *frame)

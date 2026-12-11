@@ -143,7 +143,7 @@ int vmafx_cuda_frame_release(VmafxFrame *frame, VmafPicture *pic);
 
 /* A pool frame's last reference is gone: record the event an acquire of it
  * waits on behind the readers on `stream` (context pushed; import_pool.c). */
-void vmafx_cuda_pool_frame_released(VmafxFrame *frame, CUstream stream);
+int vmafx_cuda_pool_frame_released(VmafxFrame *frame, CUstream stream);
 
 /* Fill a picture's private part as a CUDA device picture of `dev` read on the
  * library stream, with fresh ready / finished events; `ordered` when the

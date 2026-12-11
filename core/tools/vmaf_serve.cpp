@@ -895,6 +895,9 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
                  * starved them). */
                 idle_fn();
                 released = true;
+                (void)std::fprintf(stderr, "vmaf --serve: idle for %d s: released the pools, "
+                                           "decoder sessions and reference cache to their floor\n",
+                                   IDLE_RELEASE_SECONDS);
             } else if (state.draining()) {
                 become_retired(name, listener);
             } else if (Clock::now() - idle_since > std::chrono::seconds(idle_seconds)) {
@@ -923,6 +926,7 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
          * seen while the server is full. */
         state.enqueue();
         idle_since = Clock::now();
+        released = false; /* this job may fill the caches, however short it is */
         std::thread(serve_job, std::move(job), job_fn, &state, &memory).detach();
     }
 }
