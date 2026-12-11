@@ -50,6 +50,13 @@ constexpr size_t kAnnexBChunk = 256 * 1024;
 constexpr unsigned kDisplayDelay = 2;
 /* Decode surfaces beyond the stream's minimum, for that delay. */
 constexpr unsigned kExtraDecodeSurfaces = 4;
+/* Decode surfaces a session gets at least, so that streams of one codec and size
+ * share pooled sessions (DecoderPool keys on the count): the stream's minimum
+ * varies with its reference structure, and a key per minimum missed the pool on
+ * 73 % of runs (2026-12-11). More surfaces than needed change no picture. NVDEC
+ * takes at most 32. */
+constexpr unsigned kPooledDecodeSurfaces = 20;
+constexpr unsigned kMaxDecodeSurfaces = 32;
 /* Decoded pictures the decode thread may hold ahead of the scorer: enough to
  * hide a copy's wait, few enough to bound a run's device memory. */
 constexpr size_t kDecodeAhead = 4;
@@ -235,9 +242,9 @@ class DecoderPool
     }
 
   private:
-    /* Idle sessions kept at most: a server runs 6 streams at once, of a few
-     * configurations each pass. */
-    static constexpr size_t kMaxIdle = 16;
+    /* Idle sessions kept at most: one per codec and size of a pass's mix (the
+     * bp4 history mix has 28: 4 NVDEC codecs x 7 sizes). */
+    static constexpr size_t kMaxIdle = 32;
     struct Idle {
         CUvideodecoder decoder;
         uint64_t returned; /* clock_ when it came back: the oldest goes first */
@@ -511,7 +518,9 @@ class NvdecInputImpl final : public NvdecInput
             return self->refuse("coded at " + std::to_string(w) + "x" + std::to_string(h) +
                                 ", shown at " + std::to_string(self->width_) + "x" +
                                 std::to_string(self->height_));
-        const unsigned surfaces = f->min_num_decode_surfaces + kExtraDecodeSurfaces;
+        const unsigned surfaces =
+            std::min(kMaxDecodeSurfaces, std::max(kPooledDecodeSurfaces,
+                                                  f->min_num_decode_surfaces + kExtraDecodeSurfaces));
         if (self->decoder_) {
             if (f->coded_width == self->coded_w_ && f->coded_height == self->coded_h_)
                 return static_cast<int>(surfaces);

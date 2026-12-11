@@ -85,7 +85,9 @@ class Pool
      * until reused (2026-12-10: a 5,810-stream pass ran out at ~1,400). */
     void sweep_locked();
 
-    static constexpr size_t kIdleBytes = size_t{1} << 30;
+    /* 3 GiB: a mixed-size pass kept freeing and reallocating at 1 GiB
+     * (2026-12-11: 30 cuMemFree a run, warm). */
+    static constexpr size_t kIdleBytes = size_t{3} << 30;
     /* Idle buffers holding a fence that trigger a sweep. */
     static constexpr size_t kFenceSweepAt = 64;
     std::mutex mutex_;

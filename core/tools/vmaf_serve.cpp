@@ -71,9 +71,10 @@ using Clock = std::chrono::steady_clock;
 
 constexpr int DEFAULT_IDLE_SECONDS = 60;
 /* Jobs scored at once; later ones wait for a free slot. A server holds
- * ~0.5 GB plus ~0.2 GB per live 720p job (~0.4 GB at 1080p) and at most
- * 1 GiB of unused cached buffers (src/cuda/resource_cache.h): with 6 jobs
- * at most ~4 GB, whatever its clients do. */
+ * ~0.5 GB plus ~0.2 GB per live 720p job (~0.4 GB at 1080p), at most 3 GiB
+ * of unused cached buffers (src/cuda/resource_cache.h), 3 GiB of idle input
+ * buffers and 32 idle decoder sessions (tools/vmaf_device_pool.h,
+ * vmaf_nvdec.cpp), besides the reference cache (VMAFX_REFERENCE_CACHE_MIB). */
 constexpr int DEFAULT_MAX_JOBS = 6;
 /* A job starts only while the device has this much memory free, so a busy
  * card (other jobs, other users) makes jobs wait instead of failing. */
