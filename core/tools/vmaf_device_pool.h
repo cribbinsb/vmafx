@@ -54,7 +54,8 @@ Driver &driver();
 class ContextScope
 {
   public:
-    ContextScope();
+    /* `fault`: a VMAFX_FAULT point that fails the push (tests). */
+    explicit ContextScope(const char *fault = nullptr);
     ~ContextScope();
     bool pushed() const { return pushed_; }
     ContextScope(const ContextScope &) = delete;
@@ -128,7 +129,7 @@ size_t withheld();
 /* An idle server (no run for a while, vmaf_serve.cpp) gives back what it keeps
  * between runs: idle buffers, lanes, pinned staging, decoder sessions, and the
  * reference cache down to its idle floor (vmaf_reference.cpp). */
-void release_idle();
+bool release_idle(); /* false: the context push failed, nothing was released */
 
 /* Whether a `--serve` process keeps a kind of per-run resource for the next
  * run: on unless `env` is "0" (VMAFX_REUSE_STREAMS, VMAFX_REUSE_DECODERS; the

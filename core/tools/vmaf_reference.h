@@ -36,6 +36,8 @@ class ReferenceInput
 };
 
 /* An idle server shrinks the reference cache to its idle floor. */
-void reference_release_idle();
+/* Shrink the cache to its idle floor; false when the context push failed
+ * (nothing evicted). */
+bool reference_release_idle();
 
 #endif /* VMAF_REFERENCE_H_ */

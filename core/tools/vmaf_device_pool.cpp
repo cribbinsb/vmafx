@@ -38,9 +38,10 @@ bool driver_usable()
     return d.error.empty() && d.cu && d.cuvid && d.ctx;
 }
 
-ContextScope::ContextScope()
+ContextScope::ContextScope(const char *fault)
 {
-    pushed_ = driver_usable() && driver().cu->cuCtxPushCurrent(driver().ctx) == CUDA_SUCCESS;
+    pushed_ = driver_usable() && !(fault && inject_fault(fault)) &&
+              driver().cu->cuCtxPushCurrent(driver().ctx) == CUDA_SUCCESS;
 }
 
 ContextScope::~ContextScope()
@@ -93,14 +94,17 @@ void withhold(const char *what)
 
 size_t withheld() { return withheld_count.load(); }
 
-void release_idle()
+bool release_idle()
 {
-    const ContextScope scope;
-    if (!scope.pushed()) /* no usable driver: nothing of the device was kept */
-        return;
+    if (!driver_usable()) /* nothing of the device was kept */
+        return true;
+    const ContextScope scope("idle_push_pools");
+    if (!scope.pushed()) /* nothing is detached: a later release retries */
+        return false;
     Pool::get().release_idle();
     LanePool::get().release_idle();
     HostPool::get().release_idle();
+    return true;
 }
 
 bool reuse_enabled(const char *env)

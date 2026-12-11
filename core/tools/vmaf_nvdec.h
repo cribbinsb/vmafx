@@ -64,6 +64,8 @@ class NvdecInput
 };
 
 /* An idle server gives back its idle decoder sessions. */
-void nvdec_release_idle();
+/* Destroy the idle decoder sessions: the number destroyed, or -1 when the
+ * context push failed (they stay for a later release). */
+long nvdec_release_idle();
 
 #endif /* VMAF_NVDEC_H_ */

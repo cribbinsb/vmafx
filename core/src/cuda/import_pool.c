@@ -22,6 +22,7 @@
 #include <stdlib.h>
 
 #include "common.h"
+#include "log.h"
 #include "cuda_helper.cuh"
 #include "picture.h"
 #include "vmafx/internal.h"
@@ -128,9 +129,18 @@ void vmafx_cuda_pool_frame_free(VmafxFrame *frame)
         return;
     }
     /* The last release enqueued its readers' completion; drain before the
-     * planes go. */
-    (void)dev->state.f->cuStreamSynchronize(dev->state.str);
-    free_planes(dev, &frame->pic);
+     * planes go. A failed drain leaves the readers unknown: the planes are
+     * withheld (leaked), never freed under a reader. */
+    const CUresult drained = vmafx_test_fault("pool_drain") ?
+                                 CUDA_ERROR_UNKNOWN :
+                                 dev->state.f->cuStreamSynchronize(dev->state.str);
+    if (drained == CUDA_SUCCESS) {
+        free_planes(dev, &frame->pic);
+    } else {
+        vmaf_log(VMAF_LOG_LEVEL_ERROR,
+                 "vmafx: a pool frame's teardown drain failed (%d); its planes are withheld\n",
+                 (int)drained);
+    }
     if (frame->lane_persistent) {
         (void)dev->state.f->cuEventDestroy(idle_event(frame));
         frame->lane_persistent = NULL;

@@ -24,7 +24,9 @@ typedef void (*VmafServeStartFn)(void);
 
 /* Called when the server has had no run for IDLE_RELEASE_SECONDS (once per
  * idle spell): give back what it keeps between runs, down to a bounded floor. */
-typedef void (*VmafServeIdleFn)(void);
+/* An idle server's release; false when it could not run (it is retried after
+ * another idle period). */
+typedef bool (*VmafServeIdleFn)(void);
 
 /* argv: {prog, "--serve", NAME[, IDLE_SECONDS[, MAX_JOBS]]}. */
 int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job, VmafServeStartFn start,

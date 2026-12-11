@@ -210,6 +210,10 @@ class Cache
     static void destroy(Entry *e)
     {
         const ContextScope scope;
+        if (!scope.pushed()) { /* the fences cannot be waited on: keep the buffer away */
+            vmaf_device::withhold("a cached reference picture (no CUDA context to wait on)");
+            return;
+        }
         {
             const std::lock_guard<std::mutex> lock(get().mutex_);
             get().fences_ -= e->fences.size();
@@ -425,10 +429,15 @@ class ReferenceInputImpl final : public ReferenceInput
 
 } // namespace
 
-void reference_release_idle()
+bool reference_release_idle()
 {
-    if (vmaf_device::driver_usable())
-        Cache::get().shrink(Cache::idle_floor());
+    if (!vmaf_device::driver_usable())
+        return true;
+    const ContextScope scope("idle_push_references");
+    if (!scope.pushed()) /* nothing is evicted: a later release retries */
+        return false;
+    Cache::get().shrink(Cache::idle_floor());
+    return true;
 }
 
 std::unique_ptr<ReferenceInput> ReferenceInput::open(const char *path, unsigned width,

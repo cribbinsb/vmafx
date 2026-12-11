@@ -893,11 +893,18 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
                 /* A server idle between passes gives the card back to its other
                  * users down to a bounded floor (2026-12-11: a server holding 21.6 GB
                  * starved them). */
-                idle_fn();
-                released = true;
-                (void)std::fprintf(stderr, "vmaf --serve: idle for %d s: released the pools, "
-                                           "decoder sessions and reference cache to their floor\n",
-                                   IDLE_RELEASE_SECONDS);
+                released = idle_fn();
+                if (released) {
+                    (void)std::fprintf(stderr, "vmaf --serve: idle for %d s: released the pools, "
+                                               "decoder sessions and reference cache to their "
+                                               "floor\n",
+                                       IDLE_RELEASE_SECONDS);
+                } else { /* retried after another idle period */
+                    idle_since = Clock::now();
+                    (void)std::fprintf(stderr, "vmaf --serve: idle release incomplete; retrying "
+                                               "in %d s\n",
+                                       IDLE_RELEASE_SECONDS);
+                }
             } else if (state.draining()) {
                 become_retired(name, listener);
             } else if (Clock::now() - idle_since > std::chrono::seconds(idle_seconds)) {

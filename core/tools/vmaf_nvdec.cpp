@@ -235,8 +235,18 @@ class DecoderPool
     }
 
     /* Destroy every idle session (an idle server, vmaf_serve.cpp). */
-    void release_idle()
+    /* The number destroyed, or -1 when the context push failed (the
+     * sessions then stay in the pool for a later release). */
+    long release_idle()
     {
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            if (idle_.empty())
+                return 0;
+        }
+        const ContextScope scope("idle_push_decoders");
+        if (!scope.pushed())
+            return -1;
         std::vector<CUvideodecoder> doomed;
         {
             const std::lock_guard<std::mutex> lock(mutex_);
@@ -244,13 +254,9 @@ class DecoderPool
                 doomed.push_back(kv.second.decoder);
             idle_.clear();
         }
-        if (doomed.empty())
-            return;
-        const ContextScope scope;
-        if (!scope.pushed())
-            return; /* without a context the sessions stay (they cannot be destroyed) */
         for (CUvideodecoder d : doomed)
             driver().cuvid->cuvidDestroyDecoder(d);
+        return (long)doomed.size();
     }
 
     std::string report()
@@ -764,10 +770,9 @@ class NvdecInputImpl final : public NvdecInput
 
 } // namespace
 
-void nvdec_release_idle()
+long nvdec_release_idle()
 {
-    if (vmaf_device::driver_usable())
-        DecoderPool::get().release_idle();
+    return vmaf_device::driver_usable() ? DecoderPool::get().release_idle() : 0;
 }
 
 std::unique_ptr<NvdecInput> NvdecInput::open(const NvdecInputConfig &config, std::string *why,
