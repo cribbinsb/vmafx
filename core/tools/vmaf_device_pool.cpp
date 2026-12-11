@@ -179,11 +179,34 @@ void HostPool::give_back(void *ptr, size_t bytes)
     driver().cu->cuMemFreeHost(ptr);
 }
 
+FenceState fence_state(VmafxFence *fence)
+{
+    if (fence->kind != VMAFX_FENCE_CUDA_EVENT)
+        return FenceState::Done;
+    /* VMAFx's own zero-timeout wait, not a raw cuEventQuery: an event handed
+     * out but not recorded yet reports complete to the driver, and VMAFx
+     * answers "pending" for it (cuda/import_fence.c). */
+    const VmafxStatus st = vmafx_fence_wait(fence, 0, nullptr);
+    return st == VMAFX_OK ? FenceState::Done :
+           st == VMAFX_PENDING ? FenceState::Pending : FenceState::Failed;
+}
+
 bool destroy_if_done(VmafxFence *fence)
 {
     if (fence->kind != VMAFX_FENCE_CUDA_EVENT)
         return true;
-    if (driver().cu->cuEventQuery(reinterpret_cast<CUevent>(fence->handle)) != CUDA_SUCCESS)
+    if (fence_state(fence) != FenceState::Done)
+        return false;
+    (void)vmafx_fence_destroy(fence, nullptr);
+    *fence = VMAFX_FENCE_INIT;
+    return true;
+}
+
+bool wait_and_destroy(VmafxFence *fence)
+{
+    if (fence->kind != VMAFX_FENCE_CUDA_EVENT)
+        return true;
+    if (vmafx_fence_wait(fence, UINT64_MAX, nullptr) != VMAFX_OK)
         return false;
     (void)vmafx_fence_destroy(fence, nullptr);
     *fence = VMAFX_FENCE_INIT;
@@ -224,14 +247,18 @@ Buffer *Pool::acquire(size_t bytes, CUstream stream)
     if (!b)
         return acquire_new(bytes);
     if (b->fence.kind == VMAFX_FENCE_CUDA_EVENT) {
-        /* The writer waits for the last reader; a buffer whose wait could not be
-         * queued may still be read, so it leaves circulation and a new one is
-         * taken instead. */
-        const CUresult wait =
-            inject_fault("pool_wait") ?
-                static_cast<CUresult>(1) :
-                driver().cu->cuStreamWaitEvent(stream, reinterpret_cast<CUevent>(b->fence.handle), 0);
-        if (wait != CUDA_SUCCESS) {
+        /* The writer waits for the last reader. An idle buffer's fence was
+         * recorded before its release callback gave it back (or its recording
+         * failed, which VMAFx reports as a failed fence); a buffer whose reader
+         * cannot be waited on may still be read, so it leaves circulation and a
+         * new one is taken instead. */
+        const FenceState state = inject_fault("pool_wait") ? FenceState::Failed : fence_state(&b->fence);
+        const bool ordered =
+            state == FenceState::Done ||
+            (state == FenceState::Pending &&
+             driver().cu->cuStreamWaitEvent(stream, reinterpret_cast<CUevent>(b->fence.handle), 0) ==
+                 CUDA_SUCCESS);
+        if (!ordered) {
             withhold("a pool buffer (its reader's fence could not be waited on)");
             return acquire_new(bytes);
         }
@@ -273,9 +300,9 @@ void Pool::give_back(Buffer *b)
         }
     }
     const ContextScope scope;
-    if (b->fence.kind == VMAFX_FENCE_CUDA_EVENT) {
-        (void)vmafx_fence_wait(&b->fence, UINT64_MAX, nullptr);
-        (void)vmafx_fence_destroy(&b->fence, nullptr);
+    if (!wait_and_destroy(&b->fence)) { /* its reader may still run: never freed */
+        withhold("an idle pool buffer (its reader's fence failed)");
+        return;
     }
     driver().cu->cuMemFree(b->ptr);
     delete b;
@@ -284,8 +311,9 @@ void Pool::give_back(Buffer *b)
 VmafxFrame *import_buffer(VmafxDevice *device, const Buffer *b, uint32_t pix_fmt, unsigned w,
                           unsigned h, uint32_t planes, const PlaneLayout layout[3],
                           VmafxFrameReleaseCallback release, void *user, VmafxFence *fence,
-                          std::string *why)
+                          bool *in_use, std::string *why)
 {
+    *in_use = false;
     VmafxFrameImport d = VMAFX_FRAME_IMPORT_INIT;
     d.memory = VMAFX_MEMORY_DEVICE_POINTER;
     d.pix_fmt = pix_fmt;
@@ -308,11 +336,15 @@ VmafxFrame *import_buffer(VmafxDevice *device, const Buffer *b, uint32_t pix_fmt
         vmafx_error_free(err);
         return nullptr;
     }
-    if (fence && vmafx_frame_release_fence(frame, VMAFX_FENCE_CUDA_EVENT, fence, &err) != VMAFX_OK) {
-        *why = std::string("release fence: ") + vmafx_error_message(err);
+    if (fence && (inject_fault("release_fence") ||
+                  vmafx_frame_release_fence(frame, VMAFX_FENCE_CUDA_EVENT, fence, &err) != VMAFX_OK)) {
+        *why = std::string("release fence: ") + (err ? vmafx_error_message(err) : "injected fault");
         vmafx_error_free(err);
         /* The frame is kept (leaked): dropping it would hand the buffer back
-         * through `release` while the caller still owns it. The run fails. */
+         * through `release` while the caller still owns it. The import may
+         * have queued work on the buffer (the chroma split), so the caller
+         * must not reuse it either. The run fails. */
+        *in_use = true;
         return nullptr;
     }
     return frame;

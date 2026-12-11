@@ -40,9 +40,16 @@ void vmaf_cuda_resource_cache_install(CudaFunctions *f);
 bool vmaf_cuda_resource_cache_enabled(void);
 
 /* A context's synchronisation failed while closing: work of its resources may
- * still run, and a zero user count no longer proves completion. From now on a
- * returned resource is dropped from the cache (neither reused nor freed: left
- * with the driver) instead of kept. */
-void vmaf_cuda_resource_cache_withhold_returns(void);
+ * still run, and a zero user count would not prove completion. Between begin
+ * and end, on this thread, every resource the closing context returns is
+ * quarantined: kept in the table (a repeated destroy is still recognised) but
+ * never handed out or freed. Other contexts' returns are unaffected. */
+void vmaf_cuda_resource_cache_quarantine_begin(void);
+void vmaf_cuda_resource_cache_quarantine_end(void);
+
+/* Fault injection for the failure-path tests (tests only): true on the N-th
+ * close of a context when VMAFX_FAULT names close_sync:N, as if that
+ * synchronisation had failed. */
+bool vmaf_cuda_fault_close_sync(void);
 
 #endif /* VMAF_CUDA_RESOURCE_CACHE_H_ */

@@ -59,10 +59,13 @@ typedef struct ResourceEntry {
     size_t pitch;
     unsigned users;
     uint64_t returned; /* clock at its last return; the trim frees the oldest first */
+    bool quarantined;  /* returned by a context whose synchronisation failed: never reused */
 } ResourceEntry;
 
 static pthread_mutex_t cache_lock = PTHREAD_MUTEX_INITIALIZER;
-static bool withhold_returns; /* vmaf_cuda_resource_cache_withhold_returns() */
+/* This thread is closing a context whose synchronisation failed
+ * (vmaf_cuda_resource_cache_quarantine_begin). */
+static _Thread_local bool quarantining;
 static pthread_once_t cache_once = PTHREAD_ONCE_INIT;
 static bool cache_enabled;
 static ResourceEntry *entries;
@@ -109,7 +112,8 @@ static ResourceEntry *take(const ResourceKey *key)
 {
     for (size_t i = 0; i < n_entries; i++) {
         ResourceEntry *e = &entries[i];
-        if (same_key(&e->key, key) && (e->users == 0 || key->kind == KIND_MODULE)) {
+        if (same_key(&e->key, key) && !e->quarantined &&
+            (e->users == 0 || key->kind == KIND_MODULE)) {
             e->users++;
             return e;
         }
@@ -129,7 +133,7 @@ static bool add(const ResourceKey *key, uintptr_t handle, size_t pitch)
         cap_entries = cap;
     }
     entries[n_entries++] =
-        (ResourceEntry){.key = *key, .handle = handle, .pitch = pitch, .users = 1, .returned = 0};
+        (ResourceEntry){.key = *key, .handle = handle, .pitch = pitch, .users = 1, .returned = 0, .quarantined = false};
     return true;
 }
 
@@ -171,10 +175,8 @@ static CUresult give_back(DestroyClass cls, uintptr_t handle, bool *unknown)
             e->returned = ++cache_clock;
             res = CUDA_SUCCESS;
         }
-        if (withhold_returns && e->users == 0 && e->key.kind != KIND_MODULE) {
-            entries[i] = entries[--n_entries]; /* out of circulation, never freed */
-            break;
-        }
+        if (quarantining && e->key.kind != KIND_MODULE)
+            e->quarantined = true; /* kept and recognised, never handed out or freed */
         if (cls == DESTROY_DEVICE || cls == DESTROY_HOST)
             trim(cls == DESTROY_HOST);
         break;
@@ -211,14 +213,16 @@ static void trim(bool host)
     size_t unused = 0;
     for (size_t i = 0; i < n_entries; i++) {
         const ResourceEntry *e = &entries[i];
-        if (is_buffer(e->key.kind) && e->users == 0 && (e->key.kind == KIND_HOST) == host)
+        if (is_buffer(e->key.kind) && e->users == 0 && !e->quarantined &&
+            (e->key.kind == KIND_HOST) == host)
             unused += entry_bytes(e);
     }
     while (unused > CACHE_FREE_LIMIT) {
         size_t oldest = n_entries;
         for (size_t i = 0; i < n_entries; i++) {
             const ResourceEntry *e = &entries[i];
-            if (is_buffer(e->key.kind) && e->users == 0 && (e->key.kind == KIND_HOST) == host &&
+            if (is_buffer(e->key.kind) && e->users == 0 && !e->quarantined &&
+                (e->key.kind == KIND_HOST) == host &&
                 (oldest == n_entries || e->returned < entries[oldest].returned))
                 oldest = i;
         }
@@ -407,15 +411,29 @@ static CUresult CUDAAPI cached_module_unload(CUmodule module)
     return unknown ? real.module_unload(module) : res;
 }
 
-void vmaf_cuda_resource_cache_withhold_returns(void)
+bool vmaf_cuda_fault_close_sync(void)
 {
-    pthread_mutex_lock(&cache_lock);
-    if (!withhold_returns)
-        vmaf_log(VMAF_LOG_LEVEL_WARNING, "CUDA resource cache: a context's synchronisation failed; "
-                                         "returned resources are no longer reused\n");
-    withhold_returns = true;
-    pthread_mutex_unlock(&cache_lock);
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static long calls;
+    const char *v = getenv("VMAFX_FAULT");
+    const char *at = v ? strstr(v, "close_sync") : NULL;
+    if (!at)
+        return false;
+    const long n = at[strlen("close_sync")] == ':' ? strtol(at + strlen("close_sync") + 1, NULL, 10) : 1;
+    pthread_mutex_lock(&lock);
+    const bool fire = ++calls == n;
+    pthread_mutex_unlock(&lock);
+    return fire;
 }
+
+void vmaf_cuda_resource_cache_quarantine_begin(void)
+{
+    vmaf_log(VMAF_LOG_LEVEL_WARNING, "CUDA resource cache: a context's synchronisation failed; the "
+                                     "resources it returns are quarantined\n");
+    quarantining = true;
+}
+
+void vmaf_cuda_resource_cache_quarantine_end(void) { quarantining = false; }
 
 void vmaf_cuda_resource_cache_install(CudaFunctions *f)
 {

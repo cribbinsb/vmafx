@@ -289,7 +289,9 @@ class NvdecInputImpl final : public NvdecInput
          * picture, and each display's copy completed, so no decode of this run
          * is still in flight. A failed, cancelled or frame-limited run's session
          * is destroyed. */
-        if (decoder_)
+        if (decoder_ && lane_bad_) /* a copy may still read a mapped surface of it */
+            vmaf_device::withhold("an NVDEC decoder session (a mapped surface may still be read)");
+        else if (decoder_)
             DecoderPool::get().give_back(key_, decoder_,
                                          !failed_ && eos_done_ && parser_gone && lane_idle);
         if (lane_idle)
@@ -487,11 +489,15 @@ class NvdecInputImpl final : public NvdecInput
         const size_t pitch = align_up(width_, kPitchAlign);
         const vmaf_device::PlaneLayout layout[3] = {{0, pitch}, {pitch * height_, pitch}, {0, 0}};
         std::string why;
+        bool in_use = false;
         VmafxFrame *frame = vmaf_device::import_buffer(device_, b, VMAFX_PIXEL_FORMAT_NV12, width_,
                                                        height_, 2, layout, Pool::released, b,
-                                                       &b->fence, &why);
+                                                       &b->fence, &in_use, &why);
         if (!frame) {
-            Pool::get().give_back(b);
+            if (in_use) /* the import may still work on it */
+                vmaf_device::withhold("an NVDEC picture buffer (imported, no release fence)");
+            else
+                Pool::get().give_back(b);
             fail(why);
         }
         return frame;
@@ -631,7 +637,6 @@ class NvdecInputImpl final : public NvdecInput
         const size_t pitch = align_up(width_, kPitchAlign);
         Buffer *b = Pool::get().acquire(pitch * height_ * 3 / 2, lane_.stream);
         CUresult res = b ? CUDA_SUCCESS : static_cast<CUresult>(1); /* no buffer */
-        bool accepted = false; /* a copy was queued: it may still write `b` and read `src` */
         if (b) {
             CUDA_MEMCPY2D m = {};
             m.srcMemoryType = CU_MEMORYTYPE_DEVICE;
@@ -642,8 +647,9 @@ class NvdecInputImpl final : public NvdecInput
             m.dstPitch = pitch;
             m.WidthInBytes = width_;
             m.Height = height_;
-            res = driver().cu->cuMemcpy2DAsync(&m, lane_.stream);
-            accepted = res == CUDA_SUCCESS;
+            res = vmaf_device::inject_fault("nvdec_luma_copy") ?
+                      static_cast<CUresult>(1) :
+                      driver().cu->cuMemcpy2DAsync(&m, lane_.stream);
             /* the chroma rows follow the luma's in the surface (ulTargetHeight rows) */
             m.srcDevice = src + static_cast<CUdeviceptr>(src_pitch) * height_;
             m.dstDevice = b->ptr + pitch * height_;
@@ -659,10 +665,12 @@ class NvdecInputImpl final : public NvdecInput
                           static_cast<CUresult>(1) :
                           driver().cu->cuEventSynchronize(lane_.done);
         }
-        /* After a failure, the copies already queued must be known complete
-         * before the surface is unmapped or the buffer reused. */
+        /* After a failure, the lane must be drained before the surface is
+         * unmapped or the buffer reused: copies already queued may still run,
+         * and even with none queued the lane holds the wait for the buffer's
+         * last reader (Pool::acquire), which no other lane would see. */
         const bool settled =
-            res == CUDA_SUCCESS || !accepted ||
+            res == CUDA_SUCCESS || !b ||
             (!vmaf_device::inject_fault("nvdec_drain") &&
              driver().cu->cuStreamSynchronize(lane_.stream) == CUDA_SUCCESS);
         if (!settled) {

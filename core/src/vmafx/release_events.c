@@ -26,6 +26,8 @@
 #include <assert.h>
 #include <errno.h>
 #include <pthread.h>
+#include <string.h>
+#include <stdlib.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -45,6 +47,7 @@ static void unref_locked(VmafxReleaseEvents *t, uint32_t i)
         t->destroy(r->event);
         r->event = 0u;
         r->recorded = false;
+        r->failed = false;
     }
 }
 
@@ -77,7 +80,8 @@ int vmafx_release_events_take(VmafxReleaseEvents *t, uint32_t *slot1, uintptr_t 
     (void)pthread_mutex_lock(&t->lock);
     const uint32_t slot = *slot1 ? *slot1 - 1u : free_slot_locked(t);
     if (slot != UINT32_MAX && fresh) {
-        t->slot[slot] = (VmafxReleaseEvent){.event = fresh, .refs = 1u, .recorded = false};
+        t->slot[slot] =
+            (VmafxReleaseEvent){.event = fresh, .refs = 1u, .recorded = false, .failed = false};
         *slot1 = slot + 1u;
     }
     if (slot != UINT32_MAX) {
@@ -86,6 +90,24 @@ int vmafx_release_events_take(VmafxReleaseEvents *t, uint32_t *slot1, uintptr_t 
     }
     (void)pthread_mutex_unlock(&t->lock);
     return slot == UINT32_MAX ? -EBUSY : 0;
+}
+
+/* Fault injection for the failure-path tests (tests only): the N-th recording
+ * fails when VMAFX_FAULT names release_record:N. */
+static bool record_fault(void)
+{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static long calls;
+    const char *v = getenv("VMAFX_FAULT");
+    const char *at = v ? strstr(v, "release_record") : NULL;
+    if (!at)
+        return false;
+    const char *n = at + strlen("release_record");
+    const long target = *n == ':' ? strtol(n + 1, NULL, 10) : 1;
+    (void)pthread_mutex_lock(&lock);
+    const bool fire = ++calls == target;
+    (void)pthread_mutex_unlock(&lock);
+    return fire;
 }
 
 int vmafx_release_events_record(VmafxReleaseEvents *t, uint32_t *slot1,
@@ -97,8 +119,9 @@ int vmafx_release_events_record(VmafxReleaseEvents *t, uint32_t *slot1,
     const uint32_t slot = *slot1 - 1u;
     *slot1 = 0u;
     (void)pthread_mutex_lock(&t->lock);
-    const int err = record(t->slot[slot].event, arg);
-    t->slot[slot].recorded = true;
+    const int err = record_fault() ? -1 : record(t->slot[slot].event, arg);
+    t->slot[slot].recorded = err == 0;
+    t->slot[slot].failed = err != 0;
     unref_locked(t, slot);
     (void)pthread_mutex_unlock(&t->lock);
     return err;
@@ -111,6 +134,15 @@ bool vmafx_release_events_unrecorded(VmafxReleaseEvents *t, uintptr_t event)
     const bool unrecorded = slot != UINT32_MAX && !t->slot[slot].recorded;
     (void)pthread_mutex_unlock(&t->lock);
     return unrecorded;
+}
+
+bool vmafx_release_events_failed(VmafxReleaseEvents *t, uintptr_t event)
+{
+    (void)pthread_mutex_lock(&t->lock);
+    const uint32_t slot = find_locked(t, event);
+    const bool failed = slot != UINT32_MAX && t->slot[slot].failed;
+    (void)pthread_mutex_unlock(&t->lock);
+    return failed;
 }
 
 bool vmafx_release_events_drop(VmafxReleaseEvents *t, uintptr_t event)

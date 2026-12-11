@@ -265,6 +265,9 @@ VmafxStatus vmafx_cuda_fence_create(const VmafxReport *report, VmafxDevice *devi
 static int event_done(const void *arg)
 {
     CUevent event = *(const CUevent *)arg;
+    if (vmafx_release_events_failed(&release_events, (uintptr_t)event)) {
+        return -1; /* its recording failed: it guards nothing */
+    }
     if (vmafx_release_events_unrecorded(&release_events, (uintptr_t)event)) {
         return 0;
     }

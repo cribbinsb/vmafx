@@ -2192,10 +2192,13 @@ static int vmaf_prepare_close(VmafContext *vmaf)
     /* Cached resources (cuda/resource_cache.h) go back to the cache, not the
      * driver, whose cuMemFree would have waited for the device: wait here,
      * once, so nothing is reused while work of this context runs. */
+    bool quarantine = false;
     if (vmaf->cuda.state.ctx && vmaf_cuda_resource_cache_enabled()) {
         const int synced = vmaf_cuda_sync(&vmaf->cuda.state);
-        if (synced) /* this context's work may still run: nothing it held is reused */
-            vmaf_cuda_resource_cache_withhold_returns();
+        /* this context's work may still run: nothing it returns is reused */
+        quarantine = synced != 0 || vmaf_cuda_fault_close_sync();
+        if (quarantine)
+            vmaf_cuda_resource_cache_quarantine_begin();
         preserve_first_error(&first_err, synced);
     }
 #endif
@@ -2203,6 +2206,8 @@ static int vmaf_prepare_close(VmafContext *vmaf)
                          feature_extractor_vector_close(&vmaf->registered_feature_extractors));
 #ifdef HAVE_CUDA
     preserve_first_error(&first_err, vmaf_cuda_drain_batch_thread_destroy(&vmaf->cuda.state));
+    if (quarantine)
+        vmaf_cuda_resource_cache_quarantine_end();
 #endif
     return first_err;
 }

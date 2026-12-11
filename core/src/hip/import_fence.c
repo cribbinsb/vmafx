@@ -291,6 +291,9 @@ VmafxStatus vmafx_hip_fence_create(const VmafxReport *report, VmafxDevice *devic
 static int event_done(const void *arg)
 {
     const uintptr_t event = *(const uintptr_t *)arg;
+    if (vmafx_release_events_failed(&release_events, event)) {
+        return -1; /* its recording failed: it guards nothing */
+    }
     if (vmafx_release_events_unrecorded(&release_events, event)) {
         return 0;
     }

@@ -323,6 +323,7 @@ typedef struct VmafxReleaseEvent {
     uintptr_t event; /* the runtime's event; 0: a free slot */
     uint32_t refs;   /* the frame's until it records it, one per fence handed out */
     bool recorded;
+    bool failed; /* its recording failed: it never signals, and waits on it fail */
 } VmafxReleaseEvent;
 
 /* One backend's table (a static object of the lane, ADR-2023 item 3). */
@@ -346,6 +347,10 @@ int vmafx_release_events_record(VmafxReleaseEvents *t, uint32_t *slot1,
                                 int (*record)(uintptr_t event, void *arg), void *arg);
 /* `event` is a release event handed out and not recorded yet. */
 bool vmafx_release_events_unrecorded(VmafxReleaseEvents *t, uintptr_t event);
+/* `event` is a release event whose recording failed: it guards nothing, so a
+ * wait on it must fail rather than ask the driver (which would answer "done"
+ * for an event never recorded). */
+bool vmafx_release_events_failed(VmafxReleaseEvents *t, uintptr_t event);
 /* Drop a fence's reference of `event`: false when it is not in the table. */
 bool vmafx_release_events_drop(VmafxReleaseEvents *t, uintptr_t event);
 

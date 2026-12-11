@@ -183,9 +183,12 @@ class Cache
             const std::lock_guard<std::mutex> lock(get().mutex_);
             get().fences_ -= e->fences.size();
         }
-        for (VmafxFence &f : e->fences) {
-            (void)vmafx_fence_wait(&f, UINT64_MAX, nullptr);
-            (void)vmafx_fence_destroy(&f, nullptr);
+        bool settled = true;
+        for (VmafxFence &f : e->fences)
+            settled = vmaf_device::wait_and_destroy(&f) && settled;
+        if (!settled) { /* a reader's fence failed: it may still read the buffer */
+            vmaf_device::withhold("a cached reference picture (a reader's fence failed)");
+            return;
         }
         Pool::get().give_back(e->buffer);
         delete e;
@@ -273,11 +276,17 @@ class ReferenceInputImpl final : public ReferenceInput
                                        {pitch_y * h_ + pitch_c * (h_ / 2), pitch_c}};
         VmafxFence fence = VMAFX_FENCE_INIT;
         std::string why;
+        bool in_use = false;
         VmafxFrame *frame = vmaf_device::import_buffer(device_, e->buffer, VMAFX_PIXEL_FORMAT_YUV420P,
                                                        w_, h_, 3, layout, Cache::released, e,
-                                                       &fence, &why);
+                                                       &fence, &in_use, &why);
         if (!frame) {
-            Cache::released(e);
+            /* An import that succeeded may still work on the buffer: the entry
+             * keeps this user for good, so it is never evicted or reused. */
+            if (in_use)
+                vmaf_device::withhold("a reference picture buffer (imported, no release fence)");
+            else
+                Cache::released(e);
             return fail(why);
         }
         Cache::get().keep_fence(e, fence);
@@ -323,7 +332,6 @@ class ReferenceInputImpl final : public ReferenceInput
         const size_t heights[3] = {h_, h_ / 2, h_ / 2};
         const size_t pitches[3] = {pitch_y, pitch_c, pitch_c};
         CUresult res = CUDA_SUCCESS;
-        bool accepted = false; /* a copy was queued: it may still read staging and write `b` */
         for (unsigned i = 0; i < 3 && res == CUDA_SUCCESS; i++) {
             CUDA_MEMCPY2D m = {};
             m.srcMemoryType = CU_MEMORYTYPE_HOST;
@@ -334,10 +342,9 @@ class ReferenceInputImpl final : public ReferenceInput
             m.dstPitch = pitches[i];
             m.WidthInBytes = widths[i];
             m.Height = heights[i];
-            res = i > 0 && vmaf_device::inject_fault("ref_chroma_copy") ?
+            res = vmaf_device::inject_fault(i == 0 ? "ref_luma_copy" : "ref_chroma_copy") ?
                       static_cast<CUresult>(1) :
                       driver().cu->cuMemcpy2DAsync(&m, lane_.stream);
-            accepted = accepted || res == CUDA_SUCCESS;
         }
         /* a blocking wait: the thread sleeps instead of spinning */
         res = res == CUDA_SUCCESS ? driver().cu->cuEventRecord(lane_.done, lane_.stream) : res;
@@ -348,9 +355,10 @@ class ReferenceInputImpl final : public ReferenceInput
             /* The copies already queued must be known complete before the buffer
              * or the staging is reused; if that cannot be established, the
              * buffer, the staging and the lane leave circulation. */
-            const bool settled = !accepted || (!vmaf_device::inject_fault("ref_drain") &&
-                                               driver().cu->cuStreamSynchronize(lane_.stream) ==
-                                                   CUDA_SUCCESS);
+            /* Drained even when no copy was queued: the lane holds the wait for
+             * the buffer's last reader (Pool::acquire). */
+            const bool settled = !vmaf_device::inject_fault("ref_drain") &&
+                                 driver().cu->cuStreamSynchronize(lane_.stream) == CUDA_SUCCESS;
             if (settled) {
                 Pool::get().give_back(b);
             } else {

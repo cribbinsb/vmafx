@@ -100,9 +100,10 @@ class Pool
 
 /* Fault injection for the failure-path tests (tests only):
  * VMAFX_FAULT=POINT:N[,POINT:N...] makes the N-th call at each POINT
- * (process-wide, counted from 1) report a failure, once. Points: nvdec_chroma_copy, nvdec_sync, nvdec_drain, nvdec_unmap,
- * nvdec_lane_sync, nvdec_parser_destroy, ref_chroma_copy, ref_sync, ref_drain,
- * ref_lane_sync, pool_wait. */
+ * (process-wide, counted from 1) report a failure, once. Points: nvdec_luma_copy,
+ * nvdec_chroma_copy, nvdec_sync, nvdec_drain, nvdec_unmap, nvdec_lane_sync,
+ * nvdec_parser_destroy, ref_luma_copy, ref_chroma_copy, ref_sync, ref_drain,
+ * ref_lane_sync, pool_wait; close_sync (libvmaf's close, resource_cache.h). */
 bool inject_fault(const char *point);
 
 /* A resource whose last writer's completion could not be established after a
@@ -162,9 +163,18 @@ class HostPool
     size_t idle_ = 0;
 };
 
-/* Destroy `fence` if its event has completed; true when destroyed (the
- * primary context must be current). */
+/* A release fence's state by VMAFx's own wait (never a raw cuEventQuery,
+ * which takes an event not recorded yet for complete). */
+enum class FenceState { Done, Pending, Failed };
+FenceState fence_state(VmafxFence *fence);
+
+/* Destroy `fence` if it has completed; true when destroyed (the primary
+ * context must be current). */
 bool destroy_if_done(VmafxFence *fence);
+
+/* Wait for `fence`, then destroy it; false (the fence kept) when the wait
+ * failed: whatever it guards may still be read. */
+bool wait_and_destroy(VmafxFence *fence);
 
 /* One plane of a buffer: bytes from its start, and its row pitch. */
 struct PlaneLayout {
@@ -174,12 +184,13 @@ struct PlaneLayout {
 
 /* A frame over `b` (planes as `layout`) on `device`. `release(user)` runs
  * when its last reference is gone; `fence`, when not NULL, receives the
- * frame's release event. NULL and `why` set on a failure; the buffer is then
- * still the caller's. */
+ * frame's release event. NULL and `why` set on a failure: when `*in_use` the
+ * import succeeded and may have queued work on the buffer, so the caller must
+ * withhold it; otherwise the buffer is still the caller's to reuse. */
 VmafxFrame *import_buffer(VmafxDevice *device, const Buffer *b, uint32_t pix_fmt, unsigned w,
                           unsigned h, uint32_t planes, const PlaneLayout layout[3],
                           VmafxFrameReleaseCallback release, void *user, VmafxFence *fence,
-                          std::string *why);
+                          bool *in_use, std::string *why);
 
 } // namespace vmaf_device
 

@@ -71,9 +71,12 @@ int vmafx_frame_release(VmafPicture *pic, void *cookie)
          * a device release fence (VmafxFrameImport.release). */
         err |= frame->lane_release(frame, pic);
     }
-    if (frame->release) {
+    if (frame->release && !(frame->lane_release && err)) {
         frame->release(frame->user);
     }
+    /* A failed release (its fence not recorded) leaves the producer's memory
+     * with the producer for good: no reader's completion is known, so the
+     * callback that would recycle it is not run. */
     if (!frame->lane_release) {
         vmafx_frame_signal_released(frame);
     }
