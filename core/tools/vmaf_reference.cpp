@@ -133,7 +133,8 @@ class Cache
     }
 
     /* Evict unused pictures, least recently used first, until the cache holds at
-     * most `floor` bytes (an idle server, vmaf_serve.cpp). */
+     * most `floor` bytes (an idle server, vmaf_serve.cpp). The caller has the
+     * primary context current. */
     void shrink(size_t floor)
     {
         std::vector<Entry *> evicted;
@@ -151,7 +152,7 @@ class Cache
             }
         }
         for (Entry *v : evicted)
-            destroy(v);
+            destroy_current(v);
     }
 
     static size_t idle_floor()
@@ -214,6 +215,12 @@ class Cache
             vmaf_device::withhold("a cached reference picture (no CUDA context to wait on)");
             return;
         }
+        destroy_current(e);
+    }
+
+    /* destroy() with the primary context already current. */
+    static void destroy_current(Entry *e)
+    {
         {
             const std::lock_guard<std::mutex> lock(get().mutex_);
             get().fences_ -= e->fences.size();

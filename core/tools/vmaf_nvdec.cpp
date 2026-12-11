@@ -235,8 +235,9 @@ class DecoderPool
     }
 
     /* Destroy every idle session (an idle server, vmaf_serve.cpp). */
-    /* The number destroyed, or -1 when the context push failed (the
-     * sessions then stay in the pool for a later release). */
+    /* The number confirmed destroyed (a failed destroy is withheld, not
+     * retried: the handle's state is unknown), or -1 when the context push
+     * failed (the sessions then stay in the pool for a later release). */
     long release_idle()
     {
         {
@@ -254,9 +255,17 @@ class DecoderPool
                 doomed.push_back(kv.second.decoder);
             idle_.clear();
         }
-        for (CUvideodecoder d : doomed)
-            driver().cuvid->cuvidDestroyDecoder(d);
-        return (long)doomed.size();
+        long destroyed = 0;
+        for (CUvideodecoder d : doomed) {
+            const CUresult res = vmaf_device::inject_fault("decoder_destroy") ?
+                                     CUDA_ERROR_UNKNOWN :
+                                     driver().cuvid->cuvidDestroyDecoder(d);
+            if (res == CUDA_SUCCESS)
+                destroyed++;
+            else /* its release is not confirmed: never reused, counted as withheld */
+                vmaf_device::withhold("an idle NVDEC decoder session (its destroy failed)");
+        }
+        return destroyed;
     }
 
     std::string report()

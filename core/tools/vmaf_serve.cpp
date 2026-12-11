@@ -877,8 +877,9 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
     DeviceMemory memory;
     ServerState state(name, max_jobs);
 
-    auto idle_since = Clock::now();
-    bool released = true; /* nothing kept yet */
+    auto idle_since = Clock::now(); /* the last job ended: governs the release and the exit */
+    auto next_release = idle_since; /* a failed release is retried no earlier than this */
+    bool released = true;           /* nothing kept yet */
     for (;;) {
         pollfd pfd = {listener, POLLIN, 0};
         const int ready = poll(&pfd, 1, 1000);
@@ -889,7 +890,8 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
                 idle_since = Clock::now();
                 released = false;
             } else if (!released && idle_fn &&
-                       Clock::now() - idle_since > std::chrono::seconds(IDLE_RELEASE_SECONDS)) {
+                       Clock::now() - idle_since > std::chrono::seconds(IDLE_RELEASE_SECONDS) &&
+                       Clock::now() >= next_release) {
                 /* A server idle between passes gives the card back to its other
                  * users down to a bounded floor (2026-12-11: a server holding 21.6 GB
                  * starved them). */
@@ -899,8 +901,8 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
                                                "decoder sessions and reference cache to their "
                                                "floor\n",
                                        IDLE_RELEASE_SECONDS);
-                } else { /* retried after another idle period */
-                    idle_since = Clock::now();
+                } else { /* retried later; the exit deadline still runs from the last job */
+                    next_release = Clock::now() + std::chrono::seconds(IDLE_RELEASE_SECONDS);
                     (void)std::fprintf(stderr, "vmaf --serve: idle release incomplete; retrying "
                                                "in %d s\n",
                                        IDLE_RELEASE_SECONDS);

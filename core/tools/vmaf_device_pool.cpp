@@ -77,7 +77,7 @@ bool inject_fault(const char *point)
     if (it == at.end())
         return false;
     const std::lock_guard<std::mutex> lock(mutex);
-    return ++seen[point] == it->second;
+    return it->second == 0 || ++seen[point] == it->second; /* POINT:0 fails every call */
 }
 
 namespace
