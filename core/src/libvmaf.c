@@ -2608,7 +2608,14 @@ int vmaf_engine_use_features_from_model(VmafContext *vmaf, VmafModel *model)
 
     RegisteredFeatureExtractors *rfe = &(vmaf->registered_feature_extractors);
 
-    for (unsigned i = 0; i < model->n_features; i++) {
+    /* Extractors submit each frame's work in registration order. The model's
+     * are registered last to first: VMAF v1 lists CAMBI first, and its long,
+     * serial chain submitted ahead of the other features cost a server ~6-8 %
+     * of its frames/s (2026-12-11, three paired rounds, 252 NVDEC streams,
+     * outputs identical; the reason is not established). Extractors are
+     * independent, so the order changes no score. */
+    for (unsigned k = model->n_features; k-- > 0;) {
+        const unsigned i = k;
         VmafFeatureExtractor *fex =
             vmaf_get_feature_extractor_by_feature_name(model->feature[i].name, fex_flags);
         if (!fex) {
