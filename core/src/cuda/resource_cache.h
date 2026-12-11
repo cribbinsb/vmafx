@@ -39,4 +39,10 @@ void vmaf_cuda_resource_cache_install(CudaFunctions *f);
 /* Whether the cache is enabled in this process. */
 bool vmaf_cuda_resource_cache_enabled(void);
 
+/* A context's synchronisation failed while closing: work of its resources may
+ * still run, and a zero user count no longer proves completion. From now on a
+ * returned resource is dropped from the cache (neither reused nor freed: left
+ * with the driver) instead of kept. */
+void vmaf_cuda_resource_cache_withhold_returns(void);
+
 #endif /* VMAF_CUDA_RESOURCE_CACHE_H_ */

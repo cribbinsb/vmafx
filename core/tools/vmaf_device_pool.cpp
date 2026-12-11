@@ -5,6 +5,8 @@
  */
 #include "vmaf_device_pool.h"
 
+#include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -37,6 +39,48 @@ ContextScope::~ContextScope()
     CUcontext popped = nullptr;
     driver().cu->cuCtxPopCurrent(&popped);
 }
+
+bool inject_fault(const char *point)
+{
+    static std::once_flag once;
+    static std::map<std::string, long> at; /* point -> the call that fails */
+    static std::map<std::string, long> seen;
+    static std::mutex mutex;
+    std::call_once(once, [] {
+        const char *v = std::getenv("VMAFX_FAULT");
+        std::string list = v ? v : "";
+        size_t pos = 0;
+        while (pos < list.size()) {
+            const size_t end = std::min(list.find(',', pos), list.size());
+            const std::string item = list.substr(pos, end - pos);
+            const size_t colon = item.find(':');
+            at[item.substr(0, colon)] =
+                colon == std::string::npos ? 1 : std::strtol(item.c_str() + colon + 1, nullptr, 10);
+            pos = end + 1;
+        }
+    });
+    if (at.empty())
+        return false;
+    const auto it = at.find(point);
+    if (it == at.end())
+        return false;
+    const std::lock_guard<std::mutex> lock(mutex);
+    return ++seen[point] == it->second;
+}
+
+namespace
+{
+std::atomic<size_t> withheld_count{0};
+}
+
+void withhold(const char *what)
+{
+    withheld_count++;
+    std::fprintf(stderr, "vmaf device inputs: %s withheld after a CUDA failure (%zu so far)\n",
+                 what, withheld_count.load());
+}
+
+size_t withheld() { return withheld_count.load(); }
 
 bool reuse_enabled(const char *env)
 {
@@ -152,6 +196,17 @@ Pool &Pool::get()
     return pool;
 }
 
+Buffer *Pool::acquire_new(size_t bytes)
+{
+    auto *b = new Buffer;
+    b->bytes = bytes;
+    if (driver().cu->cuMemAlloc(&b->ptr, bytes) != CUDA_SUCCESS) {
+        delete b;
+        return nullptr;
+    }
+    return b;
+}
+
 Buffer *Pool::acquire(size_t bytes, CUstream stream)
 {
     Buffer *b = nullptr;
@@ -166,16 +221,20 @@ Buffer *Pool::acquire(size_t bytes, CUstream stream)
                 fenced_--;
         }
     }
-    if (!b) {
-        b = new Buffer;
-        b->bytes = bytes;
-        if (driver().cu->cuMemAlloc(&b->ptr, bytes) != CUDA_SUCCESS) {
-            delete b;
-            return nullptr;
-        }
-    }
+    if (!b)
+        return acquire_new(bytes);
     if (b->fence.kind == VMAFX_FENCE_CUDA_EVENT) {
-        driver().cu->cuStreamWaitEvent(stream, reinterpret_cast<CUevent>(b->fence.handle), 0);
+        /* The writer waits for the last reader; a buffer whose wait could not be
+         * queued may still be read, so it leaves circulation and a new one is
+         * taken instead. */
+        const CUresult wait =
+            inject_fault("pool_wait") ?
+                static_cast<CUresult>(1) :
+                driver().cu->cuStreamWaitEvent(stream, reinterpret_cast<CUevent>(b->fence.handle), 0);
+        if (wait != CUDA_SUCCESS) {
+            withhold("a pool buffer (its reader's fence could not be waited on)");
+            return acquire_new(bytes);
+        }
         (void)vmafx_fence_destroy(&b->fence, nullptr);
         b->fence = VMAFX_FENCE_INIT;
     }

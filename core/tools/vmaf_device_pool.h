@@ -79,6 +79,8 @@ class Pool
     size_t fenced();
 
   private:
+    /* A new buffer of `bytes`; nullptr when the device has no memory. */
+    static Buffer *acquire_new(size_t bytes);
     /* Destroy the completed release fences of idle buffers (mutex_ held): a
      * fence holds one of VMAFx's 4,096 release-event slots until destroyed
      * (cuda/import_fence.c), and idle buffers would otherwise keep theirs
@@ -95,6 +97,20 @@ class Pool
     size_t idle_ = 0;
     size_t fenced_ = 0;
 };
+
+/* Fault injection for the failure-path tests (tests only):
+ * VMAFX_FAULT=POINT:N[,POINT:N...] makes the N-th call at each POINT
+ * (process-wide, counted from 1) report a failure, once. Points: nvdec_chroma_copy, nvdec_sync, nvdec_drain, nvdec_unmap,
+ * nvdec_lane_sync, nvdec_parser_destroy, ref_chroma_copy, ref_sync, ref_drain,
+ * ref_lane_sync, pool_wait. */
+bool inject_fault(const char *point);
+
+/* A resource whose last writer's completion could not be established after a
+ * CUDA failure: kept out of circulation for good (deliberately leaked) and
+ * counted, so no other run can be handed a buffer, lane or staging a copy may
+ * still write. */
+void withhold(const char *what);
+size_t withheld();
 
 /* Whether a `--serve` process keeps a kind of per-run resource for the next
  * run: on unless `env` is "0" (VMAFX_REUSE_STREAMS, VMAFX_REUSE_DECODERS; the

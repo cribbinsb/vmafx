@@ -210,10 +210,18 @@ class ReferenceInputImpl final : public ReferenceInput
             std::fprintf(stderr, "vmaf device inputs: %zu cache fences, %zu idle pool fences\n",
                          Cache::get().fences_held(), Pool::get().fenced());
         const ContextScope scope;
-        if (lane_.stream)
-            driver().cu->cuStreamSynchronize(lane_.stream); /* each upload waited; cheap */
-        vmaf_device::HostPool::get().give_back(staging_, staging_bytes_);
-        vmaf_device::LanePool::get().give_back(lane_);
+        /* The lane and the staging go back only when every upload on the lane is
+         * known complete (each upload waited, so this is cheap). */
+        const bool idle = !lane_bad_ && (!lane_.stream ||
+                                         (!vmaf_device::inject_fault("ref_lane_sync") &&
+                                          driver().cu->cuStreamSynchronize(lane_.stream) ==
+                                              CUDA_SUCCESS));
+        if (idle) {
+            vmaf_device::HostPool::get().give_back(staging_, staging_bytes_);
+            vmaf_device::LanePool::get().give_back(lane_);
+        } else if (lane_.stream) {
+            vmaf_device::withhold("a reference upload lane and its staging");
+        }
         if (fd_ >= 0)
             close(fd_);
     }
@@ -315,6 +323,7 @@ class ReferenceInputImpl final : public ReferenceInput
         const size_t heights[3] = {h_, h_ / 2, h_ / 2};
         const size_t pitches[3] = {pitch_y, pitch_c, pitch_c};
         CUresult res = CUDA_SUCCESS;
+        bool accepted = false; /* a copy was queued: it may still read staging and write `b` */
         for (unsigned i = 0; i < 3 && res == CUDA_SUCCESS; i++) {
             CUDA_MEMCPY2D m = {};
             m.srcMemoryType = CU_MEMORYTYPE_HOST;
@@ -325,13 +334,29 @@ class ReferenceInputImpl final : public ReferenceInput
             m.dstPitch = pitches[i];
             m.WidthInBytes = widths[i];
             m.Height = heights[i];
-            res = driver().cu->cuMemcpy2DAsync(&m, lane_.stream);
+            res = i > 0 && vmaf_device::inject_fault("ref_chroma_copy") ?
+                      static_cast<CUresult>(1) :
+                      driver().cu->cuMemcpy2DAsync(&m, lane_.stream);
+            accepted = accepted || res == CUDA_SUCCESS;
         }
         /* a blocking wait: the thread sleeps instead of spinning */
         res = res == CUDA_SUCCESS ? driver().cu->cuEventRecord(lane_.done, lane_.stream) : res;
-        res = res == CUDA_SUCCESS ? driver().cu->cuEventSynchronize(lane_.done) : res;
+        if (res == CUDA_SUCCESS)
+            res = vmaf_device::inject_fault("ref_sync") ? static_cast<CUresult>(1) :
+                                                         driver().cu->cuEventSynchronize(lane_.done);
         if (res != CUDA_SUCCESS) {
-            Pool::get().give_back(b);
+            /* The copies already queued must be known complete before the buffer
+             * or the staging is reused; if that cannot be established, the
+             * buffer, the staging and the lane leave circulation. */
+            const bool settled = !accepted || (!vmaf_device::inject_fault("ref_drain") &&
+                                               driver().cu->cuStreamSynchronize(lane_.stream) ==
+                                                   CUDA_SUCCESS);
+            if (settled) {
+                Pool::get().give_back(b);
+            } else {
+                vmaf_device::withhold("a reference picture buffer");
+                lane_bad_ = true;
+            }
             return fail("reference upload failed");
         }
         *out = Cache::get().add(key, b);
@@ -354,6 +379,7 @@ class ReferenceInputImpl final : public ReferenceInput
     VmafxDevice *device_ = nullptr;
     vmaf_device::Lane lane_; /* the upload stream and its done event (LanePool) */
     void *staging_ = nullptr; /* pinned, staging_bytes_ >= frame_bytes_ (HostPool) */
+    bool lane_bad_ = false;   /* an upload on the lane may not have completed */
     size_t staging_bytes_ = 0;
     std::string error_;
 };

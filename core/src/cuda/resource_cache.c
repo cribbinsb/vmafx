@@ -6,6 +6,8 @@
  */
 #include "resource_cache.h"
 
+#include "log.h"
+
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -60,6 +62,7 @@ typedef struct ResourceEntry {
 } ResourceEntry;
 
 static pthread_mutex_t cache_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool withhold_returns; /* vmaf_cuda_resource_cache_withhold_returns() */
 static pthread_once_t cache_once = PTHREAD_ONCE_INIT;
 static bool cache_enabled;
 static ResourceEntry *entries;
@@ -168,6 +171,10 @@ static CUresult give_back(DestroyClass cls, uintptr_t handle, bool *unknown)
             e->returned = ++cache_clock;
             res = CUDA_SUCCESS;
         }
+        if (withhold_returns && e->users == 0 && e->key.kind != KIND_MODULE) {
+            entries[i] = entries[--n_entries]; /* out of circulation, never freed */
+            break;
+        }
         if (cls == DESTROY_DEVICE || cls == DESTROY_HOST)
             trim(cls == DESTROY_HOST);
         break;
@@ -219,10 +226,13 @@ static void trim(bool host)
             break;
         ResourceEntry *e = &entries[oldest];
         unused -= entry_bytes(e);
-        if (host)
-            (void)real.mem_free_host((void *)e->handle);
-        else
-            (void)real.mem_free((CUdeviceptr)e->handle);
+        const CUresult freed = host ? real.mem_free_host((void *)e->handle) :
+                                      real.mem_free((CUdeviceptr)e->handle);
+        if (freed != CUDA_SUCCESS) /* still the driver's: out of circulation all the same */
+            vmaf_log(VMAF_LOG_LEVEL_WARNING,
+                     "CUDA resource cache: freeing an unused %s buffer failed (%d); it is no "
+                     "longer handed out\n",
+                     host ? "pinned" : "device", (int)freed);
         entries[oldest] = entries[--n_entries];
     }
 }
@@ -395,6 +405,16 @@ static CUresult CUDAAPI cached_module_unload(CUmodule module)
     bool unknown = false;
     const CUresult res = give_back(DESTROY_MODULE, (uintptr_t)module, &unknown);
     return unknown ? real.module_unload(module) : res;
+}
+
+void vmaf_cuda_resource_cache_withhold_returns(void)
+{
+    pthread_mutex_lock(&cache_lock);
+    if (!withhold_returns)
+        vmaf_log(VMAF_LOG_LEVEL_WARNING, "CUDA resource cache: a context's synchronisation failed; "
+                                         "returned resources are no longer reused\n");
+    withhold_returns = true;
+    pthread_mutex_unlock(&cache_lock);
 }
 
 void vmaf_cuda_resource_cache_install(CudaFunctions *f)

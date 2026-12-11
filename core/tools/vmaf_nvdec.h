@@ -59,7 +59,7 @@ class NvdecInput
     /* The device the pictures live on: the context must score on it. */
     [[nodiscard]] virtual VmafxDevice *device() const = 0;
 
-    [[nodiscard]] virtual const std::string &error() const = 0;
+    [[nodiscard]] virtual std::string error() const = 0;
     [[nodiscard]] virtual bool unsupported() const = 0;
 };
 

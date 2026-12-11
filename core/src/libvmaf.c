@@ -167,6 +167,8 @@ typedef struct VmafContext {
     unsigned rfe_hw_flags_cache;
     bool rfe_hw_flags_dirty;
 #endif
+    /* The registered extractors were put in execution order (set_execution_order). */
+    bool execution_order_set;
 #ifdef HAVE_SYCL
     struct {
         VmafSyclState *state;
@@ -2190,8 +2192,12 @@ static int vmaf_prepare_close(VmafContext *vmaf)
     /* Cached resources (cuda/resource_cache.h) go back to the cache, not the
      * driver, whose cuMemFree would have waited for the device: wait here,
      * once, so nothing is reused while work of this context runs. */
-    if (vmaf->cuda.state.ctx && vmaf_cuda_resource_cache_enabled())
-        preserve_first_error(&first_err, vmaf_cuda_sync(&vmaf->cuda.state));
+    if (vmaf->cuda.state.ctx && vmaf_cuda_resource_cache_enabled()) {
+        const int synced = vmaf_cuda_sync(&vmaf->cuda.state);
+        if (synced) /* this context's work may still run: nothing it held is reused */
+            vmaf_cuda_resource_cache_withhold_returns();
+        preserve_first_error(&first_err, synced);
+    }
 #endif
     preserve_first_error(&first_err,
                          feature_extractor_vector_close(&vmaf->registered_feature_extractors));
@@ -4563,6 +4569,29 @@ static int read_pictures_owned(VmafContext *vmaf, VmafPicture *ref, VmafPicture 
     return read_pictures_frame_cleanup(vmaf, &fr, 0);
 }
 
+/* Once, before the first frame: each frame's work is submitted to the registered
+ * extractors last-registered first. Registration order still decides which
+ * extractor provides a feature (feature_extractor_vector_append keeps the first)
+ * and which get a model's fallbacks; only the submission order changes. With VMAF
+ * v1 and the CLI's --feature extractors this submits CAMBI's long chain last,
+ * which a CUDA server measured 6-8 % faster (2026-12-11, three paired rounds,
+ * 252 NVDEC streams; the reason is not established). Extractors are independent
+ * within a frame, so no score changes. Thread data (td->fex_ctx[i]) is created
+ * on first use, after this. */
+static void set_execution_order(VmafContext *vmaf)
+{
+    RegisteredFeatureExtractors *rfe = &vmaf->registered_feature_extractors;
+    for (unsigned i = 0, j = rfe->cnt; i + 1 < j; i++, j--) {
+        VmafFeatureExtractorContext *t = rfe->fex_ctx[i];
+        rfe->fex_ctx[i] = rfe->fex_ctx[j - 1];
+        rfe->fex_ctx[j - 1] = t;
+    }
+#ifdef HAVE_CUDA
+    vmaf->rfe_hw_flags_dirty = true;
+#endif
+    vmaf->execution_order_set = true;
+}
+
 int vmaf_engine_read_pictures(VmafContext *vmaf, VmafPicture *ref, VmafPicture *dist,
                               unsigned index)
 {
@@ -4572,6 +4601,8 @@ int vmaf_engine_read_pictures(VmafContext *vmaf, VmafPicture *ref, VmafPicture *
         return -EINVAL;
     if (!ref && !dist)
         return vmaf->flushed ? -EINVAL : flush_context(vmaf);
+    if (!vmaf->execution_order_set)
+        set_execution_order(vmaf);
 
     const int err = read_pictures_owned(vmaf, ref, dist, index);
     /* The context owns both pictures now, whatever the result. A CUDA build
