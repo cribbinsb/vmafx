@@ -2558,13 +2558,10 @@ namespace
     err = preallocate_cli_pictures(state, istty);
     if (err)
         return err;
-    /* The --feature extractors before the models' (whose own come last to
-     * first, libvmaf.c): with VMAF v1 this submits CAMBI's chain last each
-     * frame, measured 6-8 % faster for a server (2026-12-11). */
-    err = register_cli_features(state);
+    err = load_cli_models(state);
     if (err)
         return err;
-    err = load_cli_models(state);
+    err = register_cli_features(state);
     if (err)
         return err;
     if (configure_tiny_model(state->vmaf, &state->c))
