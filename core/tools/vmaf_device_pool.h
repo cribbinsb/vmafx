@@ -94,6 +94,56 @@ class Pool
     size_t fenced_ = 0;
 };
 
+/* Whether a `--serve` process keeps a kind of per-run resource for the next
+ * run: on unless `env` is "0" (VMAFX_REUSE_STREAMS, VMAFX_REUSE_DECODERS; the
+ * off switches exist so each saving can be measured on its own). */
+bool reuse_enabled(const char *env);
+
+/* A device input's CUDA stream and its blocking-sync event. Creating and
+ * destroying them per run stalls every other run of a server: the create and
+ * destroy calls take device-wide driver locks (2026-12-11 traces: the GPU
+ * idles 5x as often while such calls are in progress), so a server keeps them
+ * (VMAFX_REUSE_STREAMS). A lane goes back idle, its work complete. */
+struct Lane {
+    CUstream stream = nullptr;
+    CUevent done = nullptr;
+};
+
+class LanePool
+{
+  public:
+    static LanePool &get();
+    /* A lane; false when the driver has none (the primary context must be
+     * current). */
+    bool acquire(Lane *lane);
+    /* Back to the pool after its work completes; destroyed past kIdle. */
+    void give_back(Lane lane);
+    size_t idle();
+
+  private:
+    static constexpr size_t kIdle = 64;
+    std::mutex mutex_;
+    std::vector<Lane> free_;
+};
+
+/* Pinned host memory (the reference's staging), kept across runs: cuMemFreeHost
+ * synchronises the device (VMAFX_REUSE_STREAMS). */
+class HostPool
+{
+  public:
+    static HostPool &get();
+    /* At least `bytes` of pinned memory, its size in `*got`; nullptr on failure
+     * (the primary context must be current). */
+    void *acquire(size_t bytes, size_t *got);
+    void give_back(void *ptr, size_t bytes);
+
+  private:
+    static constexpr size_t kIdleBytes = size_t{256} << 20;
+    std::mutex mutex_;
+    std::multimap<size_t, void *> free_;
+    size_t idle_ = 0;
+};
+
 /* Destroy `fence` if its event has completed; true when destroyed (the
  * primary context must be current). */
 bool destroy_if_done(VmafxFence *fence);

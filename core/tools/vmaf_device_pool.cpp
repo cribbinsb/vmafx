@@ -5,6 +5,9 @@
  */
 #include "vmaf_device_pool.h"
 
+#include <cstdlib>
+#include <cstring>
+
 namespace vmaf_device
 {
 
@@ -33,6 +36,103 @@ ContextScope::~ContextScope()
 {
     CUcontext popped = nullptr;
     driver().cu->cuCtxPopCurrent(&popped);
+}
+
+bool reuse_enabled(const char *env)
+{
+    const char *v = std::getenv(env);
+    return !v || std::strcmp(v, "0") != 0;
+}
+
+LanePool &LanePool::get()
+{
+    static LanePool pool;
+    return pool;
+}
+
+bool LanePool::acquire(Lane *lane)
+{
+    if (reuse_enabled("VMAFX_REUSE_STREAMS")) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (!free_.empty()) {
+            *lane = free_.back();
+            free_.pop_back();
+            return true;
+        }
+    }
+    if (driver().cu->cuStreamCreate(&lane->stream, CU_STREAM_NON_BLOCKING) != CUDA_SUCCESS) {
+        lane->stream = nullptr;
+        return false;
+    }
+    if (driver().cu->cuEventCreate(&lane->done, CU_EVENT_BLOCKING_SYNC | CU_EVENT_DISABLE_TIMING) !=
+        CUDA_SUCCESS) {
+        driver().cu->cuStreamDestroy(lane->stream);
+        *lane = Lane{};
+        return false;
+    }
+    return true;
+}
+
+void LanePool::give_back(Lane lane)
+{
+    if (!lane.stream)
+        return;
+    if (reuse_enabled("VMAFX_REUSE_STREAMS")) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (free_.size() < kIdle) {
+            free_.push_back(lane);
+            return;
+        }
+    }
+    driver().cu->cuEventDestroy(lane.done);
+    driver().cu->cuStreamDestroy(lane.stream);
+}
+
+size_t LanePool::idle()
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return free_.size();
+}
+
+HostPool &HostPool::get()
+{
+    static HostPool pool;
+    return pool;
+}
+
+void *HostPool::acquire(size_t bytes, size_t *got)
+{
+    if (reuse_enabled("VMAFX_REUSE_STREAMS")) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        auto it = free_.lower_bound(bytes);
+        if (it != free_.end()) {
+            void *p = it->second;
+            *got = it->first;
+            idle_ -= it->first;
+            free_.erase(it);
+            return p;
+        }
+    }
+    void *p = nullptr;
+    if (driver().cu->cuMemHostAlloc(&p, bytes, 0) != CUDA_SUCCESS)
+        return nullptr;
+    *got = bytes;
+    return p;
+}
+
+void HostPool::give_back(void *ptr, size_t bytes)
+{
+    if (!ptr)
+        return;
+    if (reuse_enabled("VMAFX_REUSE_STREAMS")) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (idle_ + bytes <= kIdleBytes) {
+            free_.emplace(bytes, ptr);
+            idle_ += bytes;
+            return;
+        }
+    }
+    driver().cu->cuMemFreeHost(ptr);
 }
 
 bool destroy_if_done(VmafxFence *fence)

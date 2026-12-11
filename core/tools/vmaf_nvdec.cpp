@@ -26,6 +26,7 @@
 #include <mutex>
 #include <sstream>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "vmaf_device_pool.h"
@@ -38,6 +39,8 @@ using vmaf_device::Buffer;
 using vmaf_device::ContextScope;
 using vmaf_device::driver;
 using vmaf_device::kPitchAlign;
+using vmaf_device::Lane;
+using vmaf_device::LanePool;
 using vmaf_device::Pool;
 
 /* Annex B input is fed to the parser in pieces of this size. */
@@ -117,6 +120,135 @@ constexpr Codec kCodecs[] = {
     {"vp9", cudaVideoCodec_VP9, true},
 };
 
+/* Everything a decoder session was created with. A pooled session serves only
+ * a stream whose create configuration equals it in every field, crop and
+ * surface counts included: NVDEC sizes its surfaces and output from them. */
+struct DecoderKey {
+    CUcontext ctx;
+    int codec, chroma, output, deinterlace, bit_depth_minus8;
+    unsigned long flags, surfaces, output_surfaces, width, height, max_width, max_height,
+        target_width, target_height;
+    short left, top, right, bottom;
+
+    static DecoderKey of(const CUVIDDECODECREATEINFO &ci)
+    {
+        return {driver().ctx,
+                ci.CodecType,
+                ci.ChromaFormat,
+                ci.OutputFormat,
+                ci.DeinterlaceMode,
+                static_cast<int>(ci.bitDepthMinus8),
+                ci.ulCreationFlags,
+                ci.ulNumDecodeSurfaces,
+                ci.ulNumOutputSurfaces,
+                ci.ulWidth,
+                ci.ulHeight,
+                ci.ulMaxWidth,
+                ci.ulMaxHeight,
+                ci.ulTargetWidth,
+                ci.ulTargetHeight,
+                ci.display_area.left,
+                ci.display_area.top,
+                ci.display_area.right,
+                ci.display_area.bottom};
+    }
+
+    auto tie() const
+    {
+        return std::tie(ctx, codec, chroma, output, deinterlace, bit_depth_minus8, flags, surfaces,
+                        output_surfaces, width, height, max_width, max_height, target_width,
+                        target_height, left, top, right, bottom);
+    }
+    bool operator<(const DecoderKey &o) const { return tie() < o.tie(); }
+};
+
+/* Decoder sessions a `--serve` process keeps between runs
+ * (VMAFX_REUSE_DECODERS). Creating and destroying a session per stream took
+ * 59 and 52 ms of driver calls, and while one was in progress the other runs
+ * of the server mostly stopped feeding the GPU (2026-12-11 traces: 86-89 % of
+ * GPU-idle time). A session is leased to one input at a time; it comes back
+ * only from a run that ended without a decode or copy failure, after the
+ * input has drained its parser, mappings, queued pictures and copies. */
+class DecoderPool
+{
+  public:
+    static DecoderPool &get()
+    {
+        static DecoderPool pool;
+        return pool;
+    }
+
+    /* An idle session of exactly `key`, now leased to the caller; nullptr if none. */
+    CUvideodecoder take(const DecoderKey &key)
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        auto it = idle_.find(key);
+        if (it == idle_.end())
+            return nullptr;
+        const CUvideodecoder d = it->second.decoder;
+        idle_.erase(it);
+        leased_++;
+        high_water_ = std::max(high_water_, leased_ + idle_.size());
+        return d;
+    }
+
+    /* A session the caller created; counted as leased. */
+    void created()
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        leased_++;
+        high_water_ = std::max(high_water_, leased_ + idle_.size());
+    }
+
+    /* The lease ends: kept idle when `clean` and reuse is on, else destroyed;
+     * the oldest idle sessions past kMaxIdle are destroyed (the primary
+     * context must be current). */
+    void give_back(const DecoderKey &key, CUvideodecoder d, bool clean)
+    {
+        std::vector<CUvideodecoder> doomed;
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            leased_--;
+            if (clean && vmaf_device::reuse_enabled("VMAFX_REUSE_DECODERS")) {
+                idle_.emplace(key, Idle{d, ++clock_});
+                while (idle_.size() > kMaxIdle) {
+                    auto oldest = idle_.begin();
+                    for (auto it = idle_.begin(); it != idle_.end(); ++it)
+                        if (it->second.returned < oldest->second.returned)
+                            oldest = it;
+                    doomed.push_back(oldest->second.decoder);
+                    idle_.erase(oldest);
+                }
+            } else {
+                doomed.push_back(d);
+            }
+        }
+        for (CUvideodecoder x : doomed)
+            driver().cuvid->cuvidDestroyDecoder(x);
+    }
+
+    std::string report()
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return std::to_string(idle_.size()) + " idle decoders, " + std::to_string(leased_) +
+               " leased, " + std::to_string(high_water_) + " at most";
+    }
+
+  private:
+    /* Idle sessions kept at most: a server runs 6 streams at once, of a few
+     * configurations each pass. */
+    static constexpr size_t kMaxIdle = 16;
+    struct Idle {
+        CUvideodecoder decoder;
+        uint64_t returned; /* clock_ when it came back: the oldest goes first */
+    };
+    std::mutex mutex_;
+    std::multimap<DecoderKey, Idle> idle_;
+    size_t leased_ = 0;
+    size_t high_water_ = 0;
+    uint64_t clock_ = 0;
+};
+
 class NvdecInputImpl final : public NvdecInput
 {
   public:
@@ -129,19 +261,25 @@ class NvdecInputImpl final : public NvdecInput
         changed_.notify_all();
         if (worker_.joinable())
             worker_.join();
+        /* The decode thread has stopped: no parser callback runs any more, and
+         * every mapping it made is unmapped (copy_out). */
         const ContextScope scope;
-        if (copied_)
-            driver().cu->cuEventDestroy(copied_);
         if (current_)
             vmafx_frame_unref(current_);
         for (Buffer *b : decoded_)
             Pool::get().give_back(b);
         if (parser_)
             driver().cuvid->cuvidDestroyVideoParser(parser_);
+        if (lane_.stream)
+            driver().cu->cuStreamSynchronize(lane_.stream); /* every copy has landed */
+        /* A decode still in flight on a session goes before the next lessee's
+         * on the same decoder; a failed session is never reused. */
         if (decoder_)
-            driver().cuvid->cuvidDestroyDecoder(decoder_);
-        if (stream_)
-            driver().cu->cuStreamDestroy(stream_);
+            DecoderPool::get().give_back(key_, decoder_, !failed_);
+        LanePool::get().give_back(lane_);
+        if (std::getenv("VMAFX_REPORT_FENCES"))
+            std::fprintf(stderr, "vmaf nvdec: %s, %zu idle lanes\n",
+                         DecoderPool::get().report().c_str(), LanePool::get().idle());
         if (device_)
             vmafx_device_unref(device_);
         if (dump_)
@@ -184,9 +322,7 @@ class NvdecInputImpl final : public NvdecInput
             return false;
         }
         const ContextScope scope;
-        if (driver().cu->cuStreamCreate(&stream_, CU_STREAM_NON_BLOCKING) != CUDA_SUCCESS ||
-            driver().cu->cuEventCreate(&copied_, CU_EVENT_BLOCKING_SYNC | CU_EVENT_DISABLE_TIMING) !=
-                CUDA_SUCCESS) {
+        if (!LanePool::get().acquire(&lane_)) {
             *why = "NVDEC: cannot create a stream";
             return false;
         }
@@ -397,9 +533,14 @@ class NvdecInputImpl final : public NvdecInput
         ci.display_area.bottom = static_cast<short>(f->display_area.bottom);
         ci.ulTargetWidth = w;
         ci.ulTargetHeight = h;
-        if (driver().cuvid->cuvidCreateDecoder(&self->decoder_, &ci) != CUDA_SUCCESS) {
-            self->decoder_ = nullptr;
-            return self->refuse("the decoder refused the format");
+        self->key_ = DecoderKey::of(ci);
+        self->decoder_ = DecoderPool::get().take(self->key_);
+        if (!self->decoder_) {
+            if (driver().cuvid->cuvidCreateDecoder(&self->decoder_, &ci) != CUDA_SUCCESS) {
+                self->decoder_ = nullptr;
+                return self->refuse("the decoder refused the format");
+            }
+            DecoderPool::get().created();
         }
         self->coded_w_ = f->coded_width;
         self->coded_h_ = f->coded_height;
@@ -435,7 +576,7 @@ class NvdecInputImpl final : public NvdecInput
         pp.top_field_first = d->top_field_first;
         pp.second_field = d->repeat_first_field + 1;
         pp.unpaired_field = d->repeat_first_field < 0;
-        pp.output_stream = stream_;
+        pp.output_stream = lane_.stream;
         CUVIDGETDECODESTATUS status = {};
         if (driver().cuvid->cuvidGetDecodeStatus(decoder_, d->picture_index, &status) ==
                 CUDA_SUCCESS &&
@@ -448,7 +589,7 @@ class NvdecInputImpl final : public NvdecInput
             CUDA_SUCCESS)
             return fail("cannot map a decoded picture"), 0;
         const size_t pitch = align_up(width_, kPitchAlign);
-        Buffer *b = Pool::get().acquire(pitch * height_ * 3 / 2, stream_);
+        Buffer *b = Pool::get().acquire(pitch * height_ * 3 / 2, lane_.stream);
         CUresult res = b ? CUDA_SUCCESS : static_cast<CUresult>(1); /* no buffer */
         if (b) {
             CUDA_MEMCPY2D m = {};
@@ -460,15 +601,15 @@ class NvdecInputImpl final : public NvdecInput
             m.dstPitch = pitch;
             m.WidthInBytes = width_;
             m.Height = height_;
-            res = driver().cu->cuMemcpy2DAsync(&m, stream_);
+            res = driver().cu->cuMemcpy2DAsync(&m, lane_.stream);
             /* the chroma rows follow the luma's in the surface (ulTargetHeight rows) */
             m.srcDevice = src + static_cast<CUdeviceptr>(src_pitch) * height_;
             m.dstDevice = b->ptr + pitch * height_;
             m.Height = height_ / 2;
-            res = res == CUDA_SUCCESS ? driver().cu->cuMemcpy2DAsync(&m, stream_) : res;
+            res = res == CUDA_SUCCESS ? driver().cu->cuMemcpy2DAsync(&m, lane_.stream) : res;
             /* a blocking wait: the thread sleeps instead of spinning */
-            res = res == CUDA_SUCCESS ? driver().cu->cuEventRecord(copied_, stream_) : res;
-            res = res == CUDA_SUCCESS ? driver().cu->cuEventSynchronize(copied_) : res;
+            res = res == CUDA_SUCCESS ? driver().cu->cuEventRecord(lane_.done, lane_.stream) : res;
+            res = res == CUDA_SUCCESS ? driver().cu->cuEventSynchronize(lane_.done) : res;
         }
         driver().cuvid->cuvidUnmapVideoFrame(decoder_, src);
         if (res != CUDA_SUCCESS) {
@@ -511,10 +652,10 @@ class NvdecInputImpl final : public NvdecInput
     unsigned width_ = 0, height_ = 0;
     unsigned coded_w_ = 0, coded_h_ = 0;
     VmafxDevice *device_ = nullptr;
-    CUstream stream_ = nullptr;
+    Lane lane_; /* the decode thread's copy stream and its done event (LanePool) */
     CUvideoparser parser_ = nullptr;
-    CUvideodecoder decoder_ = nullptr;
-    CUevent copied_ = nullptr; /* the decode thread's copies are done */
+    CUvideodecoder decoder_ = nullptr; /* leased from DecoderPool, created as key_ */
+    DecoderKey key_ = {};
     std::thread worker_;
     std::mutex mutex_; /* guards decoded_, ended_, stop_, failed_, error_ */
     std::condition_variable changed_;

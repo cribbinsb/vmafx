@@ -210,12 +210,10 @@ class ReferenceInputImpl final : public ReferenceInput
             std::fprintf(stderr, "vmaf device inputs: %zu cache fences, %zu idle pool fences\n",
                          Cache::get().fences_held(), Pool::get().fenced());
         const ContextScope scope;
-        if (staging_)
-            driver().cu->cuMemFreeHost(staging_);
-        if (uploaded_)
-            driver().cu->cuEventDestroy(uploaded_);
-        if (stream_)
-            driver().cu->cuStreamDestroy(stream_);
+        if (lane_.stream)
+            driver().cu->cuStreamSynchronize(lane_.stream); /* each upload waited; cheap */
+        vmaf_device::HostPool::get().give_back(staging_, staging_bytes_);
+        vmaf_device::LanePool::get().give_back(lane_);
         if (fd_ >= 0)
             close(fd_);
     }
@@ -240,11 +238,8 @@ class ReferenceInputImpl final : public ReferenceInput
                    std::to_string(h) + ":";
         }
         const ContextScope scope;
-        if (driver().cu->cuStreamCreate(&stream_, CU_STREAM_NON_BLOCKING) != CUDA_SUCCESS ||
-            driver().cu->cuEventCreate(&uploaded_, CU_EVENT_BLOCKING_SYNC | CU_EVENT_DISABLE_TIMING) !=
-                CUDA_SUCCESS ||
-            driver().cu->cuMemHostAlloc(&staging_, frame_bytes_, 0) != CUDA_SUCCESS) {
-            staging_ = nullptr;
+        if (!vmaf_device::LanePool::get().acquire(&lane_) ||
+            !(staging_ = vmaf_device::HostPool::get().acquire(frame_bytes_, &staging_bytes_))) {
             *why = "no stream or pinned memory for the reference";
             return false;
         }
@@ -311,7 +306,7 @@ class ReferenceInputImpl final : public ReferenceInput
         const ContextScope scope;
         const size_t pitch_y = vmaf_device::align_up(w_, vmaf_device::kPitchAlign);
         const size_t pitch_c = vmaf_device::align_up(w_ / 2, vmaf_device::kPitchAlign);
-        Buffer *b = Pool::get().acquire(pitch_y * h_ + 2 * pitch_c * (h_ / 2), stream_);
+        Buffer *b = Pool::get().acquire(pitch_y * h_ + 2 * pitch_c * (h_ / 2), lane_.stream);
         if (!b)
             return fail("no device memory for a reference picture");
         const size_t src_offset[3] = {0, size_t{w_} * h_, size_t{w_} * h_ * 5 / 4};
@@ -330,11 +325,11 @@ class ReferenceInputImpl final : public ReferenceInput
             m.dstPitch = pitches[i];
             m.WidthInBytes = widths[i];
             m.Height = heights[i];
-            res = driver().cu->cuMemcpy2DAsync(&m, stream_);
+            res = driver().cu->cuMemcpy2DAsync(&m, lane_.stream);
         }
         /* a blocking wait: the thread sleeps instead of spinning */
-        res = res == CUDA_SUCCESS ? driver().cu->cuEventRecord(uploaded_, stream_) : res;
-        res = res == CUDA_SUCCESS ? driver().cu->cuEventSynchronize(uploaded_) : res;
+        res = res == CUDA_SUCCESS ? driver().cu->cuEventRecord(lane_.done, lane_.stream) : res;
+        res = res == CUDA_SUCCESS ? driver().cu->cuEventSynchronize(lane_.done) : res;
         if (res != CUDA_SUCCESS) {
             Pool::get().give_back(b);
             return fail("reference upload failed");
@@ -357,9 +352,9 @@ class ReferenceInputImpl final : public ReferenceInput
     int fd_ = -1;
     std::string key_; /* empty: not a regular file, never cached */
     VmafxDevice *device_ = nullptr;
-    CUstream stream_ = nullptr;
-    CUevent uploaded_ = nullptr;
-    void *staging_ = nullptr;
+    vmaf_device::Lane lane_; /* the upload stream and its done event (LanePool) */
+    void *staging_ = nullptr; /* pinned, staging_bytes_ >= frame_bytes_ (HostPool) */
+    size_t staging_bytes_ = 0;
     std::string error_;
 };
 
