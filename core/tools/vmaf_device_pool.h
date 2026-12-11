@@ -184,9 +184,9 @@ struct PlaneLayout {
 
 /* A frame over `b` (planes as `layout`) on `device`. `release(user)` runs
  * when its last reference is gone; `fence`, when not NULL, receives the
- * frame's release event. NULL and `why` set on a failure: when `*in_use` the
- * import succeeded and may have queued work on the buffer, so the caller must
- * withhold it; otherwise the buffer is still the caller's to reuse. */
+ * frame's release event. NULL and `why` set on a failure, with `*in_use` set:
+ * the import may have queued reads of the buffer that nothing waits for, so
+ * the caller withholds it (never reuses it). */
 VmafxFrame *import_buffer(VmafxDevice *device, const Buffer *b, uint32_t pix_fmt, unsigned w,
                           unsigned h, uint32_t planes, const PlaneLayout layout[3],
                           VmafxFrameReleaseCallback release, void *user, VmafxFence *fence,

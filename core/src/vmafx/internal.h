@@ -306,6 +306,10 @@ VmafxStatus vmafx_host_fence_of(const VmafxReport *report, const VmafxFence *fen
 /* Signal `fence` and drop one reference to it (a backend lane's completion
  * callback; no allocation, no lock). */
 void vmafx_host_fence_signal_unref(VmafxHostFence *fence);
+/* The producer could not establish its readers' completion: waits on the
+ * fence end with an error; it never reads as signalled. Drops a reference. */
+void vmafx_host_fence_fail_unref(VmafxHostFence *fence);
+bool vmafx_host_fence_failed(const VmafxHostFence *fence);
 /* Poll `done(arg)` until it answers 1 or `timeout_ns` passed, sleeping between
  * looks on the clock host fences wait on (the virtual test clock included):
  * 1 when done, 0 at the timeout, a negative value as soon as `done` returns
@@ -351,6 +355,9 @@ bool vmafx_release_events_unrecorded(VmafxReleaseEvents *t, uintptr_t event);
  * wait on it must fail rather than ask the driver (which would answer "done"
  * for an event never recorded). */
 bool vmafx_release_events_failed(VmafxReleaseEvents *t, uintptr_t event);
+/* Fault injection for the failure-path tests (tests only): true on the N-th
+ * call at `point` when VMAFX_FAULT names POINT:N. */
+bool vmafx_test_fault(const char *point);
 /* Drop a fence's reference of `event`: false when it is not in the table. */
 bool vmafx_release_events_drop(VmafxReleaseEvents *t, uintptr_t event);
 

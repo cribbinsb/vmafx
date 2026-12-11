@@ -163,8 +163,11 @@ int vmafx_cuda_release_frame(VmafxCudaFrame *cf, VmafxHostFence *fence)
         vmaf_log(VMAF_LOG_LEVEL_ERROR,
                  "vmafx: backend cuda: cannot enqueue the release (%d); waiting for the device\n",
                  (int)res);
-        (void)f->cuStreamSynchronize(stream);
-        vmafx_host_fence_signal_unref(fence);
+        /* signalled only once the readers are known finished */
+        if (f->cuStreamSynchronize(stream) == CUDA_SUCCESS)
+            vmafx_host_fence_signal_unref(fence);
+        else
+            vmafx_host_fence_fail_unref(fence);
     }
     return err ? err : (res == CUDA_SUCCESS ? 0 : vmaf_cuda_result_to_errno((int)res));
 }

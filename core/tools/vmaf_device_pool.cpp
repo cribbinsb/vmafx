@@ -334,6 +334,11 @@ VmafxFrame *import_buffer(VmafxDevice *device, const Buffer *b, uint32_t pix_fmt
     if (vmafx_frame_import(device, &d, &frame, &err) != VMAFX_OK) {
         *why = std::string("import: ") + vmafx_error_message(err);
         vmafx_error_free(err);
+        /* A failed import may already have queued reads of the buffer on the
+         * library's stream (the NV12 chroma split) that its cleanup does not
+         * wait for, and the error does not say how far it got: the caller
+         * withholds the buffer. */
+        *in_use = true;
         return nullptr;
     }
     if (fence && (inject_fault("release_fence") ||

@@ -2194,9 +2194,9 @@ static int vmaf_prepare_close(VmafContext *vmaf)
      * once, so nothing is reused while work of this context runs. */
     bool quarantine = false;
     if (vmaf->cuda.state.ctx && vmaf_cuda_resource_cache_enabled()) {
-        const int synced = vmaf_cuda_sync(&vmaf->cuda.state);
+        const int synced = vmaf_cuda_fault_close_sync() ? -EIO : vmaf_cuda_sync(&vmaf->cuda.state);
         /* this context's work may still run: nothing it returns is reused */
-        quarantine = synced != 0 || vmaf_cuda_fault_close_sync();
+        quarantine = synced != 0;
         if (quarantine)
             vmaf_cuda_resource_cache_quarantine_begin();
         preserve_first_error(&first_err, synced);

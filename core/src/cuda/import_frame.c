@@ -824,7 +824,10 @@ static VmafxStatus bind_cuda_frame(const VmafxReport *report, VmafxDevice *devic
     ptrdiff_t stride[3] = {0, 0, 0};
     VmafxStatus status = enqueue_import(report, cf, src, data, stride);
     if (status == VMAFX_OK) {
-        status = bind_picture(report, cf, src, data, stride, frame);
+        status = vmafx_test_fault("import_bind") ?
+                     VMAFX_FAIL(report, VMAFX_E_DEVICE, 0, VMAFX_SUBJECT_FRAME, "frame",
+                                "injected fault after the import was enqueued") :
+                     bind_picture(report, cf, src, data, stride, frame);
     }
     if (status != VMAFX_OK) {
         /* Whatever was enqueued finishes before the stream-ordered free. */

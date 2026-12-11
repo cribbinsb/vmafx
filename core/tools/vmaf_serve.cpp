@@ -633,12 +633,14 @@ RelayEnd relay_inputs(int conn, int scorer_done, std::vector<RelayedInput> *rela
 /* Runs the scorer on its own thread while this one relays its inputs. A run
  * that is abandoned (client gone, stalled) gets its inputs ended, so the
  * scorer stops at once and the slot is freed when it has. */
-int32_t run_scorer(Job *job, VmafServeJobFn fn, ServerState *state, bool *answered)
+int32_t run_scorer(Job *job, VmafServeJobFn fn, ServerState *state, bool *answered,
+                   std::string *why)
 {
     std::vector<RelayedInput> relays;
     if (!start_relays(job, &relays)) {
         close_relays(&relays);
         (void)std::fprintf(stderr, "vmaf --serve: could not set up the run's inputs\n");
+        *why = "its inputs could not be set up";
         return EXIT_FAILURE;
     }
     const int scorer_done = eventfd(0, EFD_CLOEXEC);
@@ -671,11 +673,14 @@ int32_t run_scorer(Job *job, VmafServeJobFn fn, ServerState *state, bool *answer
                                RUN_STALL_SECONDS, STATUS_STALLED);
             state->count_stalled();
             result = STATUS_STALLED;
+            *why = "its inputs moved no byte for " + std::to_string(RUN_STALL_SECONDS) + " s";
         } else if (end == RelayEnd::ClientGone) {
             (void)std::fprintf(stderr, "vmaf --serve: a run's client went away; abandoned\n");
+            *why = "its client went away";
         } else {
             (void)std::fprintf(stderr, "vmaf --serve: relaying a run's input failed: %s\n",
                                std::strerror(errno));
+            *why = std::string("relaying its input failed: ") + std::strerror(errno);
         }
         /* Answer now: the client must not wait on a scorer we gave up on. */
         reply(job->conn, result);
@@ -684,7 +689,37 @@ int32_t run_scorer(Job *job, VmafServeJobFn fn, ServerState *state, bool *answer
     scorer.join();
     close(scorer_done);
     close_relays(&relays);
+    if (!*answered && status.load() != EXIT_SUCCESS)
+        *why = "the scorer failed (its own message precedes this line)";
     return *answered ? result : status.load();
+}
+
+/* One line in the server log for every run that did not succeed: when, which
+ * client (pid, uid), its exit status and the inputs it named. The scorer's own
+ * messages share the log without a run's name, so a failure is never anonymous
+ * only through this line (owner, 2026-12-11). */
+void log_failed_job(const Job &job, int32_t status, const std::string &why)
+{
+    ucred peer = {};
+    socklen_t len = sizeof(peer);
+    if (getsockopt(job.conn, SOL_SOCKET, SO_PEERCRED, &peer, &len) != 0)
+        peer = {};
+    static std::atomic<unsigned long> failures{0};
+    std::string inputs;
+    for (size_t i = 0; i + 1 < job.args.size(); i++) {
+        const std::string &a = job.args[i];
+        if (a == "-r" || a == "--reference" || a == "-d" || a == "--distorted" ||
+            a == "--distorted-codec" || a == "--frame_cnt" || a == "-w" || a == "-h")
+            inputs += " " + a + " " + job.args[i + 1];
+    }
+    const std::time_t now = std::time(nullptr);
+    char when[32] = {};
+    (void)std::strftime(when, sizeof(when), "%Y-%m-%dT%H:%M:%S", std::localtime(&now));
+    (void)std::fprintf(stderr,
+                       "vmaf --serve: %s FAILED run #%lu: %s; exit status %d; client pid %d uid %d;"
+                       "%s\n",
+                       when, ++failures, why.c_str(), (int)status, (int)peer.pid, (int)peer.uid,
+                       inputs.c_str());
 }
 
 void serve_job(Job job, VmafServeJobFn fn, ServerState *state, DeviceMemory *memory)
@@ -700,15 +735,20 @@ void serve_job(Job job, VmafServeJobFn fn, ServerState *state, DeviceMemory *mem
     }
     int32_t status = STATUS_NO_MEMORY;
     bool answered = false;
+    std::string why;
     const MemoryWait memory_wait = wait_for_memory(memory, state, job.conn);
     if (memory_wait == MemoryWait::Ready) {
-        status = run_scorer(&job, fn, state, &answered);
+        status = run_scorer(&job, fn, state, &answered, &why);
     } else if (memory_wait == MemoryWait::TimedOut) {
         (void)std::fprintf(stderr, "vmaf --serve: no %zu MiB of device memory free for %d s\n",
                            MIN_FREE_DEVICE_BYTES >> 20, MEMORY_WAIT_SECONDS);
+        why = "no device memory came free";
     } else {
         status = EXIT_FAILURE;
+        why = "its client went away while it waited for device memory";
     }
+    if (status != EXIT_SUCCESS)
+        log_failed_job(job, status, why);
     close_job_inputs(&job);
     if (!answered)
         reply(job.conn, status);

@@ -165,8 +165,11 @@ static int enqueue_host_release(const VmafxHipDevice *dev, VmafxHostFence *fence
         vmaf_log(VMAF_LOG_LEVEL_ERROR,
                  "vmafx: backend hip: cannot enqueue the release (%d); waiting for the device\n",
                  (int)rc);
-        (void)hipStreamSynchronize(dev->str);
-        vmafx_host_fence_signal_unref(fence);
+        /* signalled only once the readers are known finished */
+        if (hipStreamSynchronize(dev->str) == hipSuccess)
+            vmafx_host_fence_signal_unref(fence);
+        else
+            vmafx_host_fence_fail_unref(fence);
     }
     return vmaf_hip_rc_to_errno(rc);
 }

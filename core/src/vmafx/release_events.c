@@ -92,20 +92,28 @@ int vmafx_release_events_take(VmafxReleaseEvents *t, uint32_t *slot1, uintptr_t 
     return slot == UINT32_MAX ? -EBUSY : 0;
 }
 
-/* Fault injection for the failure-path tests (tests only): the N-th recording
- * fails when VMAFX_FAULT names release_record:N. */
-static bool record_fault(void)
+/* Fault injection for the failure-path tests (tests only): true on the N-th
+ * call at `point` when VMAFX_FAULT names POINT:N (several, comma-separated). */
+bool vmafx_test_fault(const char *point)
 {
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    static long calls;
+    static long calls[8];
+    static const char *names[8];
     const char *v = getenv("VMAFX_FAULT");
-    const char *at = v ? strstr(v, "release_record") : NULL;
+    const char *at = v ? strstr(v, point) : NULL;
     if (!at)
         return false;
-    const char *n = at + strlen("release_record");
+    const char *n = at + strlen(point);
     const long target = *n == ':' ? strtol(n + 1, NULL, 10) : 1;
     (void)pthread_mutex_lock(&lock);
-    const bool fire = ++calls == target;
+    unsigned i = 0;
+    while (i < 8 && names[i] && strcmp(names[i], point) != 0)
+        i++;
+    bool fire = false;
+    if (i < 8) {
+        names[i] = point;
+        fire = ++calls[i] == target;
+    }
     (void)pthread_mutex_unlock(&lock);
     return fire;
 }
@@ -119,7 +127,7 @@ int vmafx_release_events_record(VmafxReleaseEvents *t, uint32_t *slot1,
     const uint32_t slot = *slot1 - 1u;
     *slot1 = 0u;
     (void)pthread_mutex_lock(&t->lock);
-    const int err = record_fault() ? -1 : record(t->slot[slot].event, arg);
+    const int err = vmafx_test_fault("release_record") ? -1 : record(t->slot[slot].event, arg);
     t->slot[slot].recorded = err == 0;
     t->slot[slot].failed = err != 0;
     unref_locked(t, slot);

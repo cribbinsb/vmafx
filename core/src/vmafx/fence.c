@@ -96,6 +96,10 @@ struct VmafxHostFence {
     uint32_t magic;
     VmafRef *refs;
     atomic_int signalled;
+    /* The producer could not establish that its readers finished (a release
+     * whose enqueue and fallback wait both failed): waits end with an error
+     * instead of success, and the fence never counts as signalled. */
+    atomic_int failed;
     /* `signalled` is set under `lock` and `cond` broadcast with it, so a
      * waiter that saw it clear under `lock` cannot miss the signal. */
     pthread_mutex_t lock;
@@ -156,6 +160,7 @@ VmafxHostFence *vmafx_host_fence_new(void)
     }
     fence->magic = VMAFX_HOST_FENCE_MAGIC;
     atomic_init(&fence->signalled, 0);
+    atomic_init(&fence->failed, 0);
     return fence;
 }
 
@@ -209,6 +214,29 @@ void vmafx_host_fence_signal_unref(VmafxHostFence *fence)
 {
     vmafx_host_fence_signal(fence);
     vmafx_host_fence_unref(fence);
+}
+
+void vmafx_host_fence_fail_unref(VmafxHostFence *fence)
+{
+    assert(fence && fence->magic == VMAFX_HOST_FENCE_MAGIC);
+    if (fence) {
+        (void)pthread_mutex_lock(&fence->lock);
+        atomic_store_explicit(&fence->failed, 1, memory_order_release);
+        (void)pthread_cond_broadcast(&fence->cond);
+        (void)pthread_mutex_unlock(&fence->lock);
+    }
+    vmafx_host_fence_unref(fence);
+}
+
+bool vmafx_host_fence_failed(const VmafxHostFence *fence)
+{
+    return fence && atomic_load_explicit(&fence->failed, memory_order_acquire) != 0;
+}
+
+/* Signalled, or failed: a wait on it is over either way. */
+static bool host_fence_settled(const VmafxHostFence *fence)
+{
+    return vmafx_host_fence_signalled(fence) || vmafx_host_fence_failed(fence);
 }
 
 VmafxStatus vmafx_host_fence_of(const VmafxReport *report, const VmafxFence *fence,
@@ -304,7 +332,7 @@ int vmafx_fence_poll(int (*done)(const void *arg), const void *arg, uint64_t tim
 
 static int host_fence_done(const void *arg)
 {
-    return vmafx_host_fence_signalled(arg) ? 1 : 0;
+    return host_fence_settled(arg) ? 1 : 0;
 }
 
 /* The time `ns` from now on the clock of the fence's condition variable, the
@@ -365,14 +393,14 @@ static bool host_fence_cond_wait(VmafxHostFence *fence, uint64_t timeout_ns)
     (void)pthread_mutex_lock(&fence->lock);
     for (uint64_t round = 0; round < rounds && err == 0; round++) {
         struct timespec at;
-        if (vmafx_host_fence_signalled(fence) || !next_chunk(start, timeout_ns, &chunk_ns) ||
+        if (host_fence_settled(fence) || !next_chunk(start, timeout_ns, &chunk_ns) ||
             cond_deadline_after(&at, chunk_ns) != 0) {
             break;
         }
         err = pthread_cond_timedwait(&fence->cond, &fence->lock, &at);
         err = (err == ETIMEDOUT) ? 0 : err;
     }
-    const bool signalled = vmafx_host_fence_signalled(fence);
+    const bool signalled = host_fence_settled(fence);
     (void)pthread_mutex_unlock(&fence->lock);
     if (signalled || !next_chunk(start, timeout_ns, &chunk_ns)) {
         return signalled;
@@ -396,7 +424,7 @@ bool vmafx_host_fence_wait(VmafxHostFence *fence, uint64_t timeout_ns)
     if (timeout_ns == 0u || vmafx_test_clock_is_virtual()) {
         return vmafx_fence_poll(host_fence_done, fence, timeout_ns) == 1;
     }
-    return vmafx_host_fence_signalled(fence) || host_fence_cond_wait(fence, timeout_ns);
+    return host_fence_settled(fence) || host_fence_cond_wait(fence, timeout_ns);
 }
 
 /* ---- Public functions ----------------------------------------------------------- */
@@ -637,7 +665,12 @@ VmafxStatus vmafx_fence_wait(const VmafxFence *fence, uint64_t timeout_ns, Vmafx
     assert(f.kind == VMAFX_FENCE_HOST);
     VmafxHostFence *host = NULL;
     status = vmafx_host_fence_of(&report, &f, "fence.handle", &host);
-    if (status != VMAFX_OK || vmafx_host_fence_wait(host, timeout_ns)) {
+    if (status == VMAFX_OK && vmafx_host_fence_wait(host, timeout_ns) &&
+        vmafx_host_fence_failed(host)) {
+        return VMAFX_FAIL(&report, VMAFX_E_DEVICE, 0, VMAFX_SUBJECT_FENCE, "fence",
+                          "the readers' completion could not be established");
+    }
+    if (status != VMAFX_OK || vmafx_host_fence_signalled(host)) {
         return status;
     }
     if (timeout_ns == 0u) {

@@ -48,8 +48,8 @@ void vmaf_cuda_resource_cache_quarantine_begin(void);
 void vmaf_cuda_resource_cache_quarantine_end(void);
 
 /* Fault injection for the failure-path tests (tests only): true on the N-th
- * close of a context when VMAFX_FAULT names close_sync:N, as if that
- * synchronisation had failed. */
+ * close of a context when VMAFX_FAULT names close_sync:N; the close then
+ * reports that synchronisation as failed (-EIO) instead of running it. */
 bool vmaf_cuda_fault_close_sync(void);
 
 #endif /* VMAF_CUDA_RESOURCE_CACHE_H_ */
