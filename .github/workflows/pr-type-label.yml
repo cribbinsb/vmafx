@@ -17,7 +17,7 @@ on:
   pull_request:
     # ADR-2169: no `synchronize`. The label comes from the pull request title,
     # which a push does not change; `edited` covers a title change.
-    types: [opened, edited, reopened]
+    types: [opened, edited, reopened, ready_for_review]
 
 permissions:
   pull-requests: write
