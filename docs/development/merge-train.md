@@ -128,6 +128,14 @@ python3 scripts/dev/merge_train_guard.py queue-audit \
   entry fails, it prints one problem per line and exits `1`, and the operator removes the
   failing entry from the merge queue immediately.
 
+Approve fork workflow runs waiting in `action_required` after reviewing the exact
+head with
+`python3 scripts/dev/merge_train_guard.py approve-fork-runs <number> --reviewed-head <sha> --state-dir .claude/mergetrain`
+(add `--apply` to approve). Without `--apply`, the command prints the approval
+plan; `--apply` refuses while merge-group work waits longer than 30 minutes
+(queued `merge_group` runs or queued jobs of in-progress `merge_group` runs).
+See [CI overview](ci.md#merge-queue).
+
 ## Ownership and promotion
 
 A checked-out head branch belongs to its existing owner, even if clean. A
