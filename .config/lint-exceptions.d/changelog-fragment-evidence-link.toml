@@ -1,0 +1,2893 @@
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+
+# Declared exceptions to changelog-fragment-evidence-link. Format and rules: scripts/ci/lint_exceptions.py.
+# The hook of that name (scripts/ci/check-fragment-evidence-links.py) refuses a changelog
+# fragment whose claim links no tracked file. The fragments below were written before the hook;
+# each holds until its expiry, the next release rollover archives them
+# (scripts/release/rollover-changelog-fragments.sh), and a listed fragment that changes must
+# gain its link and leave this list in the same commit.
+
+[[exception]]
+path = "changelog.d/added/2238-obs-ready-gpu-texture-window-live.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/2318-python-wheels.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/2320-rust-crate-package-check.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/2436-api-doc-coverage.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/2437-cmake-package-config.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/2750-pr-title-gate.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/3307-mingw-cross-thread-model-probe.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/adr-body-freeze-check.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/api-option-groups-surfaces.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/community-health-docs.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/compat-abi-parity.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/credits-dmitry-popovich.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/credits-page.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/dco-commit-msg-hook.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/dco-pre-push-hook.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/dco-sign-off.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/dev-image-debug-tools.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/dev-mcp-project-clients.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/encore-compat-leg.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/ffmpeg-patches-surface-docs-hook.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/gpu-hdr-model-device-gate.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/gstreamer-element-check.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/gstreamer-property-list-test.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/gstreamer-usage-docs.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/gstreamer-vmafx-element.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/hdr-ictcp-pixels-fixture-bundle.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/install-layout-check.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/install-tables.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/lane-brief-review-clause.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/mini-retrain-pipeline.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/node-sycl-image-env-check.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/node-sycl-image.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/pq-sollevante-fixture-bundle.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/provenance-device-runtime.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/queue-fork-admission.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/rc1-tester-executed-dispatch.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/registry-teacher-field.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/rust-binding-bitexact-test.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/rust-crate-build.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/rust-sys-vendored-feature.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/score-provenance-record.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/semgrep-count-store-before-bound.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/server-hardening-1251.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/server-scoring-api-contract.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/sponsors-live.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/tidy-integrations-lane.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/tidy-rust-lane.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/toolchain-claim-probe.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/upstream-push-gate.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/vmafx-go-cgo-binding.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/vmafx-python-api-binding.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/vmafx-rust-api-binding.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/added/vmafx-status-bindings.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/2435-ffmpeg-qpfile-loopback-shared-series.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/2455-remove-infer-direct.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/2886-run-fmaf-bitexact-tests-on-windows.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/3073-coverage-shard-argfile.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/3560-python-lock-refresh.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/adm-view-dist-identity.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/adr-2167-accepted.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/agent-copyright-rule.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/agents-index-areas.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ai-data-vmaf-run-helper.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ai-tests-dedupe-helpers.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/api-generation-format-outputs.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/bandit-new-findings.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-apt-archive-cache-all-jobs.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-apt-archive-cache.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-apt-cache-build.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-apt-cache-docs.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-apt-cache-fuzz.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-apt-cache-go-ci.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-apt-cache-lint-and-format.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-apt-cache-mini-retrain.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-apt-cache-nightly.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-apt-cache-rc-licence.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-apt-cache-rust-ci.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-apt-cache-sanitizers.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-apt-cache-security-scans.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-apt-step-limit-20.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-devcontainer-timeout-headroom.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-job-limit-covers-step-caps.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-job-timeouts.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-llvm-sh-step-cap.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-mcp-tinyai-timeout-headroom.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-queue-burst-renovate-schedule.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ci-ucrt64-job-timeout.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/codeql-unused-static-false-positives.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/contributing-outside-author-copyright.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/controller-metrics-per-tenant.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/cuda-hip-adm-ssimulacra2-shared-host.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/cuda-import-in-place-measured.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/cuda-vif-shared-tap.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/dco-attribution-identity.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/dev-container-own-input-lane.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/docs-tests-git-init-helper.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/draft-claims-check.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/dx3-tidy-extra-compile-commands.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/external-bench-common-lib.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ffmpeg-fix-series-v050.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ffmpeg-fix-series-v060.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ffmpeg-patches-input-contract-test-helper.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/ffmpeg-shared-fix-series.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/flawfinder-new-gate.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/float-motion-shared-scaler.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/free-runner-disk-one-list.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/git-sentinel-failure-names.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/golusoris-v0.13.1.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/golusoris-v0.14.0.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/golusoris-v0.15.0.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/golusoris-v0.16.0.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/hard-rule-render-only-exception.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/heavy-job-link-profile.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/hip-twins-device-level0.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/hosted-runner-label-explicit.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/install-llvm-refresh-fail-closed-test.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/lefthook-upgrade-stage-guide.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/math-constants-from-math-h.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/metal-goto-free-unwind.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/metal-shared-buffer-helper.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/msvc-int-to-ptr-literal.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/msvc-zero-warnings-crt-and-declarations.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/msvc-zero-warnings-feature-sources.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/msvc-zero-warnings-tests.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/package-channels-native-pipelines.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/patreon-live.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/pelorus-interop-abi-1-5.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/pelorus-revendor-fsopen-fixture.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/pelorus-revendor-wfsopen.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/perf-check-regression-test-helper.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/placeholder-generators-one-copy.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/pr-check-body-gates.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/pr-workflow-budget.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/praetor-refresh-019b879e.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/praetor-refresh-32a35c8f.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/praetor-refresh-4ae64cb2.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/praetor-refresh-c565cba5.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/praetor-register-skills-tracked.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/pre-commit-470-hook-env-test.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/pre-migration-epic-issue-states.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/public-host-scrub.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/python-vmaf-yuv-io-dedupe.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/radar-retry-tenacity.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/rc1-tester-shared-runner.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/readme-badges-uniform.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/readme-first-screen.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/readme-support-block.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/release-intoto-provenance.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/renovate-engine-rule.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/renovate-python-ci-version-group.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/report-backend-receipt-from-library.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/river-v0.49.0.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/rust-toolchain-pin.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/scorecard-pinned-local-installs.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/scoring-defaults-follow-the-library.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/semgrep-float-identity-narrowing.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/shared-git-diagnostic-helper.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/small-pr-track-gate.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/state-upstream-reconcile-1631-1668.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/storetest-internal.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/tidy-lane-pull-retry.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/tooling-tests-timeout.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/uv-version-single-source.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/vmaf-train-cli-dedupe.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/vmaf-tune-cli-arg-helpers.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/vmafx-filter-shared-device-open.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/vmafx-go-libvmaf-collapse.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/vmafx-window-device-twins.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/windows-sycl-leg-pr-gate-and-cut-check.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/zero-warnings-tags-and-initialisers.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/changed/zero-warnings-unused-code-and-attributes.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/2339-python-install-lines.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/2477-filter-job-warning-gate.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3252-gpu-test-sources-parse.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3254-uv-version-doc-echo.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3259-cuda-cli-provenance-device.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3260-ffmpeg-readme-replay-counts.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3274-libvmaf-cuda-chroma-note.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3274-libvmaf-cuda-series-note.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3275-ffmpeg-patch-stack-crlf.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3296-sycl-device-frame-cuda-build.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3343-near-dup-spot-window.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3344-qsv-hdr-upload-pix-fmt.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3345-raw-hdr-input-color-tags.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3346-cursor-rules-agent-contract.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3350-libaom-ultrafast-cpu-used.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3356-sycl-subsample-motion.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3370-credits-upstream-mask.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3390-assertion-density-glob.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3468-verify-all-pinned-engine.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3481-rgb-math-contract-review-followup.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3481-rgb-math-contract-timing.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3559-ci-onnxruntime-nuget.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3582-aggregator-rate-limit-wait.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3611-measurement-non-success-states.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3624-landed-release-bot-self-coauthor.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3627-render-check-merge-group.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3630-bpf-binding-gosec-g101.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3755-affected-test-failure-details.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3777-shared-whitebox-archive.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/3788-co-installed-lock-pins.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/adr-allocator-open-pr-heads.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/adr-collision-guard-shallow-fetch.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/affected-tests-load-scaled-cap.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/aggregator-api-outage.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/aggregator-app-checks-outside-run-window.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/aggregator-edited-window.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/aggregator-ignores-schedule-runs.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/aggregator-same-head-queue.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/api-generator-format-test-pin.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/black-target-floor-comment.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/build-machine-cuda-host-flags.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/build-machine-nvcc-frontend.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/build-work-python-inputs.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/cambi-heatmap-shared-path.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/changelog-fragment-list-item.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ci-docker-image-job-limit.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ci-downloads-before-tests-and-sanitizer-timeouts.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ci-escalate-cancel-all-first.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ci-gate-judges-own-matrix-leg.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ci-hdr-models-pins.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ci-install-step-hardening.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ci-pyyaml-ignore-installed.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ci-scripts-lib-routing.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ci-tests-symlink-probe-skip.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ci-ucrt64-setuptools.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ci-win64-stack-check-step-timeout.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/classify-root-containerfile.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/classify-rust-toolchain-pin.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/classify-storetest-pins.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/codacy-exclude-compiled-context.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/codacy-hardware-reports-index.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/codacy-ruff-nested-configs.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/code-scanning-alerts-2026-10.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/codeql-test-float-bits-sweep.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/coverage-apt-no-recommends.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/coverage-gcov-timeout-multiplier.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/cuda-oom-test-bounded-memory-wait.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/cuda-oom-test-diagnostics.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/cuda-vif-picture-pitch.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/dco-bot-authored-commits.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/dco-prepush-pushed-release-bot.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/dev-image-cba-ninja.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/dev-mcp-entrypoint-runs-its-command.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/device-gate-no-device-probe.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/doc-ffmpeg-argv.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/docs-render-on-master-push.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/docs-site-url-vmafx-dev.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/draft-claims-identifier-tokens.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/drop-ai-copyright-lines.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/engine-read-fed-frame-fence.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/extractor-errors-through-the-log.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/fatbin-check-reads-entry-flags.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/fetch-connect-retry.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ffmpeg-refresh-keeps-first-error.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ffmpeg-series-release-fallback.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ffmpeg-stack-literal-replacements.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/fifo-helper-child-exit-code.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/fixture-caller-maintenance.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/fixture-git-no-auto-maintenance.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/float-extractors-odd-bit-depths.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/float-gpu-odd-depth-scaler.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/float-moment-odd-depth-scaler.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/fork-python-subprocess-whole-tree.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/frame-import-rgb-plan-check.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/full-features-motion-nan.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/gate-leg-jobs-api-lag.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/git-sentinel-exit-status.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/go-ci-module-fetch-retry.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/go-sum-controller-tools-v0-23.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/gpu-import-rgb-plan-check.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/harness-package-urls.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/helm-node-model-dir.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/helm-servicemonitor-scrape-targets.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/hip-watcher-contents-api.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/icx-cl-crt-residuals.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/install-hooks-env-planted-npm.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/installer-test-sigint-ignored.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/integer-adm-lowres-buffer-sizing.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/integer-vif-row-copy.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/least-squares-line-zero-slope.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/lefthook-commit-msg-direct-run.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/lefthook-commit-msg.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/licensing-fetch-retry-rate-limit.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/licensing-generated-build-headers.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/llvm-apt-runner-sources.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/lock-checker-dash-c-false-positive.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/macos-bundle-test-zimg-stub.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/macos-libcxx-extern-c-headers.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/macos-venv-link-trust.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/mcp-default-model-library-default.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/meson-testlog-credential-patterns.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/mingw-dll-unwind-export.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/mingw-host-fence-assert-null.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/mingw-trace-printf-format.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/mingw-ucrt-printf-format.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/mingw-variant-com-clash.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/mingw-vmafx-export-visibility.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/msvc-builtin-model-length-type.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/msvc-cuda-ci-no-lto.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/msvc-min-macro-fex-capacity.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/msvc-pin-contract-renovate.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/msvc-zero-warnings-residuals.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/msys2-inherit-cache-off.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/mypy-gate-counts-repeated-findings.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/node-major-engine-pin.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/node-test-dial-port-retry.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/node-test-port-race.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/nv-codec-headers-ci-pinned.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/odd-depth-twin-allow-list.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/oldorg-e2e-image-tags.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/org-move-reference-guard.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ort-devcontainer-nuget.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ort-pin-review-followup.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/perceptual-weight-pelorus-carrier.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/persist-to-file-locked-read.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/picture-convert-log-test-compile-once.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/picture-convert-log-test-static-sink.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/pr-body-hook-dependency-exempt.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/pr-gates-merge-base.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/pr-template-state-optout.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/prbody-test-hang-bound.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/precommit-scope-hook-inputs.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/process-group-signal-target-guard.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/psnr-odd-bit-depths.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/pybind-tiny-resize-nodnn.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/python-wheel-readme.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/qsv-icq-probe-fallback.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/qsv-vaapi-pixel-formats.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/rc3-retest-nvidia-smi-inventory.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/rebase-notes-fragment-edge-lines.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/release-gpu-images-build.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/render-check-hook-git-env.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/render-pr-merge-queue.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/render-pr-opener-hardening.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/render-pr-queue-node-id.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/render-pr-stale-queue.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/renovate-coupled-pins.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/renovate-helm-subchart-archives.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/renovate-node-single-source.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/renovate-skips-lock-tied-hook-pins.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/renovate-uv-pins-move-together.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/report-fps-platform-docs.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/roadmap-milestone-rows.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/rocm-image-token-per-layer.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/rocm-installer-layer-retry.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/ruff-target-python-314.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/runner-2404-fallback-fallout.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/scheduled-failure-no-failed-job.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/scheduled-render-pull-request.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/server-grpc-keepalive-grace.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/server-readyz-binary-1251.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/setup-ubuntu-sh-runs-as-root.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/sidecar-stale-socket-inode-flake.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/smoke-frames-mode.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/state-sync-stale-lock.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/stray-uv-venv.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/strict-fp-test-no-compiler-probe.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/sycl-dmabuf-import-keeps-caller-descriptor.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/sycl-import-v210-rgb.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/sycl-timing-line-follows-log-level.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/sycl-windows-math-constants.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/test-float-compare-via-float-bits.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/test-git-identity-isolation.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/test-mkdirp-toctou.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/tester-gpu-image-zimg-path.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/tests-windows-readonly-git-rmtree.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/tidy-changed-c-only-headers.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/tidy-gcc-ubuntu-archive.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/tiny-ai-cross-device-parity-fail-closed.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/tools-ffmpeg-argv-fixes.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/train-release-libraries.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/upstream-watch-stated-retry-delay.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/upstream-watcher-gh-repo.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/upstream-watcher-label-visible.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/upstream-watcher-label.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/upstream-watchers-rate-limit.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/validator-render-only-head.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/vmaf-tune-near-dup-spot-decode.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/vmafx-error-subject-length.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/winarm64-contract-test-timeouts.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/windows-fixture-hooks.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/windows-hooks-engine-prewarm.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/windows-model-json-lf.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/windows-sycl-zip-cfgmgr32-system-dll.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/windows-venv-layout.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/windows-wsopen-pmode.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/xxd-extern-generator-types.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/fixed/y4m-mixed-depth-direct-read.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/removed/3365-sycl-flagless-graph-register.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/removed/readme-codacy-badge.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/arc-runners-fork-guard.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/filelock-4-3-3-osv.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/go-1.27.3-x509.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/go-1.27.4-net-http.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/go-brotli-1.2.7.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/go-x-net-0.60.0.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/go-x-net-0.62.0.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/large-parameter-alert-1602.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/mcp-ghsa-84m7-exception.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/ort-tarball-sha256.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/osv-ignore-expiry.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/python-locks-refresh-2026-10-20.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/scorecard-v5.6.0.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/scorecard-v5.7.0.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/semgrep-outside-python-locks.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/setuptools-build-floor-84-1.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/solo-bypass-mode-dated-exception.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/solo-ruleset-zero-reviews.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/uv-0-13-4-lock-refresh.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/uv-0-13-5-lock-refresh.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31
+
+[[exception]]
+path = "changelog.d/security/uv-0-13-6-lock-refresh.md"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
+expires = 2027-01-31

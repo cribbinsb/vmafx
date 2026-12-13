@@ -17,6 +17,9 @@ FRAG_ROOT="$REPO_ROOT/changelog.d"
 CHANGELOG="$REPO_ROOT/CHANGELOG.md"
 CONFIG="$REPO_ROOT/release-please-config.json"
 MANIFEST="$REPO_ROOT/.release-please-manifest.json"
+# Exceptions to the changelog-fragment-evidence-link hook. They name only active fragments,
+# so the cut that removes every active fragment removes every entry too.
+EVIDENCE_LIST="$REPO_ROOT/.config/lint-exceptions.d/changelog-fragment-evidence-link.toml"
 CONCAT="$SCRIPT_DIR/concat-changelog-fragments.sh"
 if [[ -n "${VMAFX_REPO_ROOT:-}" ]]; then
   CONCAT="$REPO_ROOT/scripts/release/concat-changelog-fragments.sh"
@@ -348,6 +351,12 @@ mv "$tmp_config" "$CONFIG"
 printf '{\n  "version": "%s",\n  "date": "%s",\n  "source_commit": "%s",\n  "source_count": %d,\n  "rendered_sha256": "%s"\n}\n' \
   "$version" "$release_date" "$source_commit" "${#sources[@]}" "$body_sha256" >"$receipt"
 rm -f -- "${sources[@]}"
+if [[ -f "$EVIDENCE_LIST" ]]; then
+  # Keep the header comment, drop every [[exception]] entry: an entry left behind names an
+  # untracked path and fails scripts/ci/lint_exceptions.py check.
+  evidence_header="$(awk '/^\[\[exception\]\]/ { exit } { print }' "$EVIDENCE_LIST")"
+  printf '%s\n' "$evidence_header" >"$EVIDENCE_LIST"
+fi
 
 "$CONCAT" --check
 active_after=0
@@ -359,6 +368,10 @@ for section in added changed deprecated removed fixed security; do
 done
 if [[ "$active_after" -ne 0 ]]; then
   printf 'ERROR: active changelog fragments remain after rollover\n' >&2
+  exit 1
+fi
+if [[ -f "$EVIDENCE_LIST" ]] && grep -q '^\[\[exception\]\]' "$EVIDENCE_LIST"; then
+  printf 'ERROR: evidence-link exceptions remain after rollover: %s\n' "$EVIDENCE_LIST" >&2
   exit 1
 fi
 if [[ -f "$FRAG_ROOT/_pre_fragment_legacy.md" ]]; then

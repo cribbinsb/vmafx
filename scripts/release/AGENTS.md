@@ -62,7 +62,10 @@ tree clean; manifest and every generic version marker equal requested
 version; fragment rendering current; target heading absent; at least
 one active source exists; any remaining `release-as` matches requested
 version. After cut: active fragments and `_pre_fragment_legacy.md`
-removed, one-time `release-please` fields retired; exact rendered
+removed, every entry of
+`.config/lint-exceptions.d/changelog-fragment-evidence-link.toml`
+dropped (header kept; test T20), one-time `release-please` fields
+retired; exact rendered
 content remains in versioned CHANGELOG section, source history remains
 in Git.
 

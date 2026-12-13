@@ -467,5 +467,40 @@ else
   check 'archived rollover failure leaves tree and fragments unchanged' fail
 fi
 
+# T20: The evidence-link exception list names only active fragments. The cut
+# removes every active fragment, so it removes every entry and keeps the header;
+# an entry left behind would name an untracked path and fail
+# scripts/ci/lint_exceptions.py check (decision vmafx-fragment-evidence-link-gate-20261209).
+listed="$scratch/evidence-list"
+fixture "$listed"
+mkdir -p "$listed/.config/lint-exceptions.d"
+list_file="$listed/.config/lint-exceptions.d/changelog-fragment-evidence-link.toml"
+printf '%s\n' \
+  '# Declared exceptions to changelog-fragment-evidence-link.' \
+  '# Header line two.' \
+  '' \
+  '[[exception]]' \
+  'path = "changelog.d/added/add.md"' \
+  'category = "A"' \
+  'entered = 2026-08-01' \
+  'reason = "Category A, interval to the stated expiry: legacy"' \
+  'expires = 2026-09-30' \
+  '' \
+  '[[exception]]' \
+  'path = "changelog.d/fixed/fix.md"' \
+  'category = "A"' \
+  'entered = 2026-08-01' \
+  'reason = "Category A, interval to the stated expiry: legacy"' \
+  'expires = 2026-09-30' >"$list_file"
+list_ok=fail
+if VMAFX_REPO_ROOT="$listed" "$listed/scripts/release/rollover-changelog-fragments.sh" \
+  --version 3.2.1 --date 2026-08-31 >/dev/null 2>&1 &&
+  ! grep -q '^\[\[exception\]\]' "$list_file" &&
+  ! grep -q 'changelog\.d/' "$list_file" &&
+  [[ "$(cat "$list_file")" == "$(printf '%s\n' '# Declared exceptions to changelog-fragment-evidence-link.' '# Header line two.')" ]]; then
+  list_ok=pass
+fi
+check 'rollover empties the evidence-link exception list and keeps its header' "$list_ok"
+
 printf '\n=== Results: %d passed, %d failed ===\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]

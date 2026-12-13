@@ -1048,7 +1048,8 @@ the final manifest and version-marker updates.
     ```bash
     scripts/release/rollover-changelog-fragments.sh \
       --version 0.1.0 --date YYYY-MM-DD
-    git add CHANGELOG.md changelog.d release-please-config.json docs/changelog-archive
+    git add CHANGELOG.md changelog.d release-please-config.json docs/changelog-archive \
+      .config/lint-exceptions.d/changelog-fragment-evidence-link.toml
     git commit -m 'chore(release): cut 0.1.0 changelog'
     ```
 
@@ -1064,7 +1065,11 @@ The rollover requires:
 
 It then removes the consumed fragments and legacy source, leaving their
 exact content in the versioned changelog section and a SHA-256 receipt
-under `changelog.d/releases/`. The removals are recoverable from Git
+under `changelog.d/releases/`. It also drops every entry of
+`.config/lint-exceptions.d/changelog-fragment-evidence-link.toml` and keeps
+its header: the entries name the fragments it removed, and an entry naming
+an untracked path fails `scripts/ci/lint_exceptions.py check`. The cut
+commit stages that file too (step 3 above). The removals are recoverable from Git
 history. A second identical invocation is a no-op.
 
 A long body goes to `docs/changelog-archive/X.Y.Z.md` (see `--archive-over`).

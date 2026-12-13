@@ -256,6 +256,16 @@ repos:
         language: pygrep
         files: '^changelog\.d/.*\.md$'
 
+      # A fragment's claim reaches readers through the rendered CHANGELOG.md, so it links
+      # the tracked file or test that shows it (reviews of #3705, #3763, #3792; #3800).
+      # Fragments written before the hook are listed, dated, in
+      # .config/lint-exceptions.d/changelog-fragment-evidence-link.toml.
+      - id: changelog-fragment-evidence-link
+        name: Changelog fragments link their claims to tracked evidence
+        entry: python3 -B scripts/ci/check-fragment-evidence-links.py
+        language: system
+        files: '^changelog\.d/(added|changed|deprecated|fixed|removed|security)/[^/]+\.md$'
+
       - id: rc1-tester-report-tests
         name: RC1 tester report unit regressions
         entry: python -m pytest -q tools/rc1-tester/tests

@@ -36,7 +36,18 @@ and [ADR-0913](../docs/adr/0913-changelog-renderer-splice-contract.md).
    filename is sorted lexicographically inside the section, so a task-id
    prefix (e.g. `T7-39-changelog-fragments.md`) gives implicit ordering.
 3. Write a Markdown bullet (or a small block of bullets) — same shape as
-   what you would have pasted into `CHANGELOG.md`.
+   what you would have pasted into `CHANGELOG.md`. Link the claim to the
+   tracked file or test that shows it, with a path relative to the
+   repository root (the render places the text in the root
+   `CHANGELOG.md`), for example
+   ``[`check-old-org-refs.py`](scripts/ci/check-old-org-refs.py)``. The
+   pre-commit hook `changelog-fragment-evidence-link`
+   ([`check-fragment-evidence-links.py`](../scripts/ci/check-fragment-evidence-links.py))
+   refuses a fragment without such a link. Fragments written before the
+   hook are listed in
+   [`changelog-fragment-evidence-link.toml`](../.config/lint-exceptions.d/changelog-fragment-evidence-link.toml)
+   until the next release cut archives them; editing one means adding its
+   link and removing its entry in the same commit.
 4. Do not edit `CHANGELOG.md`: a pull request carries the fragment only
    (`scripts/ci/deliverables-check.sh` refuses one that edits it). The
    render is written when pull requests land (`make docs-render`; the
