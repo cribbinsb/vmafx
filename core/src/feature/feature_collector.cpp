@@ -738,8 +738,6 @@ struct timespec wall_clock_now()
     struct timespec ts;
     ts.tv_sec = static_cast<time_t>(s.count());
     ts.tv_nsec = static_cast<long>(ns.count());
-    if (ts.tv_sec == 0 && ts.tv_nsec == 0)
-        ts.tv_nsec = 1;
     return ts;
 }
 
@@ -759,10 +757,11 @@ int vmaf_feature_collector_append(VmafFeatureCollector *feature_collector, const
         return -ENODEV;
     }
 
-    if (!feature_collector->timer.begin)
+    if (!feature_collector->timer.started) {
         feature_collector->timer.begin = clock();
-    if (!feature_collector->wall_timer.begin.tv_sec && !feature_collector->wall_timer.begin.tv_nsec)
         feature_collector->wall_timer.begin = wall_clock_now();
+        feature_collector->timer.started = true;
+    }
 
     FeatureVector *feature_vector = nullptr;
     int err = feature_collector_ensure_vector(feature_collector, feature_name, &feature_vector);

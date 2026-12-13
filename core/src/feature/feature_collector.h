@@ -96,6 +96,8 @@ typedef struct VmafFeatureCollector {
     unsigned cnt, capacity;
     struct {
         clock_t begin, end;
+        /* begin and wall_timer.begin are stamped; 0 is a valid clock() value. */
+        bool started;
     } timer;
     struct {
         struct timespec begin, end;
