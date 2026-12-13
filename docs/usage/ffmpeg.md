@@ -81,6 +81,11 @@ done < /path/to/vmaf/ffmpeg-patches/series.txt
 make -j4
 ```
 
+The four patches only touch hunk context that FFmpeg `n9.0.2` and `n9.1` share, so the
+same files apply to an `n9.1` checkout once the shared fix series has an `n9.1` release.
+Until then `n9.0.2` is the supported base; `scripts/ci/ffmpeg_patch_stack.py --check`
+replays the shared series and these four patches on it.
+
 See [FFmpeg patch automation](../development/ffmpeg-patch-automation.md) for
 how the series tracks the stable release. The patch series was redesigned and renumbered
 from `0001` in issue #2435 (ADR-2166 superseding ADR-0860). All fork builds configure

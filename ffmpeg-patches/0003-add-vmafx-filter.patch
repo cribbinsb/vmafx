@@ -24,7 +24,7 @@ the same scoring path, recommends a CRF for the next pass. Built with
  create mode 100644 libavfilter/vf_vmafx_options.h
 
 diff --git a/configure b/configure
-index 0ebe83a5ae70d894b284b8715cc9862870e2c909..3a481a826ac33f9f68ecd5f1ef3b82244a290e51 100755
+index 0ebe83a5ae70d894b284b8715cc9862870e2c909..a67da2dc13da8262b4b2896eff2d58e0c81557f1 100755
 --- a/configure
 +++ b/configure
 @@ -294,6 +294,7 @@ External library support:
@@ -52,14 +52,14 @@ index 0ebe83a5ae70d894b284b8715cc9862870e2c909..3a481a826ac33f9f68ecd5f1ef3b8224
  zmq_filter_deps="libzmq"
  zoompan_filter_deps="swscale"
  zscale_filter_deps="libzimg const_nan"
-@@ -7463,6 +7467,7 @@ enabled libv4l2           && require_pkg_config libv4l2 libv4l2 libv4l2.h v4l2_i
- enabled libvidstab        && require_pkg_config libvidstab "vidstab >= 0.98" vid.stab/libvidstab.h vsMotionDetectInit
- enabled libvmaf           && require_pkg_config libvmaf "libvmaf >= 2.0.0" libvmaf.h vmaf_init
- enabled libvmaf           && check_pkg_config libvmaf_cuda "libvmaf >= 2.0.0" libvmaf_cuda.h vmaf_cuda_state_init
-+enabled libvmafx          && require_pkg_config libvmafx "libvmafx >= 1.0.0" vmafx/vmafx.h vmafx_context_create
- enabled libvo_amrwbenc    && { check_pkg_config libvo_amrwbenc vo-amrwbenc vo-amrwbenc/enc_if.h E_IF_init ||
+@@ -7467,6 +7471,7 @@ enabled libvo_amrwbenc    && { check_pkg_config libvo_amrwbenc vo-amrwbenc vo-am
                                 require libvo_amrwbenc vo-amrwbenc/enc_if.h E_IF_init -lvo-amrwbenc; }
  enabled libvorbis         && require_pkg_config libvorbis vorbis vorbis/codec.h vorbis_info_init &&
+                              require_pkg_config libvorbisenc vorbisenc vorbis/vorbisenc.h vorbis_encode_init
++enabled libvmafx          && require_pkg_config libvmafx "libvmafx >= 1.0.0" vmafx/vmafx.h vmafx_context_create
+ 
+ enabled whisper           && require_pkg_config whisper "whisper >= 1.7.5" whisper.h whisper_init_from_file_with_params
+ 
 diff --git a/doc/filters.texi b/doc/filters.texi
 index 9ebe763b81e117e042d557ce723a8a2e837eb9b6..18a2bac9dc8268b709d75ad28a0e1e28f85f5403 100644
 --- a/doc/filters.texi
@@ -223,18 +223,18 @@ index 9ebe763b81e117e042d557ce723a8a2e837eb9b6..18a2bac9dc8268b709d75ad28a0e1e28
  
  Scale (resize) and convert colorspace, transfer characteristics or color primaries for the input video, using AMD Advanced Media Framework library for hardware acceleration.
 diff --git a/libavfilter/Makefile b/libavfilter/Makefile
-index 1903562118e9dbd966aa03e81c0e11609ec89aa0..2a2cabc493c654213b6113a32de5914e8179853a 100644
+index 1903562118e9dbd966aa03e81c0e11609ec89aa0..d87174e48e96920407e03d1ce2a8779a72d2d752 100644
 --- a/libavfilter/Makefile
 +++ b/libavfilter/Makefile
-@@ -583,6 +583,8 @@ OBJS-$(CONFIG_VIDSTABTRANSFORM_FILTER)       += vidstabutils.o vf_vidstabtransfo
+@@ -582,6 +582,8 @@ OBJS-$(CONFIG_VIDSTABDETECT_FILTER)          += vidstabutils.o vf_vidstabdetect.
+ OBJS-$(CONFIG_VIDSTABTRANSFORM_FILTER)       += vidstabutils.o vf_vidstabtransform.o
  OBJS-$(CONFIG_VIF_FILTER)                    += vf_vif.o framesync.o
  OBJS-$(CONFIG_VIGNETTE_FILTER)               += vf_vignette.o
- OBJS-$(CONFIG_VMAFMOTION_FILTER)             += vf_vmafmotion.o framesync.o
 +OBJS-$(CONFIG_VMAFX_FILTER)                  += vf_vmafx.o framesync.o
 +OBJS-$(CONFIG_VMAFX_TUNE_FILTER)             += vf_vmafx.o framesync.o
+ OBJS-$(CONFIG_VMAFMOTION_FILTER)             += vf_vmafmotion.o framesync.o
  OBJS-$(CONFIG_VPP_AMF_FILTER)                += vf_vpp_amf.o scale_eval.o vf_amf_common.o
  OBJS-$(CONFIG_FRC_AMF_FILTER)                += vf_frc_amf.o vf_amf_common.o
- OBJS-$(CONFIG_VPP_QSV_FILTER)                += vf_vpp_qsv.o
 diff --git a/libavfilter/allfilters.c b/libavfilter/allfilters.c
 index 5ecf9a8698318dd84d5d3723df2053a2c9f20304..b923bf9ec16ee0818b64509ca8af9f189ff3f447 100644
 --- a/libavfilter/allfilters.c

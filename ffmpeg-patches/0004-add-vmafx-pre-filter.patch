@@ -17,7 +17,7 @@ frame naming the plane instead of copying the plane through. Built with
  create mode 100644 libavfilter/vf_vmafx_pre.c
 
 diff --git a/configure b/configure
-index 3a481a826ac33f9f68ecd5f1ef3b82244a290e51..f72af2da0a2e91749d1986bf6e507e91d2cd34bb 100755
+index a67da2dc13da8262b4b2896eff2d58e0c81557f1..ac4912cbac1577cc7356b09c238e5ac228a220f8 100755
 --- a/configure
 +++ b/configure
 @@ -4306,6 +4306,7 @@ libvmaf_filter_deps="libvmaf"
@@ -66,17 +66,17 @@ index 18a2bac9dc8268b709d75ad28a0e1e28f85f5403..a0d49bdebf8fe53bc83973930fceb7d4
  
  Score a pass with the VMAFx library and recommend a CRF for the next one.
 diff --git a/libavfilter/Makefile b/libavfilter/Makefile
-index 2a2cabc493c654213b6113a32de5914e8179853a..3ce59c5b90af2fe498b6739c82a63f53407d2169 100644
+index d87174e48e96920407e03d1ce2a8779a72d2d752..6be155b9a1d0ac1efac84a7814bb4d48faa34fbf 100644
 --- a/libavfilter/Makefile
 +++ b/libavfilter/Makefile
-@@ -585,6 +585,7 @@ OBJS-$(CONFIG_VIGNETTE_FILTER)               += vf_vignette.o
- OBJS-$(CONFIG_VMAFMOTION_FILTER)             += vf_vmafmotion.o framesync.o
+@@ -584,6 +584,7 @@ OBJS-$(CONFIG_VIF_FILTER)                    += vf_vif.o framesync.o
+ OBJS-$(CONFIG_VIGNETTE_FILTER)               += vf_vignette.o
  OBJS-$(CONFIG_VMAFX_FILTER)                  += vf_vmafx.o framesync.o
  OBJS-$(CONFIG_VMAFX_TUNE_FILTER)             += vf_vmafx.o framesync.o
 +OBJS-$(CONFIG_VMAFX_PRE_FILTER)              += vf_vmafx_pre.o
+ OBJS-$(CONFIG_VMAFMOTION_FILTER)             += vf_vmafmotion.o framesync.o
  OBJS-$(CONFIG_VPP_AMF_FILTER)                += vf_vpp_amf.o scale_eval.o vf_amf_common.o
  OBJS-$(CONFIG_FRC_AMF_FILTER)                += vf_frc_amf.o vf_amf_common.o
- OBJS-$(CONFIG_VPP_QSV_FILTER)                += vf_vpp_qsv.o
 diff --git a/libavfilter/allfilters.c b/libavfilter/allfilters.c
 index b923bf9ec16ee0818b64509ca8af9f189ff3f447..b2e195db584eecbd536a74c9f37159c40fb6546d 100644
 --- a/libavfilter/allfilters.c
