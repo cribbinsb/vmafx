@@ -522,7 +522,8 @@ jobs:
             python3-gi gir1.2-gstreamer-1.0
           # The decimal-comma tests pass trivially when the locale is absent.
           sudo locale-gen de_DE.UTF-8
-          locale -a | grep -qix 'de_DE.utf8'
+          locales=$(locale -a)
+          grep -qix 'de_DE.utf8' <<<"$locales"
       - name: Fetch the test pairs
         if: steps.impact.outputs.gstreamer_element == 'true'
         uses: ./.github/actions/netflix-fixtures

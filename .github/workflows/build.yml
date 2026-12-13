@@ -425,7 +425,7 @@ jobs:
           headers="$(cygpath -u "$RUNNER_TEMP")/nv-codec-headers"
           bash scripts/ci/fetch-nv-codec-headers.sh "$headers"
           mkdir -p nvcodec-prefix/include
-          cp -r "$headers/include/ffnvcodec" nvcodec-prefix/include/
+          cp -R "$headers/include/ffnvcodec" nvcodec-prefix/include/
           echo "INCLUDE=$(cygpath -w "$PWD/nvcodec-prefix/include");${INCLUDE-}" >> "$GITHUB_ENV"
 
       - name: Disable ccache wrap (Windows)

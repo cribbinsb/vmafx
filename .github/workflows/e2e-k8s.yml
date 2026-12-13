@@ -107,7 +107,7 @@ jobs:
         run: |
           if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
-          elif echo "$PR_LABELS" | grep -q '"run-e2e-k8s"'; then
+          elif grep -q '"run-e2e-k8s"' <<<"$PR_LABELS"; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           else
             echo "should_run=false" >> "$GITHUB_OUTPUT"

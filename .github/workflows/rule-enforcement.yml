@@ -1104,10 +1104,10 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == pull_request ]] && ! git diff --name-only "$BASE_SHA" HEAD -- \
+          if [[ "$EVENT_NAME" == pull_request ]] && ! grep -q . <<<"$(git diff --name-only "$BASE_SHA" HEAD -- \
               packaging scripts/release/distribution.py \
               scripts/release/lint-distribution-recipes.sh \
-              tools/rc1-tester/image/licensing.json REUSE.toml | grep -q .; then
+              tools/rc1-tester/image/licensing.json REUSE.toml)"; then
             echo "skipped: no change to the distribution manifest, its generator or its inputs;"
             echo "the manifest check above covers this pull request."
             exit 0

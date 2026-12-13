@@ -88,12 +88,13 @@ jobs:
         # The container passes through one render node; anything else here
         # means the compose device list drifted (scripts/ci/AGENTS.md).
         run: |
-          sycl-ls
-          if sycl-ls | grep -Eiq 'nvidia|amd radeon|gfx[0-9]'; then
+          devices=$(sycl-ls)
+          printf '%s\n' "$devices"
+          if grep -Eiq 'nvidia|amd radeon|gfx[0-9]' <<<"$devices"; then
             echo "::error::a non-Intel GPU is visible inside the runner container"
             exit 1
           fi
-          sycl-ls | grep -Eq 'level_zero:gpu.*Arc'
+          grep -Eq 'level_zero:gpu.*Arc' <<<"$devices"
       - name: Build SYCL (float enabled)
         env:
           CC: icx

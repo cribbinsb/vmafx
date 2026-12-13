@@ -103,8 +103,8 @@ jobs:
 
           # A `!` before the colon, or a BREAKING CHANGE footer, is the
           # Conventional-Commit breaking marker. It gets its own section.
-          if printf '%s' "$PR_TITLE" | grep -qE '^[a-z]+(\([^)]*\))?!:' \
-             || printf '%s' "$PR_BODY" | grep -qE '^BREAKING[ -]CHANGE:'; then
+          if grep -qE '^[a-z]+(\([^)]*\))?!:' <<<"$PR_TITLE" \
+             || grep -qE '^BREAKING[ -]CHANGE:' <<<"$PR_BODY"; then
             gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label "breaking-change"
             echo "Applied breaking-change."
           fi
