@@ -147,7 +147,14 @@ When `PRE_COMMIT_FROM_REF` and `PRE_COMMIT_TO_REF` are set (`pre-commit run
 `git diff --name-only --diff-filter=ACMR FROM...TO` and reads blobs from
 `PRE_COMMIT_TO_REF`; otherwise it diffs the staged index
 (`git diff --cached --name-only --diff-filter=ACMR`) and reads the working
-tree. When the change set is empty — such as a whole-tree `--all-files` run on
+tree. During a merge (`MERGE_HEAD` present) it keeps only the staged paths that
+also differ from every merged head, the resolution set `pre-commit` itself
+selects, so a resolution that edits an `AGENTS.d` page is not checked against
+everything the other side brought in. With a ref range (a push, or a pull-request
+run) it keeps only the paths that also differ from the default branch
+(`refs/remotes/origin/HEAD`, else `refs/remotes/origin/master`), so a push whose new
+commits merge `master` is not charged with what `master` brought; without either
+ref the whole range counts. When the change set is empty — such as a whole-tree `--all-files` run on
 a `master` push or merge group (`scripts/ci/precommit_scope.py`) — it prints
 one line noting that there was no diff to compare and that pull-request runs
 cover co-changed tests, and exits `0`. Findings exit `1`; Git failures,

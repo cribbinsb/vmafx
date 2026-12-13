@@ -16,6 +16,13 @@ Change selection:
   from ``PRE_COMMIT_TO_REF``.
 - Otherwise read ``git diff --cached --name-only --diff-filter=ACMR`` and
   inspect the working tree.
+- During a merge (``MERGE_HEAD`` present), keep only the staged paths that also
+  differ from every merged head: the resolution set ``pre-commit`` itself
+  selects. The other side's changes were checked where they were committed.
+- With a ref range, keep only the paths that also differ from the default
+  branch (``refs/remotes/origin/HEAD``, else ``refs/remotes/origin/master``),
+  so a push whose new commits merge ``master`` is not charged with what
+  ``master`` brought. Without either ref the whole range counts.
 - When the change set is empty (such as ``pre-commit run --all-files`` on a
   ``master`` push or merge group), print a one-line note and exit 0.
 
@@ -65,6 +72,18 @@ MIN_PAGE_PARTS = 2
 BATCH_HEADER_FIELDS = 3
 
 GLOB_CHARS = frozenset("*?[")
+COMMIT_SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+MAX_MERGE_HEAD_BYTES = 65 * 64
+STAGED_DIFF_ARGS = (
+    "diff",
+    "-z",
+    "--no-color",
+    "--no-ext-diff",
+    "--cached",
+    "--name-only",
+    "--diff-filter=ACMR",
+)
+DEFAULT_BRANCH_REFS = ("refs/remotes/origin/HEAD", "refs/remotes/origin/master")
 REGULAR_MODES = frozenset({"100644", "100755"})
 TEST_BASENAME_PATTERNS = ("test_*.py", "test-*.sh", "*_test.go")
 EMPTY_DIFF_MESSAGE = (
@@ -182,31 +201,83 @@ def _split_nul_records(output: str, limit: int, bound_name: str) -> tuple[str, .
     return tuple(item for item in items[:limit] if item)
 
 
-def changed_files(root: Path, ref_range: tuple[str, str] | None) -> tuple[str, ...]:
-    """Return repository-relative ``ACMR`` changed paths from refs or the staged index."""
-    if ref_range is not None:
-        from_ref, to_ref = ref_range
-        args: tuple[str, ...] = (
-            "diff",
-            "-z",
-            "--no-color",
-            "--no-ext-diff",
-            "--name-only",
-            "--diff-filter=ACMR",
-            "--end-of-options",
-            f"{from_ref}...{to_ref}",
-        )
-    else:
-        args = (
-            "diff",
-            "-z",
-            "--no-color",
-            "--no-ext-diff",
-            "--cached",
-            "--name-only",
-            "--diff-filter=ACMR",
-        )
+def merge_heads(root: Path) -> tuple[str, ...]:
+    """Return the commits ``MERGE_HEAD`` names in ``root``, or ``()`` outside a merge."""
+    git_path = Path(_run_git_text(root, ("rev-parse", "--git-path", "MERGE_HEAD")).strip())
+    merge_head = git_path if git_path.is_absolute() else root / git_path
+    try:
+        with merge_head.open("rb") as handle:
+            raw = handle.read(MAX_MERGE_HEAD_BYTES + 1)
+    except FileNotFoundError:
+        return ()
+    except OSError as exc:
+        raise CochangeError(f"MERGE_HEAD: {exc}") from exc
+    if len(raw) > MAX_MERGE_HEAD_BYTES:
+        raise CochangeError(f"MERGE_HEAD exceeds MAX_MERGE_HEAD_BYTES ({MAX_MERGE_HEAD_BYTES})")
+    heads = tuple(raw.decode("ascii", "replace").split())
+    if not heads or not all(COMMIT_SHA_RE.fullmatch(head) for head in heads):
+        raise CochangeError(f"MERGE_HEAD names no commit: {merge_head}")
+    return heads
+
+
+def _staged_files(root: Path, against: str | None = None) -> tuple[str, ...]:
+    """Return staged ``ACMR`` paths that differ from ``HEAD``, or from ``against`` when given."""
+    args = STAGED_DIFF_ARGS if against is None else (*STAGED_DIFF_ARGS, "--end-of-options", against)
     return _split_nul_records(_run_git_text(root, args), MAX_CHANGED_FILES, "MAX_CHANGED_FILES")
+
+
+def _range_files(root: Path, span: str) -> tuple[str, ...]:
+    """Return ``ACMR`` paths of ``git diff`` over the three-dot revision ``span``."""
+    args = (
+        "diff",
+        "-z",
+        "--no-color",
+        "--no-ext-diff",
+        "--name-only",
+        "--diff-filter=ACMR",
+        "--end-of-options",
+        span,
+    )
+    return _split_nul_records(_run_git_text(root, args), MAX_CHANGED_FILES, "MAX_CHANGED_FILES")
+
+
+def default_branch_commit(root: Path) -> str | None:
+    """Return the commit of the first ``DEFAULT_BRANCH_REFS`` entry present, or ``None``."""
+    listing = _run_git_text(
+        root, ("for-each-ref", "--format=%(refname) %(objectname)", *DEFAULT_BRANCH_REFS)
+    )
+    found: dict[str, str] = {}
+    for line in itertools.islice(listing.splitlines(), MAX_PAGES):
+        name, _, sha = line.partition(" ")
+        found[name] = sha
+    for ref in DEFAULT_BRANCH_REFS:
+        sha = found.get(ref, "")
+        if COMMIT_SHA_RE.fullmatch(sha):
+            return sha
+    return None
+
+
+def changed_files(root: Path, ref_range: tuple[str, str] | None) -> tuple[str, ...]:
+    """Return repository-relative ``ACMR`` changed paths from refs or the staged index.
+
+    During a merge only the resolution set counts: a staged path stays when it
+    also differs from every merged head, as ``pre-commit`` selects files there.
+    A ref range keeps only paths that also differ from the default branch, so
+    the changes a merged ``master`` brought into the range do not count.
+    """
+    if ref_range is None:
+        changed = _staged_files(root)
+        for head in merge_heads(root):
+            theirs = frozenset(_staged_files(root, head))
+            changed = tuple(path for path in changed if path in theirs)
+        return changed
+    from_ref, to_ref = ref_range
+    changed = _range_files(root, f"{from_ref}...{to_ref}")
+    default = default_branch_commit(root)
+    if default is None:
+        return changed
+    own = frozenset(_range_files(root, f"{default}...{to_ref}"))
+    return tuple(path for path in changed if path in own)
 
 
 def is_explicit_path(pattern: str) -> bool:

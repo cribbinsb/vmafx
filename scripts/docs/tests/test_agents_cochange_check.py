@@ -315,5 +315,120 @@ class BoundaryCochangeTests(CochangeRepoFixture):
         self.assertIn("front-matter", err)
 
 
+class MergeCochangeTests(CochangeRepoFixture):
+    """Merge commits: only the resolution set is checked, as ``pre-commit`` selects it."""
+
+    def start_merge_bringing_a_violation(self) -> None:
+        """Merge a ``master`` side that adds an uncovered test naming a changed governed path."""
+        self.write_file(GATE_SCRIPT, "print('master side')\n")
+        self.write_file("scripts/ci/tests/test_gate_cli.py", f'TARGET = "{GATE_SCRIPT}"\n')
+        self.git("add", "--", GATE_SCRIPT, "scripts/ci/tests/test_gate_cli.py")
+        self.commit("master side")
+        self.git("checkout", "--quiet", "-b", "feature", self.base_sha)
+        self.write_file("README.md", "feature side\n")
+        self.git("add", "--", "README.md")
+        self.commit("feature side")
+        self.git(*COMMIT_FLAGS, "merge", "--quiet", "--no-commit", "--no-ff", "master")
+
+    def test_merge_resolution_edit_skips_the_other_side_changes(self) -> None:
+        """A page edited in the resolution is not checked against what ``master`` brought."""
+        self.start_merge_bringing_a_violation()
+        self.write_file(TOPIC_PAGE, make_page((GATE_SCRIPT, WORKFLOW), "Merged contract."))
+        self.git("add", "--", TOPIC_PAGE)
+        status, out, err = self.run_check()
+        self.assertEqual(status, 0, err)
+        self.assertEqual((out, err), ("", ""))
+
+    def test_merge_resolution_editing_a_test_skips_the_other_side_changes(self) -> None:
+        """A test edited in the resolution runs the hook without charging it ``master``'s test."""
+        self.start_merge_bringing_a_violation()
+        self.write_file("scripts/ci/tests/test_unrelated.py", 'NAME = "unrelated"\n')
+        self.git("add", "--", "scripts/ci/tests/test_unrelated.py")
+        status, out, err = self.run_check()
+        self.assertEqual(status, 0, err)
+        self.assertEqual((out, err), ("", ""))
+
+    def test_merge_resolution_adding_an_uncovered_test_still_fails(self) -> None:
+        """A test the resolution itself adds is checked; the other side's test is not."""
+        self.start_merge_bringing_a_violation()
+        self.write_file(WORKFLOW, "name: Security Scans (merged)\n")
+        self.write_file("scripts/ci/tests/test_gate_merge.py", f'TARGET = "{WORKFLOW}"\n')
+        self.git("add", "--", WORKFLOW, "scripts/ci/tests/test_gate_merge.py")
+        status, _, err = self.run_check()
+        self.assertEqual(status, 1, err)
+        self.assertIn("scripts/ci/tests/test_gate_merge.py", err)
+        self.assertNotIn("scripts/ci/tests/test_gate_cli.py", err)
+
+    def test_merge_without_resolution_edits_is_an_empty_change(self) -> None:
+        """A clean merge with nothing of its own prints the empty-diff note and exits 0."""
+        self.start_merge_bringing_a_violation()
+        status, out, err = self.run_check()
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out.strip(), cochange.EMPTY_DIFF_MESSAGE)
+
+    def test_merge_head_naming_no_commit_fails_closed(self) -> None:
+        """A ``MERGE_HEAD`` that holds no commit id exits 2 instead of guessing a scope."""
+        self.write_file(GATE_SCRIPT, "print('changed')\n")
+        self.git("add", "--", GATE_SCRIPT)
+        (self.root / ".git" / "MERGE_HEAD").write_text("not-a-commit\n", encoding="utf-8")
+        status, _, err = self.run_check()
+        self.assertEqual(status, 2)
+        self.assertIn("MERGE_HEAD", err)
+
+
+class PushRangeCochangeTests(CochangeRepoFixture):
+    """Push ranges: what a merged ``master`` brought is checked on ``master``, not in the push."""
+
+    def push_over_a_master_merge(self) -> tuple[str, str, str]:
+        """Return ``(remote head, master, merge)`` for a feature that merged a violating master."""
+        self.write_file(GATE_SCRIPT, "print('master side')\n")
+        self.write_file("scripts/ci/tests/test_gate_cli.py", f'TARGET = "{GATE_SCRIPT}"\n')
+        self.git("add", "--", GATE_SCRIPT, "scripts/ci/tests/test_gate_cli.py")
+        master_sha = self.commit("master side")
+        self.git("checkout", "--quiet", "-b", "feature", self.base_sha)
+        self.write_file("README.md", "feature side\n")
+        self.git("add", "--", "README.md")
+        remote_head = self.commit("feature side")
+        self.git(*COMMIT_FLAGS, "merge", "--quiet", "--no-edit", "master")
+        return remote_head, master_sha, self.git("rev-parse", "HEAD")
+
+    def test_push_range_skips_what_the_master_merge_brought(self) -> None:
+        """A push of a clean ``master`` merge has nothing of its own to check."""
+        remote_head, master_sha, merge_sha = self.push_over_a_master_merge()
+        self.git("update-ref", "refs/remotes/origin/master", master_sha)
+        status, out, err = self.run_check(from_ref=remote_head, to_ref=merge_sha)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out.strip(), cochange.EMPTY_DIFF_MESSAGE)
+
+    def test_push_range_own_commit_after_the_merge_still_fails(self) -> None:
+        """A violation the branch adds after the merge is reported; master's test is not."""
+        remote_head, master_sha, _ = self.push_over_a_master_merge()
+        self.git("update-ref", "refs/remotes/origin/master", master_sha)
+        self.write_file(WORKFLOW, "name: Security Scans (feature)\n")
+        self.write_file("scripts/ci/tests/test_gate_push.py", f'TARGET = "{WORKFLOW}"\n')
+        self.git("add", "--", WORKFLOW, "scripts/ci/tests/test_gate_push.py")
+        head_sha = self.commit("feature workflow test")
+        status, _, err = self.run_check(from_ref=remote_head, to_ref=head_sha)
+        self.assertEqual(status, 1, err)
+        self.assertIn("scripts/ci/tests/test_gate_push.py", err)
+        self.assertNotIn("scripts/ci/tests/test_gate_cli.py", err)
+
+    def test_push_range_prefers_origin_head_over_a_stale_master_ref(self) -> None:
+        """``origin/HEAD`` names the default branch even when ``origin/master`` lags behind."""
+        remote_head, master_sha, merge_sha = self.push_over_a_master_merge()
+        self.git("update-ref", "refs/remotes/origin/master", self.base_sha)
+        self.git("update-ref", "refs/remotes/origin/HEAD", master_sha)
+        status, out, err = self.run_check(from_ref=remote_head, to_ref=merge_sha)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out.strip(), cochange.EMPTY_DIFF_MESSAGE)
+
+    def test_push_range_without_a_default_branch_ref_checks_the_whole_range(self) -> None:
+        """With no ``origin`` default-branch ref the whole range counts, as before."""
+        remote_head, _, merge_sha = self.push_over_a_master_merge()
+        status, _, err = self.run_check(from_ref=remote_head, to_ref=merge_sha)
+        self.assertEqual(status, 1, err)
+        self.assertIn("scripts/ci/tests/test_gate_cli.py", err)
+
+
 if __name__ == "__main__":
     unittest.main()

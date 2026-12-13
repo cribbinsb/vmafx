@@ -950,7 +950,12 @@ When `PRE_COMMIT_FROM_REF` and `PRE_COMMIT_TO_REF` are exported (`--from-ref` /
 `--to-ref` pull-request runs and `pre-push`), the script reads
 `git diff --name-only --diff-filter=ACMR FROM...TO` and inspects blobs at
 `PRE_COMMIT_TO_REF`; otherwise it inspects staged `ACMR` paths from
-`git diff --cached`. On an empty change set (such as `pre-commit run
+`git diff --cached`. During a merge it keeps only the staged paths that also
+differ from every `MERGE_HEAD` commit (the resolution set `pre-commit` selects).
+A ref range keeps only the paths that also differ from the default branch
+(`origin/HEAD`, else `origin/master`), so a pushed `master` merge does not count
+what `master` brought.
+On an empty change set (such as `pre-commit run
 --all-files` on `master` pushes and merge groups), it prints a one-line note
 that pull-request runs cover co-changed tests and exits `0`. Git failures,
 malformed front matter, and inputs exceeding `MAX_PAGES`, `MAX_PAGE_ENTRIES`,
