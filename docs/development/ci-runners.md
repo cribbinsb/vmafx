@@ -212,6 +212,15 @@ python3 scripts/ci/check_gitea_artifact_steps.py --write
 which adds the guard and the twin in place. Renovate keeps the v3 pins below
 v4 (`renovate.json`, ADR-3368).
 
+The same check refuses any `download-artifact` step whose `name` or `pattern`
+input reads `github.run_attempt` (`test_check_gitea_artifact_steps.py`): a
+re-run of failed jobs increments `github.run_attempt` in the downloading job
+while keeping the uploading job's earlier attempt, so expose the artifact name
+through `jobs.<job>.outputs` and download `${{ needs.<job>.outputs.<name> }}`
+instead (as `.github/workflows/scorecard.yml` does). Upload steps may keep
+`github.run_attempt` so full re-runs stay distinct; `--write` does not rewrite
+download inputs.
+
 ## What lives in the cluster
 
 Outside the scope of this repository:

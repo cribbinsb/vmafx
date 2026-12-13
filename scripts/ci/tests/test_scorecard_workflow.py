@@ -71,8 +71,9 @@ class ScorecardWorkflowTests(unittest.TestCase):
         self.assertIn("if-no-files-found: error", analysis)
 
     def test_master_uses_only_successful_same_run_artifact_and_exact_head(self) -> None:
+        """Gate consumes only analysis's persisted artifact output and verifies exact head."""
         workflow = (WORKFLOWS / "scorecard.yml").read_text()
-        gate = workflow.split("\n  gate:", 1)[1]
+        analysis, gate = workflow.split("\n  gate:", 1)
         self.assertIn("needs: analysis", gate)
         # A failed analysis still reaches the gate, which then fails; a cancelled run
         # does not (ADR-1686: GitHub keeps running a job whose `if` stays true).
@@ -83,13 +84,21 @@ class ScorecardWorkflowTests(unittest.TestCase):
         self.assertIn("ref: ${{ github.sha }}", gate)
         self.assertIn("EXPECTED_SHA: ${{ github.sha }}", gate)
         self.assertIn("EXPECTED_REPOSITORY: ${{ github.repository }}", gate)
-        # Upload, its Gitea v3 twin (ADR-3368) and the download.
+        # Upload and its Gitea v3 twin (ADR-3368); the gate downloads analysis's output so
+        # a re-run of failed jobs still finds the earlier analysis attempt's artifact.
+        self.assertIn(
+            "    outputs:\n"
+            "      artifact:"
+            " scorecard-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}\n",
+            analysis,
+        )
         self.assertEqual(
             workflow.count(
                 "name: scorecard-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}"
             ),
-            3,
+            2,
         )
+        self.assertIn("          name: ${{ needs.analysis.outputs.artifact }}\n", gate)
         self.assertIn("scorecard_gate.py master", gate)
         self.assertIn("digest-mismatch: error", gate)
         self.assertIn("repos/$EXPECTED_REPOSITORY/git/ref/heads/master", gate)

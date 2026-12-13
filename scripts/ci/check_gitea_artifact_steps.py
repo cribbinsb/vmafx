@@ -21,7 +21,15 @@ twin; the act runner Gitea ships sets ``GITEA_ACTIONS=true`` in the job environm
 
 A v3 pin anywhere else is refused, because github.com no longer serves v3.
 
-``--write`` adds the guard and the twin to every v4+ step that has neither, in place.
+A ``download-artifact`` step whose ``name`` or ``pattern`` input references
+``github.run_attempt`` is also refused: a re-run of failed jobs increments
+``github.run_attempt`` in the downloading job while keeping the uploading job's earlier
+attempt, so the download must read an output of the uploading job
+(``needs.<job>.outputs``). Upload steps may keep ``github.run_attempt`` so artifact names
+remain unique across full re-runs.
+
+``--write`` adds the guard and the twin to every v4+ step that has neither, in place; it
+does not rewrite ``download-artifact`` inputs that use ``github.run_attempt``.
 
 Exit 0 when every file passes, 1 on a finding.
 """
@@ -49,6 +57,7 @@ SKIP_MARKER = "skipped on Gitea"
 OFF_GITEA = "env.GITEA_ACTIONS != 'true'"
 ON_GITEA = "env.GITEA_ACTIONS == 'true'"
 USES = re.compile(r"actions/(upload|download)-artifact@([0-9a-f]{40})")
+RUN_ATTEMPT = re.compile(r"github\s*(?:\.\s*run_attempt|\[\s*['\"]run_attempt['\"]\s*\])")
 STEP_START = re.compile(r"^(\s*)- ")
 MAX_FILES = 512
 MAX_STEPS = 1024
@@ -125,6 +134,22 @@ def _check_twin(where: str, kind: str, step: dict[str, Any], twin: object, base:
     return [f"{where}: Gitea twin is neither the v3 pin nor a named skip"]
 
 
+def _check_download_inputs(where: str, kind: str, step: dict[str, Any]) -> list[str]:
+    """Refuse download-artifact inputs that read github.run_attempt directly."""
+    if kind != "download":
+        return []
+    inputs = step.get("with")
+    if not isinstance(inputs, dict):
+        return []
+    return [
+        f"{where}: download-artifact with.{key} uses github.run_attempt; "
+        "a re-run of failed jobs keeps the uploading job's earlier attempt "
+        "(use needs.<job>.outputs)"
+        for key in ("name", "pattern")
+        if key in inputs and RUN_ATTEMPT.search(str(inputs[key]))
+    ]
+
+
 def check_steps(label: str, steps: list[Any]) -> list[str]:
     """Findings for one ordered list of steps."""
     findings: list[str] = []
@@ -141,6 +166,7 @@ def check_steps(label: str, steps: list[Any]) -> list[str]:
             if idx not in paired:
                 findings.append(f"{where}: v3 pin outside a Gitea twin")
             continue
+        findings.extend(_check_download_inputs(where, kind, step))
         base = _base_condition(step.get("if"), on_gitea=False)
         if base is None:
             findings.append(f"{where}: not guarded with {OFF_GITEA}")

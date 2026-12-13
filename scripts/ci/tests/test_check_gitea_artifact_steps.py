@@ -18,6 +18,7 @@ SCRIPT = ROOT / "scripts/ci/check_gitea_artifact_steps.py"
 V7 = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2"
 V3 = "actions/upload-artifact@c6a366c94c3e0affe28c06c8df20a878f24da3cf  # v3.2.2"
 DL8 = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2"
+DL3 = "actions/download-artifact@a9bc5e6ef2cb54c177f32aa5726adaa15e7e2d59  # v3.1.0"
 
 GOOD = f"""\
 name: Good
@@ -181,6 +182,131 @@ class GiteaArtifactCheckTests(unittest.TestCase):
     def test_file_without_artifact_steps_passes(self) -> None:
         result = self.run_check("name: Empty\non: push\njobs: {}\n")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_download_from_job_output_passes(self) -> None:
+        """Downloading an artifact named via needs.<job>.outputs passes."""
+        result = self.run_check(f"""\
+            name: DownloadOutput
+            on: push
+            jobs:
+              gate:
+                needs: analysis
+                runs-on: ubuntu-26.04
+                steps:
+                  - name: Download report
+                    if: ${{{{ env.GITEA_ACTIONS != 'true' }}}}
+                    uses: {DL8}
+                    with:
+                      name: ${{{{ needs.analysis.outputs.artifact }}}}
+                      path: out
+                  - name: Download report (Gitea)
+                    if: ${{{{ env.GITEA_ACTIONS == 'true' }}}}
+                    uses: {DL3}
+                    with:
+                      name: ${{{{ needs.analysis.outputs.artifact }}}}
+                      path: out
+            """)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 file(s): every artifact step has a Gitea path", result.stdout)
+        self.assertNotIn("run_attempt", result.stdout + result.stderr)
+
+    def test_download_name_with_run_attempt_fails(self) -> None:
+        """Downloading by a name containing github.run_attempt fails and --write keeps it."""
+        text = f"""\
+            name: DownloadAttempt
+            on: push
+            jobs:
+              gate:
+                runs-on: ubuntu-26.04
+                steps:
+                  - name: Fetch scorecard
+                    if: ${{{{ env.GITEA_ACTIONS != 'true' }}}}
+                    uses: {DL8}
+                    with:
+                      name: scorecard-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}
+                      path: out
+                      digest-mismatch: error
+                  - name: Fetch scorecard (Gitea)
+                    if: ${{{{ env.GITEA_ACTIONS == 'true' }}}}
+                    shell: bash
+                    run: echo '::warning::artifact download skipped on Gitea'
+        """
+        result = self.run_check(text)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{self.path} job gate step 1 (Fetch scorecard)", result.stdout)
+        self.assertIn("with.name uses github.run_attempt", result.stdout)
+        self.assertIn(
+            "re-run of failed jobs keeps the uploading job's earlier attempt", result.stdout
+        )
+        self.assertIn("needs.<job>.outputs", result.stdout)
+        before = self.path.read_text(encoding="utf-8")
+        write_result = self.run_check(text, "--write")
+        self.assertEqual(write_result.returncode, 1)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), before)
+
+    def test_download_pattern_with_run_attempt_fails(self) -> None:
+        """Downloading by a pattern containing github.run_attempt is refused."""
+        result = self.run_check(f"""\
+            name: DownloadPatternAttempt
+            on: push
+            jobs:
+              merge:
+                runs-on: ubuntu-26.04
+                steps:
+                  - name: Download digests
+                    if: ${{{{ env.GITEA_ACTIONS != 'true' }}}}
+                    uses: {DL8}
+                    with:
+                      pattern: digest-${{{{ github.run_attempt }}}}-*
+                      merge-multiple: true
+                  - name: Download digests (Gitea)
+                    if: ${{{{ env.GITEA_ACTIONS == 'true' }}}}
+                    shell: bash
+                    run: echo '::warning::artifact download skipped on Gitea'
+            """)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{self.path} job merge step 1 (Download digests)", result.stdout)
+        self.assertIn("with.pattern uses github.run_attempt", result.stdout)
+        self.assertIn(
+            "re-run of failed jobs keeps the uploading job's earlier attempt", result.stdout
+        )
+        self.assertIn("needs.<job>.outputs", result.stdout)
+
+    def test_upload_name_with_run_attempt_passes(self) -> None:
+        """Uploading an artifact whose name includes github.run_attempt remains allowed."""
+        result = self.run_check(
+            GOOD.replace("name: log", "name: log-${{ github.run_id }}-${{ github.run_attempt }}")
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 file(s): every artifact step has a Gitea path", result.stdout)
+        self.assertNotIn("run_attempt", result.stdout + result.stderr)
+
+    def test_download_v3_twin_with_run_attempt_reported_once(self) -> None:
+        """A paired Gitea v3 download twin is not reported a second time."""
+        result = self.run_check(f"""\
+            name: PairedDownloadAttempt
+            on: push
+            jobs:
+              gate:
+                runs-on: ubuntu-26.04
+                steps:
+                  - name: Download log
+                    if: ${{{{ env.GITEA_ACTIONS != 'true' }}}}
+                    uses: {DL8}
+                    with:
+                      name: log-${{{{ github.run_attempt }}}}
+                      path: out
+                  - name: Download log (Gitea)
+                    if: ${{{{ env.GITEA_ACTIONS == 'true' }}}}
+                    uses: {DL3}
+                    with:
+                      name: log-${{{{ github.run_attempt }}}}
+                      path: out
+            """)
+        self.assertEqual(result.returncode, 1)
+        lines = result.stdout.strip().splitlines()
+        self.assertEqual(len(lines), 1, result.stdout)
+        self.assertIn("step 1 (Download log)", lines[0])
 
     def test_repository_workflows_pass(self) -> None:
         result = subprocess.run(  # noqa: S603 -- fixed interpreter and script argv
