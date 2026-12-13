@@ -13,13 +13,16 @@ Cases:
 
 * positive: the Netflix 576x324 pair sized with the per-input options scores;
 * positive: a 576x324 reference against a 288x162 distorted input scores with
-  a model whose conversion target names ``resolution.display`` 1080;
+  a model whose conversion target names ``resolution.display`` 1080 when
+  libvmaf has zimg; without zimg the same run must fail with libvmaf's
+  built-without-zimg error, since the scaling needs it;
 * negative: the same pair with ``vmaf_v0.6.1`` (no scaling) fails in libvmaf;
 * negative: a reference width without a distorted width (and no ``-w``) and a
   width of 0 are refused by the CLI.
 
-Usage: test_cli_input_sizes.py <vmaf> <yuv dir> <model dir>.
-Exits 77 when the fixture pair is missing.
+Usage: test_cli_input_sizes.py <vmaf> <yuv dir> <model dir> zimg=true|zimg=false.
+The last argument is the build's ``enable_zimg`` state, passed by Meson.
+Exits 77 when the fixture pair is missing, 2 on a bad argument list.
 """
 
 from __future__ import annotations
@@ -35,6 +38,11 @@ DIST = "src01_hrc01_576x324.yuv"
 W, H = 576, 324
 FRAMES = 2
 SKIP = 77
+USAGE = 2
+ARGC = 5  # program, vmaf, yuv dir, model dir, zimg state
+ZIMG_ARGS = {"zimg=true": True, "zimg=false": False}
+NO_ZIMG = "built without zimg support"
+USAGE_LINE = "usage: test_cli_input_sizes.py <vmaf> <yuv dir> <model dir> zimg=true|zimg=false\n"
 
 
 def run(vmaf: str, args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -90,12 +98,27 @@ def case_same_sizes(vmaf: str, ref: Path, dist: Path, tail: list[str]) -> None:
     expect(proc.returncode == 0, "same sizes through the per-input options", proc)
 
 
-def case_different_sizes(vmaf: str, sizes: list[str], tail: list[str], model: Path) -> None:
-    """Positive with a display-resolution model, negative without scaling."""
+def case_different_sizes(
+    vmaf: str, sizes: list[str], tail: list[str], model: Path, zimg: bool
+) -> None:
+    """Positive with a display-resolution model (zimg builds), negative without scaling.
+
+    Without zimg the display-resolution run is negative too: libvmaf refuses the
+    conversion and names the missing zimg support.
+    """
     proc = run(vmaf, [*sizes, *tail, "-m", f"path={model}", *colour_args()])
-    expect(proc.returncode == 0, "different sizes with a display-resolution model", proc)
-    frames = json.loads(Path(tail[-1]).read_text(encoding="utf-8"))["frames"]
-    expect(len(frames) == FRAMES and "vmaf" in frames[0]["metrics"], "a vmaf score per frame", proc)
+    if not zimg:
+        expect(
+            proc.returncode != 0 and NO_ZIMG in proc.stderr,
+            "different sizes with a display-resolution model must fail without zimg",
+            proc,
+        )
+    else:
+        expect(proc.returncode == 0, "different sizes with a display-resolution model", proc)
+        frames = json.loads(Path(tail[-1]).read_text(encoding="utf-8"))["frames"]
+        expect(
+            len(frames) == FRAMES and "vmaf" in frames[0]["metrics"], "a vmaf score per frame", proc
+        )
 
     proc = run(vmaf, [*sizes, *tail, "-m", "version=vmaf_v0.6.1"])
     expect(proc.returncode != 0, "different sizes without scaling must fail", proc)
@@ -120,7 +143,11 @@ def case_cli_refusals(vmaf: str, ref: Path, dist: Path, tail: list[str]) -> None
 
 
 def main() -> int:
+    if len(sys.argv) != ARGC or sys.argv[4] not in ZIMG_ARGS:
+        sys.stderr.write(USAGE_LINE)
+        return USAGE
     vmaf, yuv_dir, model_dir = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+    zimg = ZIMG_ARGS[sys.argv[4]]
     ref, dist = yuv_dir / REF, yuv_dir / DIST
     if not ref.is_file() or not dist.is_file():
         print(f"SKIP: fixture pair missing under {yuv_dir}")
@@ -136,7 +163,7 @@ def main() -> int:
         case_same_sizes(vmaf, ref, dist, tail)
         sizes = ["-r", str(ref), "-d", str(small), "-w", str(W), "-h", str(H)]
         sizes += ["--width_dist", str(W // 2), "--height_dist", str(H // 2)]
-        case_different_sizes(vmaf, sizes, tail, model)
+        case_different_sizes(vmaf, sizes, tail, model, zimg)
         case_cli_refusals(vmaf, ref, dist, tail)
     print("OK")
     return 0

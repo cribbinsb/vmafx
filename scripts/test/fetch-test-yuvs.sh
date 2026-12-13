@@ -19,6 +19,7 @@
 # the usual scipy/skimage env).
 #
 # Usage: fetch-test-yuvs.sh [--bundle NAME] [NAME...]
+#   --list-paths: print repository-relative canonical clip paths without fetching.
 #   No argument: every fixture of FIXTURES. With arguments: only the named
 #   ones (a name that is not in FIXTURES is refused).
 #   --bundle <name>: provision fixture bundle into python/test/resource/yuv/<name>/
@@ -103,13 +104,16 @@ select_fixtures() {
 }
 
 # Provision one "name md5" entry into YUV_DIR and count it in main's ok, fixed,
-# fetched or failed. Returns 1 when its download failed, which ends the run.
+# fetched or failed. Returns 1 when its download or md5 tool failed, ending the run.
 provision() {
   local name="${1% *}" expected_md5="${1##* }" actual_md5 target
   target="${YUV_DIR}/${name}"
 
   if [ -s "${target}" ]; then
-    actual_md5="$(md5sum "${target}" | awk '{print $1}')"
+    if ! actual_md5="$(file_md5 "${target}")"; then
+      failed=$((failed + 1))
+      return 1
+    fi
     if [ "${actual_md5}" = "${expected_md5}" ]; then
       echo "ok      ${name} (md5 verified)"
       ok=$((ok + 1))
@@ -128,7 +132,10 @@ provision() {
     return 1
   fi
 
-  actual_md5="$(md5sum "${target}" | awk '{print $1}')"
+  if ! actual_md5="$(file_md5 "${target}")"; then
+    failed=$((failed + 1))
+    return 1
+  fi
   if [ "${actual_md5}" != "${expected_md5}" ]; then
     echo "ERROR: ${name} md5 mismatch after download (got ${actual_md5}, want ${expected_md5})" >&2
     echo "       Either upstream content drifted, or the expected md5 in this script is stale." >&2
@@ -136,6 +143,18 @@ provision() {
     return 0
   fi
   fetched=$((fetched + 1))
+}
+
+# Print the bare md5 of a file; macOS ships md5 and not always md5sum.
+file_md5() {
+  if command -v md5sum >/dev/null 2>&1; then
+    md5sum "$1" | awk '{print $1}'
+  elif command -v md5 >/dev/null 2>&1; then
+    md5 -q "$1"
+  else
+    echo "ERROR: cannot verify md5 of $1: neither md5sum nor md5 is on PATH" >&2
+    return 1
+  fi
 }
 
 # Print the sha256 of a file; macOS ships shasum and not always sha256sum.
@@ -467,6 +486,16 @@ main() {
 # instead, to call main() with a stand-in server and a fixture list of its own.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
+    --list-paths)
+      if [ "$#" -ne 1 ]; then
+        echo "ERROR: --list-paths takes no arguments" >&2
+        exit 2
+      fi
+      for entry in ${FIXTURES[@]+"${FIXTURES[@]}"}; do
+        printf 'python/test/resource/yuv/%s\n' "${entry% *}"
+      done
+      exit 0
+      ;;
     --print-bundle-sha)
       bundle="${2-pq-sollevante-v1}"
       if ! sha="$(get_bundle_sha "${bundle}")"; then

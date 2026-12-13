@@ -12,6 +12,9 @@ The tests source the script and call its main() with a fixture list of their
 own, against a stand-in server that answers 504 before 200. The retry runs for
 real here (one wait of the policy's first delay); the policy's length and its
 other entry points are tested in compat/python-vmaf/tests/test_retrying_download.py.
+
+An HTTP 403 replay checks that restored fixtures make zero requests. A
+workflow contract keeps direct fetches and cache steps in the fixture actions.
 """
 
 from __future__ import annotations
@@ -25,7 +28,10 @@ import sys
 import tarfile
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from unittest.mock import patch
+
+import yaml  # type: ignore[import-untyped]  # hook environments omit PyYAML stubs
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -63,7 +69,11 @@ def md5(data: bytes) -> str:
 
 
 def fetch(
-    server: StandIn, directory: Path, *names: str, second_md5: str = md5(SECOND)
+    server: StandIn,
+    directory: Path,
+    *names: str,
+    second_md5: str = md5(SECOND),
+    path: str | None = None,
 ) -> TextCommandResult:
     """Source the script, point it at the stand-in server and run main()."""
     assert BASH is not None
@@ -71,13 +81,72 @@ def fetch(
         'source "$1"; shift\n'
         f'FIXTURES=("first.yuv {md5(FIRST)}" "second.yuv {second_md5}")\n'
         'YUV_DIR="$1"; BASE_URL="$2"; shift 2\n'
-        'main "$@"\n'
+        + (f'PATH="{path}"\n' if path else "")
+        + 'main "$@"\n'
     )
     return run_bash("-c", program, "fetch", str(SCRIPT), str(directory), server.url("yuv"), *names)
 
 
-@unittest.skipIf(BASH is None or shutil.which("md5sum") is None, "needs bash and md5sum")
+def stub_md5_path(root: Path, *, with_md5: bool) -> str:
+    """Build a PATH directory without md5sum, optionally holding a BSD ``md5 -q`` stub."""
+    shim = root / "bin"
+    shim.mkdir()
+    links.skip_without_symlinks(shim)
+    for tool in ("awk", "dirname", "mkdir", "python3", "rm"):
+        found = shutil.which(tool)
+        assert found is not None, f"missing required tool: {tool}"
+        (shim / tool).symlink_to(found)
+    if with_md5:
+        assert BASH is not None
+        md5_stub = shim / "md5"
+        md5_stub.write_text(
+            f"#!{BASH}\n"
+            "set -eu\n"
+            '[ "${1:-}" = "-q" ] && [ "$#" -eq 2 ]\n'
+            "exec python3 -I -c "
+            '"import hashlib, pathlib, sys; '
+            "print(hashlib.md5(pathlib.Path(sys.argv[1]).read_bytes(), "
+            'usedforsecurity=False).hexdigest())" "$2"\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        md5_stub.chmod(0o700)
+    return str(shim)
+
+
+_PATH_WRITE_TEXT = Path.write_text
+
+
+def write_text_as_windows(
+    self: Path,
+    data: str,
+    encoding: str | None = None,
+    errors: str | None = None,
+    newline: str | None = None,
+) -> int:
+    """Write like ``Path.write_text`` on native Windows: CRLF unless ``newline`` is set."""
+    return _PATH_WRITE_TEXT(
+        self, data, encoding=encoding, errors=errors, newline="\r\n" if newline is None else newline
+    )
+
+
+@unittest.skipIf(
+    BASH is None or (shutil.which("md5sum") is None and shutil.which("md5") is None),
+    "needs bash and md5sum or md5",
+)
 class FetchTestYuvs(unittest.TestCase):
+    def test_list_paths_matches_the_manifest(self) -> None:
+        manifest = run_bash("-c", 'source "$1"; select_fixtures', "manifest", str(SCRIPT))
+        self.assertEqual(manifest.returncode, 0, manifest.stderr)
+        paths = [
+            f"python/test/resource/yuv/{line.split()[0]}" for line in manifest.stdout.splitlines()
+        ]
+        self.assertTrue(paths)
+        listed = run_bash(str(SCRIPT), "--list-paths")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertEqual(listed.stdout.splitlines(), paths)
+        self.assertEqual(run_bash(str(SCRIPT), "--list-paths", "extra").returncode, 2)
+
     def test_a_504_before_200_is_outlasted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, StandIn([504], bodies=BODIES) as server:
             done = fetch(server, Path(tmp))
@@ -105,6 +174,23 @@ class FetchTestYuvs(unittest.TestCase):
         )
         self.assertIn(SUMMARY.format(0, 0, 0, 1), done.stdout)
 
+    def test_restored_fixtures_make_no_requests_when_the_host_returns_403(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, StandIn([403] * len(BODIES)) as server:
+            directory = Path(tmp)
+            (directory / "first.yuv").write_bytes(FIRST)
+            (directory / "second.yuv").write_bytes(SECOND)
+            done = fetch(server, directory)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(server.requests, [])
+        self.assertIn(SUMMARY.format(2, 0, 0, 0), done.stdout)
+
+    def test_an_empty_cache_fails_after_one_request_when_the_host_returns_403(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, StandIn([403] * len(BODIES)) as server:
+            done = fetch(server, Path(tmp))
+            self.assertEqual(done.returncode, 1)
+            self.assertEqual(server.requests, ["/yuv/first.yuv"])
+        self.assertIn("HTTP Error 403", done.stderr)
+
     def test_a_download_with_the_wrong_content_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, StandIn(bodies=BODIES) as server:
             done = fetch(server, Path(tmp), second_md5="0" * 32)
@@ -129,6 +215,76 @@ class FetchTestYuvs(unittest.TestCase):
             self.assertEqual(server.requests, [])
         self.assertEqual(done.returncode, 2)
         self.assertIn("third.yuv is not a fixture of this script", done.stderr)
+
+    def test_md5_stub_stays_lf_where_text_mode_writes_crlf(self) -> None:
+        """Boundary: the md5 stub keeps LF line endings where Windows text mode writes CRLF."""
+        if BASH is None:
+            self.skipTest("needs bash")
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(Path, "write_text", write_text_as_windows),
+        ):
+            shim = Path(stub_md5_path(Path(tmp), with_md5=True))
+            self.assertNotIn(b"\r", (shim / "md5").read_bytes())
+
+    def test_bsd_md5_verifies_restored_and_downloaded_fixtures(self) -> None:
+        """Positive: without md5sum, BSD ``md5 -q`` verifies restored and downloaded clips."""
+        with tempfile.TemporaryDirectory() as tmp, StandIn(bodies=BODIES) as server:
+            root = Path(tmp)
+            shim = stub_md5_path(root, with_md5=True)
+            self.assertFalse((Path(shim) / "md5sum").exists())
+            directory = root / "yuv"
+            directory.mkdir()
+            (directory / "first.yuv").write_bytes(FIRST)
+            done = fetch(server, directory, path=shim)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(server.requests, ["/yuv/second.yuv"])
+            self.assertEqual((directory / "second.yuv").read_bytes(), SECOND)
+            self.assertIn("ok      first.yuv (md5 verified)", done.stdout)
+            self.assertIn(SUMMARY.format(1, 0, 1, 0), done.stdout)
+            again = fetch(server, directory, path=shim)
+            self.assertEqual(again.returncode, 0, again.stderr)
+            self.assertEqual(server.requests, ["/yuv/second.yuv"])
+            self.assertIn("ok      second.yuv (md5 verified)", again.stdout)
+            self.assertIn(SUMMARY.format(2, 0, 0, 0), again.stdout)
+
+    def test_bsd_md5_refuses_a_download_with_the_wrong_content(self) -> None:
+        """Negative: without md5sum, BSD ``md5 -q`` still refuses a wrong-content download."""
+        with tempfile.TemporaryDirectory() as tmp, StandIn(bodies=BODIES) as server:
+            root = Path(tmp)
+            shim = stub_md5_path(root, with_md5=True)
+            done = fetch(server, root / "yuv", second_md5="0" * 32, path=shim)
+            self.assertEqual(done.returncode, 1)
+            self.assertEqual(server.requests, ["/yuv/first.yuv", "/yuv/second.yuv"])
+        self.assertIn(
+            f"second.yuv md5 mismatch after download (got {md5(SECOND)}, want {'0' * 32})",
+            done.stderr,
+        )
+        self.assertIn(SUMMARY.format(0, 0, 1, 1), done.stdout)
+
+    def test_without_md5sum_or_md5_fails_without_refetching(self) -> None:
+        """Boundary: without md5sum or md5, provision fails naming the missing tool."""
+        with tempfile.TemporaryDirectory() as tmp, StandIn(bodies=BODIES) as server:
+            root = Path(tmp)
+            shim = stub_md5_path(root, with_md5=False)
+            directory = root / "yuv"
+            directory.mkdir()
+            (directory / "first.yuv").write_bytes(FIRST)
+            (directory / "second.yuv").write_bytes(SECOND)
+            restored = fetch(server, directory, path=shim)
+            self.assertEqual(restored.returncode, 1)
+            self.assertEqual(server.requests, [])
+            self.assertEqual((directory / "first.yuv").read_bytes(), FIRST)
+            self.assertNotIn("stale", restored.stdout)
+            self.assertNotIn("md5 mismatch", restored.stderr)
+            self.assertIn("neither md5sum nor md5 is on PATH", restored.stderr)
+            self.assertIn(SUMMARY.format(0, 0, 0, 1), restored.stdout)
+            fresh = fetch(server, root / "fresh", path=shim)
+            self.assertEqual(fresh.returncode, 1)
+            self.assertEqual(server.requests, ["/yuv/first.yuv"])
+            self.assertNotIn("md5 mismatch", fresh.stderr)
+            self.assertIn("neither md5sum nor md5 is on PATH", fresh.stderr)
+            self.assertIn(SUMMARY.format(0, 0, 0, 1), fresh.stdout)
 
 
 SYNTHETIC_CREDIT = b"Source: synthetic credit\n"
@@ -497,6 +653,268 @@ def _unit_suite_gets_the_pair(workflow: str) -> bool:
     required = workflow.find("VMAFX_REQUIRE_NETFLIX_PAIR", suite)
     next_step = workflow.find("- name:", suite)
     return -1 < fetch < suite < required < next_step
+
+
+def _calls_fixture_script(run: str, directory: str) -> bool:
+    if "scripts/test/fetch-test-yuvs.sh" in run:
+        return True
+    return PurePosixPath(directory) == PurePosixPath("scripts/test") and bool(
+        re.search(r"""(?:^|[\s'"])(?:\./)?fetch-test-yuvs\.sh(?:$|[\s'"])""", run)
+    )
+
+
+def _direct_fixture_steps(text: str) -> list[str]:
+    """Find steps that bypass the local fixture actions."""
+    document = yaml.safe_load(text)
+    containers = document["jobs"].values() if "jobs" in document else [document["runs"]]
+    violations = []
+    for container in containers:
+        for step in container.get("steps", []):
+            name = step.get("name", "<unnamed step>")
+            if _calls_fixture_script(str(step.get("run", "")), step.get("working-directory", "")):
+                violations.append(f"{name}: calls the fixture script directly")
+            if not re.match(r"^actions/cache(?:/(?:restore|save))?@", step.get("uses", "")):
+                continue
+            for path in step.get("with", {}).get("path", "").splitlines():
+                target = PurePosixPath(path.strip().removeprefix("${{ github.workspace }}/"))
+                if target.is_relative_to("python/test/resource"):
+                    violations.append(f"{name}: caches {target} directly")
+    return violations
+
+
+class NetflixFixtureActionContract(unittest.TestCase):
+    def test_only_fixture_actions_fetch_or_cache_the_resources(self) -> None:
+        github = ROOT / ".github"
+        actions = github / "actions"
+        allowed = {actions / name / "action.yml" for name in ("netflix-fixtures", "pq-fixture")}
+        workflows = set((github / "workflows").glob("*.yml"))
+        other_actions = set(actions.glob("*/action.y*ml")) - allowed
+        for path in sorted(workflows | other_actions):
+            with self.subTest(path=path):
+                self.assertEqual(_direct_fixture_steps(path.read_text(encoding="utf-8")), [])
+
+    def test_callers_provision_before_tests_and_only_tox_saves_resources(self) -> None:
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+            for job, definition in jobs.items():
+                steps = definition.get("steps", [])
+                calls = [
+                    i
+                    for i, step in enumerate(steps)
+                    if step.get("uses") == "./.github/actions/netflix-fixtures"
+                ]
+                if not calls:
+                    continue
+                with self.subTest(workflow=path.name, job=job):
+                    get, finish = calls
+                    self.assertEqual([steps[i]["with"]["phase"] for i in calls], ["get", "finish"])
+                    runs = [str(step.get("run", "")) for step in steps]
+                    consumers = (
+                        "run_meson_test.py",
+                        " -m pytest ",
+                        "cargo test --workspace",
+                        "cargo run --example score",
+                        "tox -c python",
+                    )
+                    self.assertFalse(any(token in run for run in runs[:get] for token in consumers))
+                    tox = [i for i, run in enumerate(runs) if "tox -c python" in run]
+                    resource = "true" if tox else "false"
+                    self.assertEqual(
+                        [steps[i]["with"].get("resource", "false") for i in calls],
+                        [resource, resource],
+                    )
+                    if tox:
+                        self.assertGreater(finish, max(tox))
+                    else:
+                        self.assertEqual(finish, get + 1)
+
+    def test_the_old_tiny_ai_fetch_is_refused(self) -> None:
+        workflow = """\
+jobs:
+  tiny-ai:
+    steps:
+      - name: Fetch the Netflix golden YUV fixtures
+        if: steps.impact.outputs.tiny_ai == 'true'
+        run: bash scripts/test/fetch-test-yuvs.sh
+"""
+        self.assertEqual(
+            _direct_fixture_steps(workflow),
+            ["Fetch the Netflix golden YUV fixtures: calls the fixture script directly"],
+        )
+
+    def test_working_directory_fetch_is_refused(self) -> None:
+        workflow = """\
+jobs:
+  smoke:
+    steps:
+      - name: Fetch clips
+        working-directory: scripts/test
+        run: bash ./fetch-test-yuvs.sh
+"""
+        self.assertEqual(
+            _direct_fixture_steps(workflow), ["Fetch clips: calls the fixture script directly"]
+        )
+        self.assertEqual(_direct_fixture_steps(workflow.replace("scripts/test", "tools")), [])
+
+    def test_combined_cache_with_an_unrelated_key_is_refused(self) -> None:
+        workflow = """\
+jobs:
+  smoke:
+    steps:
+      - name: Cache clips
+        uses: actions/cache@v6
+        with:
+          key: some-other-key
+          path: python/test/resource/yuv
+"""
+        self.assertEqual(
+            _direct_fixture_steps(workflow),
+            ["Cache clips: caches python/test/resource/yuv directly"],
+        )
+
+    def test_a_direct_fixture_cache_is_refused(self) -> None:
+        workflow = """\
+jobs:
+  tiny-ai:
+    steps:
+      - name: Restore the fixtures
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            /tmp/other-cache
+            ./python/test/resource/
+"""
+        self.assertEqual(
+            _direct_fixture_steps(workflow),
+            ["Restore the fixtures: caches python/test/resource directly"],
+        )
+
+
+class FixtureCachePhases(unittest.TestCase):
+    def setUp(self) -> None:
+        action = ROOT / ".github/actions/netflix-fixtures/action.yml"
+        document = yaml.safe_load(action.read_text(encoding="utf-8"))
+        self.steps = document["runs"]["steps"]
+        self.by_id = {step["id"]: step for step in self.steps if "id" in step}
+        self.saves = [
+            step for step in self.steps if step.get("uses", "").startswith("actions/cache/save@")
+        ]
+        self.assertEqual(len(self.saves), 2)
+        self.assertEqual(document["inputs"]["resource"]["default"], "false")
+
+    def test_canonical_restore_is_exact_and_manifest_scoped(self) -> None:
+        restore = self.by_id["canonical"]
+        self.assertTrue(restore["uses"].startswith("actions/cache/restore@"))
+        self.assertEqual(restore["if"], "inputs.phase == 'get'")
+        self.assertEqual(
+            restore["with"],
+            {
+                "key": "vmaf-fixtures-canonical-v1-${{ hashFiles('scripts/test/fetch-test-yuvs.sh') }}",
+                "path": "${{ steps.manifest.outputs.paths }}",
+            },
+        )
+        self.assertLess(self.steps.index(self.by_id["manifest"]), self.steps.index(restore))
+        self.assertLess(self.steps.index(restore), self.steps.index(self.by_id["fetch"]))
+
+    def test_only_a_verified_full_get_saves_canonical_paths(self) -> None:
+        save = self.saves[0]
+        self.assertEqual(save["with"], self.by_id["canonical"]["with"])
+        self.assertEqual(
+            save["if"],
+            "inputs.phase == 'get' && steps.fetch.outputs.full == 'true' && steps.canonical.outputs.cache-hit != 'true'",
+        )
+        self.assertEqual(self.steps.index(save), self.steps.index(self.by_id["fetch"]) + 1)
+
+    def test_only_opted_in_jobs_save_the_resource_tree_at_finish(self) -> None:
+        restore = self.by_id["resource"]
+        save = self.saves[1]
+        key = "vmaf-fixtures-resource-v2-${{ hashFiles('python/test/*_test.py', 'python/test/resource/test_*.py') }}"
+        self.assertTrue(restore["uses"].startswith("actions/cache/restore@"))
+        self.assertEqual(restore["if"], "inputs.phase == 'get' && inputs.resource == 'true'")
+        self.assertEqual(save["with"], {"path": "python/test/resource", "key": key})
+        self.assertEqual(
+            restore["with"], {**save["with"], "restore-keys": "vmaf-fixtures-resource-v2-"}
+        )
+        self.assertEqual(
+            save["if"],
+            "inputs.phase == 'finish' && inputs.resource == 'true' && steps.check_save.outputs.save == 'true'",
+        )
+        self.assertLess(self.steps.index(restore), self.steps.index(self.by_id["canonical"]))
+
+    def run_step(
+        self, step_id: str, root: Path, names: str = "", fetch_rc: str = "0"
+    ) -> TextCommandResult:
+        if BASH is None:
+            self.skipTest("needs bash")
+        # Run the action's bash in a temporary workspace with a local fetch stand-in.
+        stub = root / "scripts/test/fetch-test-yuvs.sh"
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text(
+            'printf "%s\\n" "$@" > arguments\nexit "$FETCH_RC"\n', encoding="utf-8", newline="\n"
+        )
+        program = (
+            'cd "$1"\nexport RUNNER_TEMP="$PWD" GITHUB_OUTPUT="$PWD/output"\n'
+            'export FIXTURE_NAMES="$2" FETCH_RC="$3" RESOURCE=true RESOURCE_HIT=false\n'
+            + self.by_id[step_id]["run"]
+        )
+        return run_bash("-ec", program, "step", str(root), names, fetch_rc)
+
+    def test_run_step_skips_before_writing_without_bash(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(sys.modules[__name__], "BASH", None),
+        ):
+            root = Path(tmp)
+            with self.assertRaisesRegex(unittest.SkipTest, "^needs bash$"):
+                self.run_step("manifest", root)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_fetch_stand_in_runs_where_text_mode_writes_crlf(self) -> None:
+        """Boundary: the fetch stand-in keeps LF endings and exits 0 under Windows text mode."""
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(Path, "write_text", write_text_as_windows),
+        ):
+            root = Path(tmp)
+            done = self.run_step("manifest", root)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertNotIn(b"\r", (root / "scripts/test/fetch-test-yuvs.sh").read_bytes())
+            self.assertEqual((root / "arguments").read_text(), "--list-paths\n")
+
+    def test_get_clears_a_previous_marker_before_a_failed_fetch(self) -> None:
+        self.assertEqual(self.steps[0], self.by_id["manifest"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            marker = root / "netflix-fixtures.save"
+            marker.touch()
+            setup = self.run_step("manifest", root)
+            self.assertEqual(setup.returncode, 0, setup.stderr)
+            self.assertEqual((root / "arguments").read_text(), "--list-paths\n")
+            self.assertFalse(marker.exists())
+            self.assertEqual(self.run_step("fetch", root, fetch_rc="1").returncode, 1)
+            self.assertFalse(marker.exists())
+
+    def test_multiline_names_are_a_subset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            done = self.run_step("fetch", root, "\nfirst.yuv\n\tsecond.yuv ")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(
+                (root / "arguments").read_text().splitlines(), ["first.yuv", "second.yuv"]
+            )
+            self.assertFalse((root / "netflix-fixtures.save").exists())
+            self.assertFalse((root / "output").exists())
+            self.assertEqual(self.run_step("fetch", root, "first.yuv\n--bundle").returncode, 2)
+
+    def test_whitespace_full_fetch_allows_one_finish(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            done = self.run_step("fetch", root, " \n\t ")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            for _ in range(2):
+                finish = self.run_step("check_save", root)
+                self.assertEqual(finish.returncode, 0, finish.stderr)
+            self.assertEqual((root / "output").read_text().splitlines(), ["full=true", "save=true"])
 
 
 class PythonBindingBitExactRuns(unittest.TestCase):
