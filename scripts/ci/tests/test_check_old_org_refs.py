@@ -164,6 +164,17 @@ class OldOrgTests(unittest.TestCase):
             self.assertIn("(a)", self.hits(line, "example.txt")[0])
         self.assertTrue(self.hits(f"OTHER={OLD_ORG}/x", "build-config.env"))
 
+    def test_marker_only_line_expires(self) -> None:
+        # A marker line without an old-organisation reference reaches only MARKER_RULE; the
+        # reference exception for this path cannot make it pass or expire.
+        path = "docs/api/pelorus-interop.md"
+        line = f"See the interop notes. # {INLINE_MARKER}"
+        self.assertEqual([], self.hits(line, path))
+        findings = self.hits(line, path, NEXT_DAY)
+        self.assertEqual(1, len(findings))
+        self.assertIn(f"expired exception: {INLINE_MARKER}", findings[0])
+        self.assertEqual([], self.hits(line, "example.txt", NEXT_DAY))
+
     def test_pre_move_tester_identity_expires(self) -> None:
         path = "docs/usage/tester-image.md"
         line = (
