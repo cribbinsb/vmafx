@@ -932,3 +932,36 @@ The tester guide's pre-move signing identity uses a MEL category D exception
 from 2026-11-20 through 2027-03-20.
 
 Set `OLD_ORG_REFS_TODAY` to an ISO date to inspect expiry behavior.
+
+## Topic-page co-changed test check
+
+`check-agents-cochange` (`scripts/docs/agents_cochange_check.py`) runs at
+`pre-commit` and `pre-push` whenever an `AGENTS.d/*.md` page or a test file
+matching `test_*.py`, `test-*.sh` or `*_test.go` is selected. For every
+non-underscore `AGENTS.d/<slug>.md` topic page, it checks whether any changed
+test file not covered by the page's `paths:` (exact entry or `fnmatch` glob)
+names an explicit `paths:` entry of that page that is also in the change. A
+missing entry exits `1`, naming the test, the governed path and the page, and
+prints the `python3 scripts/docs/agents_index.py --write <directory>` command
+that refreshes the generated index
+([Agents index and topic pages](agents-index.md#co-changed-test-check)).
+
+When `PRE_COMMIT_FROM_REF` and `PRE_COMMIT_TO_REF` are exported (`--from-ref` /
+`--to-ref` pull-request runs and `pre-push`), the script reads
+`git diff --name-only --diff-filter=ACMR FROM...TO` and inspects blobs at
+`PRE_COMMIT_TO_REF`; otherwise it inspects staged `ACMR` paths from
+`git diff --cached`. On an empty change set (such as `pre-commit run
+--all-files` on `master` pushes and merge groups), it prints a one-line note
+that pull-request runs cover co-changed tests and exits `0`. Git failures,
+malformed front matter, and inputs exceeding `MAX_PAGES`, `MAX_PAGE_ENTRIES`,
+`MAX_CHANGED_FILES` or `MAX_FILE_BYTES` fail closed on `stderr` with exit `2`.
+
+`test-agents-cochange` (`scripts/docs/tests/test_agents_cochange_check.py`)
+runs at `pre-commit` and `pre-push` when the script, `agents_index.py`, its
+tests or `.pre-commit-config.yaml` change, covering positive, negative and
+boundary cases in isolated temporary Git repositories. Run the check directly
+with:
+
+```bash
+python3 scripts/docs/agents_cochange_check.py
+```

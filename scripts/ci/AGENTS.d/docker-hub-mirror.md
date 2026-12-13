@@ -2,6 +2,7 @@
 paths:
   - scripts/ci/docker-hub-mirror.sh
   - scripts/ci/tests/test_docker_hub_mirror.py
+  - scripts/ci/test_security_workflow_contract.py
   - .github/workflows/security-scans.yml
   - .github/workflows/reuse.yml
   - .github/workflows/docker-image.yml

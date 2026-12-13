@@ -1,6 +1,7 @@
 ---
 paths:
   - .github/workflows/security-scans.yml
+  - scripts/ci/test_security_workflow_contract.py
   - .semgrep.yml
   - requirements/locks/build.txt
 invariant: .semgrep.yml owns Semgrep OSS; CodeQL builds in runner.temp; event in concurrency; every CodeQL language, every event.

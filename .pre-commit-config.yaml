@@ -1631,6 +1631,22 @@ repos:
         pass_filenames: false
         stages: [pre-commit, pre-push]
 
+      - id: check-agents-cochange
+        name: Co-changed tests naming an explicit AGENTS.d governed path belong to its paths
+        entry: python3 -B scripts/docs/agents_cochange_check.py
+        language: system
+        files: '(^|/)(AGENTS\.d/[^/]+\.md|test_[^/]*\.py|test-[^/]*\.sh|[^/]*_test\.go)$'
+        pass_filenames: false
+        stages: [pre-commit, pre-push]
+
+      - id: test-agents-cochange
+        name: AGENTS.d co-change check keeps positive, negative and boundary cases
+        entry: python3 -B scripts/docs/tests/test_agents_cochange_check.py
+        language: system
+        files: '^(scripts/docs/(agents_cochange_check|agents_index|tests/test_agents_cochange_check)\.py|\.pre-commit-config\.yaml)$'
+        pass_filenames: false
+        stages: [pre-commit, pre-push]
+
       - id: test-clang-format-scope
         name: clang-format reads hip and metal in the hook, make format and the native hook
         entry: python3 -B scripts/ci/tests/test_clang_format_scope.py
