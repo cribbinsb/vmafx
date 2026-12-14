@@ -1,1 +1,0 @@
-- Closing a [decoder stream](pkg/y4mdecode/y4mdecode.go) during a read now stops ffmpeg and reaps it once, preventing scoring from hanging during cleanup.
