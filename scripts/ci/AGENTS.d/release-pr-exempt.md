@@ -2,6 +2,7 @@
 paths:
   - scripts/ci/release-pr-exempt.sh
   - scripts/ci/tests/test-release-pr-exempt.sh
+  - scripts/release/tests/test-rollover-changelog-fragments.sh
 invariant: Exempt = `release-please--` head ref AND bot author; always exits 0; only four authoring gates consult it.
 area: release
 ---
@@ -25,6 +26,12 @@ area: release
   release PRs. Former = gate proving cut ran; also runs
   `tests/test-release-pr-exempt.sh`, so exemption's own test can never
   be skipped by exemption.
+- PAT-author allow-list holds every path
+  `scripts/release/rollover-changelog-fragments.sh` writes; new file in
+  rollover = new line in `is_allowed_release_path`, same PR. Test T21 in
+  `scripts/release/tests/test-rollover-changelog-fragments.sh` feeds real
+  rollover's changed paths into script. Exact file only, never
+  `.config/lint-exceptions.d/*`.
 - New gate added to aggregator's `required` array must be checked against
   release PR's shape (`.release-please-manifest.json` + coordinated
   version-marker diff, and rendered-changelog body) before promoted.

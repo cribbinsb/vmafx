@@ -161,7 +161,8 @@ is_allowed_release_path() {
       release-please-config.json | \
       CHANGELOG.md | \
       changelog.d/* | \
-      docs/changelog-archive/*)
+      docs/changelog-archive/* | \
+      .config/lint-exceptions.d/changelog-fragment-evidence-link.toml)
       return 0
       ;;
   esac

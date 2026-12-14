@@ -12,6 +12,7 @@ VERIFY="$SCRIPT_DIR/../verify-release-version.sh"
 CONCAT="$SCRIPT_DIR/../concat-changelog-fragments.sh"
 ARCHIVE_LINKS="$SCRIPT_DIR/../archive_links.py"
 CHECK_DOC_LINKS="$SCRIPT_DIR/../../docs/check_doc_links.py"
+RELEASE_PR_EXEMPT="$SCRIPT_DIR/../../ci/release-pr-exempt.sh"
 
 pass=0
 fail=0
@@ -501,6 +502,57 @@ if VMAFX_REPO_ROOT="$listed" "$listed/scripts/release/rollover-changelog-fragmen
   list_ok=pass
 fi
 check 'rollover empties the evidence-link exception list and keeps its header' "$list_ok"
+
+# T21: Every path a rollover writes is a release path for release-pr-exempt.sh. The release PR
+# of the PAT account is exempt only while its diff stays inside that script's allow-list, so a
+# file added to the rollover and not to the list blocks the cut (0.1.0: the evidence-link list).
+# --archive-over 1 makes the rollover write docs/changelog-archive/ too.
+file_hashes() {
+  (cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+}
+exempt_answer() {
+  (cd "$scratch" &&
+    HEAD_REF=release-please--branches--master--components--vmafx PR_AUTHOR=lusoris \
+      PR_AUTHOR_TYPE=User DIFF_FILE="$1" GITHUB_OUTPUT='' bash "$RELEASE_PR_EXEMPT")
+}
+written="$scratch/written"
+fixture "$written"
+mkdir -p "$written/.config/lint-exceptions.d"
+printf '%s\n' \
+  '# Declared exceptions to changelog-fragment-evidence-link.' \
+  '' \
+  '[[exception]]' \
+  'path = "changelog.d/added/add.md"' \
+  >"$written/.config/lint-exceptions.d/changelog-fragment-evidence-link.toml"
+file_hashes "$written" >"$scratch/written.before"
+written_ok=fail
+: >"$scratch/written.answer"
+if VMAFX_REPO_ROOT="$written" "$written/scripts/release/rollover-changelog-fragments.sh" \
+  --version 3.2.1 --date 2026-08-31 --archive-over 1 >/dev/null 2>&1; then
+  file_hashes "$written" >"$scratch/written.after"
+  LC_ALL=C sort "$scratch/written.before" "$scratch/written.after" |
+    uniq -u | sed 's/^[0-9a-f]*  //' | LC_ALL=C sort -u >"$scratch/written.paths"
+  if grep -qx './CHANGELOG.md' "$scratch/written.paths" &&
+    grep -q '^\./docs/changelog-archive/' "$scratch/written.paths" &&
+    grep -qx './\.config/lint-exceptions\.d/changelog-fragment-evidence-link\.toml' \
+      "$scratch/written.paths" &&
+    exempt_answer "$scratch/written.paths" >"$scratch/written.answer" &&
+    grep -q '^release-pr-exempt: exempt=true ' "$scratch/written.answer"; then
+    written_ok=pass
+  else
+    cat "$scratch/written.paths" "$scratch/written.answer" >&2
+  fi
+fi
+check 'every path the rollover writes keeps the release PR exempt' "$written_ok"
+
+# The neighbouring exception lists stay outside: the allow-list names one file, not the folder.
+printf '%s\n' 'CHANGELOG.md' '.config/lint-exceptions.d/shfmt.toml' >"$scratch/foreign.paths"
+foreign_ok=fail
+if exempt_answer "$scratch/foreign.paths" >"$scratch/foreign.answer" &&
+  grep -q '^release-pr-exempt: exempt=false ' "$scratch/foreign.answer"; then
+  foreign_ok=pass
+fi
+check 'another lint-exception list keeps the release gates armed' "$foreign_ok"
 
 printf '\n=== Results: %d passed, %d failed ===\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]
