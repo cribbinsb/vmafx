@@ -20,12 +20,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
@@ -44,9 +46,17 @@ ADR_0759_LANDED = "31a51afb2"
 ADR_0759_REVERTED = "92ea978a4"
 
 
+# The pull-request scope check-silent-revert.py reads from the environment. A caller that
+# exports its own (a pre-push run of a pull request that declares a revert) must not
+# declare or re-target the fixtures.
+PR_SCOPE = frozenset({"PR_TITLE", "PR_BODY", "BASE_SHA", "HEAD_SHA"})
+
+
 def git_env() -> dict[str, str]:
-    """A git environment that cannot reach the developer's real configuration."""
+    """A git environment that reaches neither the developer's configuration nor their PR."""
     clean = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    for key in PR_SCOPE:
+        clean.pop(key, None)
     clean.update(
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL=os.devnull,
@@ -394,6 +404,28 @@ class SilentRevertGateTest(unittest.TestCase):
 
         result = run_gate(self.repo, base, head, PR_BODY="intentional revert: REASON")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_caller_pull_request_environment_does_not_reach_the_gate(self) -> None:
+        """A declaring PR body exported by the caller does not declare the fixture's revert."""
+        read = set(re.findall(r'os\.environ\.get\("([A-Z_]+)"', GATE.read_text(encoding="utf-8")))
+        self.assertEqual(read, set(PR_SCOPE))
+        self.seed()
+        self.write("core/src/scale.c", FIXED)
+        base = self.commit("fix(core): accumulate the scaler in int64")
+        git(self.repo, "checkout", "-q", "-b", "feature", base)
+        self.write("core/src/scale.c", STALE)
+        head = self.commit("perf(core): unrelated tweak")
+        leaked = {
+            "PR_TITLE": "fix(ci): the caller's own pull request",
+            "PR_BODY": "intentional revert: the caller's own pull request drops a fix",
+            "BASE_SHA": head,
+            "HEAD_SHA": head,
+        }
+        with mock.patch.dict(os.environ, leaked):
+            self.assertEqual(set(), set(leaked) & set(git_env()))
+            result = run_gate(self.repo, base, head)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("::notice", result.stdout)
 
     # ---------- boundary: the in-tree declared-reversal allowlist ----------
 
