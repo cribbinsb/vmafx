@@ -50,6 +50,8 @@ NO_GIT_ENV = {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_SYSTEM": os.devnull,
 }
+# A Git fixture that a pre-push run of this suite cannot hand its own push range.
+FIXTURE_ENV = {key: value for key, value in NO_GIT_ENV.items() if key not in SCOPE_VARIABLES}
 
 
 class FragmentEvidenceLinkTests(unittest.TestCase):
@@ -238,6 +240,76 @@ class FragmentEvidenceLinkTests(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             self.assertEqual(2, self.run_main([path], None)[0])
         self.assertIn("pull request file list unreadable", err.getvalue())
+
+    def git(self, *args: str) -> str:
+        """Run git in the fixture repository with a fixed identity."""
+        argv = ["git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"]
+        result = run(
+            [*argv, *args],
+            allowed_executables=("git",),
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            timeout_seconds=30,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        return str(result.stdout).strip()
+
+    def merged_push_range(self) -> tuple[str, str]:
+        """A branch pushed before master edited a listed fragment, then merged master."""
+        self.fragment(LEGACY, "- **CI:** an old claim.\n")
+        self.git("init", "-q", "-b", "master")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "base")
+        self.git("checkout", "-q", "-b", "topic")
+        self.fragment(FRESH, "- **CI:** adds [`tool.py`](scripts/ci/tool.py).\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "topic")
+        pushed = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "master")
+        self.fragment(LEGACY, "- **CI:** an old claim, reworded on master.\n")
+        self.git("commit", "-q", "-am", "master edits the listed fragment")
+        self.git("update-ref", "refs/remotes/origin/master", "master")
+        self.git("checkout", "-q", "topic")
+        self.git("merge", "-q", "--no-edit", "master")
+        return pushed, self.git("rev-parse", "HEAD")
+
+    def test_push_range_counts_only_the_branch_own_fragment_edits(self) -> None:
+        with mock.patch.dict(os.environ, FIXTURE_ENV, clear=True):
+            pushed, merged = self.merged_push_range()
+            push = {"PRE_COMMIT_FROM_REF": pushed, "PRE_COMMIT_TO_REF": merged}
+            with mock.patch.dict(os.environ, push):
+                # Master's own edit of the listed fragment came in with the merge.
+                self.assertEqual((0, ""), self.run_main([LEGACY]))
+            self.fragment(LEGACY, "- **CI:** an old claim, reworded on the branch.\n")
+            self.git("commit", "-q", "-am", "branch edits the listed fragment")
+            push["PRE_COMMIT_TO_REF"] = self.git("rev-parse", "HEAD")
+            with mock.patch.dict(os.environ, push):
+                code, out = self.run_main([LEGACY])
+        self.assertEqual(1, code)
+        self.assertTrue(out.startswith(f"{LEGACY}: changed while listed"))
+
+    def test_a_range_without_a_default_branch_or_a_to_ref_counts_every_fragment(self) -> None:
+        with mock.patch.dict(os.environ, FIXTURE_ENV, clear=True):
+            pushed, merged = self.merged_push_range()
+            self.git("update-ref", "-d", "refs/remotes/origin/master")
+            for scope in (
+                {"PRE_COMMIT_FROM_REF": pushed, "PRE_COMMIT_TO_REF": merged},
+                {"PRE_COMMIT_FROM_REF": pushed},
+            ):
+                with self.subTest(scope=sorted(scope)), mock.patch.dict(os.environ, scope):
+                    code, out = self.run_main([LEGACY])
+                    self.assertEqual(1, code)
+                    self.assertTrue(out.startswith(f"{LEGACY}: changed while listed"))
+
+    def test_an_unreadable_push_range_is_an_error(self) -> None:
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, FIXTURE_ENV, clear=True):
+            self.merged_push_range()
+            unknown = {"PRE_COMMIT_FROM_REF": "0" * 40, "PRE_COMMIT_TO_REF": "HEAD"}
+            with mock.patch.dict(os.environ, unknown), contextlib.redirect_stderr(err):
+                self.assertEqual(2, self.run_main([LEGACY])[0])
+        self.assertIn("push range unreadable", err.getvalue())
 
     def test_local_run_does_not_import_the_ci_dependency(self) -> None:
         # precommit_scope imports PyYAML at module level; a local run sets no EVENT and must

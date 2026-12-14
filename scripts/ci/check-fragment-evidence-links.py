@@ -15,10 +15,15 @@ Fragments written before this check are listed in
 ``.config/lint-exceptions.d/changelog-fragment-evidence-link.toml`` (format and expiry:
 ``scripts/ci/lint_exceptions.py``) until the next release cut archives them. A listed
 fragment passes while it is unchanged. Once it changes, it must gain its link and leave the
-list in the same commit. A fragment counts as changed when it is staged, when pre-commit runs
-on a pull request's changed files (``PRE_COMMIT_FROM_REF`` set), or when the pull-request
-workflow runs the whole tree: there ``EVENT`` names a pull-request event and the pull
-request's files since ``BASE_SHA`` count as changed (``scripts/ci/precommit_scope.py``).
+list in the same commit. A fragment counts as changed when it is staged, when the pull-request
+workflow runs the whole tree (there ``EVENT`` names a pull-request event and the pull
+request's files since ``BASE_SHA`` count as changed, ``scripts/ci/precommit_scope.py``), or
+when pre-commit runs on a ref range (``PRE_COMMIT_FROM_REF`` and ``PRE_COMMIT_TO_REF``, as on
+a pre-push run) and the branch changed it. A push range of a branch that merged ``master``
+also carries master's own fragment edits, so a fragment in the range counts only when it also
+differs from the default branch, the scope ``scripts/docs/agents_cochange_check.py`` gives
+AGENTS.d co-change. With ``PRE_COMMIT_FROM_REF`` alone, or no default-branch ref to compare
+with, every fragment pre-commit passes counts as changed.
 
 Exit 0 when every fragment passes, 1 on a finding, 2 when Git cannot be read.
 """
@@ -39,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import lint_exceptions  # noqa: E402  # the shared exception list reader, beside this file
 
+from scripts.docs import agents_cochange_check  # noqa: E402  # the branch-own range scope
 from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 
 RULE = "changelog-fragment-evidence-link"
@@ -151,6 +157,21 @@ def pull_request_changes() -> frozenset[str] | None:
     return None if changed is None else frozenset(changed)
 
 
+def push_range_changes() -> frozenset[str] | None:
+    """Files a ref-range run changed on its own branch; empty outside one.
+
+    ``None`` when the range cannot be read. Paths that only a merged default branch brought
+    into the range do not count (``agents_cochange_check.changed_files``).
+    """
+    try:
+        ref_range = agents_cochange_check.ref_range_from_env()
+        if ref_range is None:
+            return frozenset()
+        return frozenset(agents_cochange_check.changed_files(ROOT, ref_range))
+    except agents_cochange_check.CochangeError:
+        return None
+
+
 def fragment_finding(path: str, root: Path, tracked: Collection[str]) -> str:
     """The finding for an unlisted fragment, or an empty string when it is linked."""
     try:
@@ -171,16 +192,20 @@ def findings(
     paths: Sequence[str],
     root: Path,
     changed: Collection[str],
-    from_ref: bool,
+    every_changed: bool,
     tracked: Collection[str],
 ) -> list[str]:
-    """Findings for ``paths``: unlinked fragments and changed fragments still on the list."""
+    """Findings for ``paths``: unlinked fragments and changed fragments still on the list.
+
+    ``changed`` names the fragments this run changed; ``every_changed`` counts every one
+    of ``paths`` as changed, for a ref-range run that has no range to compare.
+    """
     relative = [lint_exceptions.relative(path, root) for path in paths]
     unlisted = set(lint_exceptions.still_read(RULE, relative, root))
     found: list[str] = []
     for path in relative:
         if path not in unlisted:
-            if from_ref or path in changed:
+            if every_changed or path in changed:
                 found.append(
                     f"{path}: changed while listed in {LIST_FILE}; add its evidence link and "
                     "remove its entry in the same commit"
@@ -209,8 +234,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if tracked is None:
         print("check-fragment-evidence-links: git ls-files failed", file=sys.stderr)
         return 2
-    from_ref = bool(os.environ.get("PRE_COMMIT_FROM_REF"))
-    found = findings(paths, ROOT, staged | pull_request, from_ref, tracked)
+    in_range = push_range_changes()
+    if in_range is None:
+        print("check-fragment-evidence-links: push range unreadable", file=sys.stderr)
+        return 2
+    # A from-ref without a to-ref names no range to compare: every passed fragment counts.
+    whole = bool(os.environ.get("PRE_COMMIT_FROM_REF")) and not os.environ.get("PRE_COMMIT_TO_REF")
+    found = findings(paths, ROOT, staged | pull_request | in_range, whole, tracked)
     for line in found:
         print(line)
     return 1 if found else 0

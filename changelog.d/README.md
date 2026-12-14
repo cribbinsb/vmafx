@@ -47,7 +47,9 @@ and [ADR-0913](../docs/adr/0913-changelog-renderer-splice-contract.md).
    hook are listed in
    [`changelog-fragment-evidence-link.toml`](../.config/lint-exceptions.d/changelog-fragment-evidence-link.toml)
    until the next release cut archives them; editing one means adding its
-   link and removing its entry in the same commit.
+   link and removing its entry in the same commit. On a push, only the
+   branch's own edits count: a listed fragment that a merge of `master`
+   brought into the push range, unchanged against `master`, passes.
 4. Do not edit `CHANGELOG.md`: a pull request carries the fragment only
    (`scripts/ci/deliverables-check.sh` refuses one that edits it). The
    render is written when pull requests land (`make docs-render`; the
