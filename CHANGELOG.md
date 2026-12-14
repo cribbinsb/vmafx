@@ -133,6 +133,16 @@ Contributed by luoye-cpu.
   **Conventions**.
 
 
+- **`AGENTS.d` co-changed test check ([`agents_cochange_check.py`](scripts/docs/agents_cochange_check.py)).**
+  Adds the `check-agents-cochange` `pre-commit` and `pre-push` hook, which checks changed
+  `test_*.py`, `test-*.sh` and `*_test.go` files against every `AGENTS.d/<slug>.md` topic page and
+  fails when an uncovered test names an explicit `paths:` entry changed in the same diff. Empty
+  whole-tree runs print a one-line note and exit `0`; Git, front-matter and input-cap errors fail
+  closed with exit `2`. Covered by [`test_agents_cochange_check.py`](scripts/docs/tests/test_agents_cochange_check.py)
+  (`test-agents-cochange`) and documented in the [agents index guide](docs/development/agents-index.md#co-changed-test-check)
+  and [local Git hooks guide](docs/development/pre-commit-hooks.md#topic-page-co-changed-test-check).
+
+
 - **VMAFx core API: contexts, models, host frames and scores (RC4, ADR-1852,
   ADR-1906).** A program can now score videos through `vmafx/*.h` alone:
   contexts with their own log callback (`VmafxContextConfig.log_callback`),
@@ -589,6 +599,9 @@ Contributed by luoye-cpu.
   `contract`, `provenance`) on every pull request that touches the core, the
   patches or the workflows
   ([Checking a vmafx build](docs/usage/ffmpeg.md#checking-a-vmafx-build)).
+
+
+- **Changelog fragments link their evidence.** The pre-commit hook `changelog-fragment-evidence-link` ([`check-fragment-evidence-links.py`](scripts/ci/check-fragment-evidence-links.py), tests [`test_check_fragment_evidence_links.py`](scripts/ci/tests/test_check_fragment_evidence_links.py)) refuses a fragment whose claim links no tracked file or test. The 414 fragments written before it are listed until the next release cut in [`changelog-fragment-evidence-link.toml`](.config/lint-exceptions.d/changelog-fragment-evidence-link.toml), and a listed fragment that changes must gain its link and leave the list in the same commit.
 
 
 - **Device gate coverage for all eight HDR VMAF models on every GPU backend.** `core/test/test_gpu_v1_models_no_fallback.py` extends whole-model device testing to the eight built-in `hdr_vmaf_v1.1.8*` models scored on 1-frame PQ dock and 16-frame tagged fixtures with BT.2020/SMPTE-2084 colorimetry, asserting bit-identical parity against CPU runs and zero CPU extractor fallback. Builds without zimg conversion support fail explicitly naming zimg rather than skipping. CUDA runs pre-check free VRAM against display-size lower bounds, and Metal is registered under `enable_metal`.
@@ -1060,12 +1073,14 @@ Contributed by luoye-cpu.
   do the same for API users. Documented in `docs/usage/provenance.md`.
 
 
-- **Semgrep rule vmaf-py-cleanup-process-control-oserror.** Adds a Semgrep rule
-  that refuses unguarded process-control calls (`terminate`, `kill`,
-  `send_signal`, `os.kill`, `os.killpg`) inside `except` handlers and `finally`
-  blocks in `safe_subprocess.py` and its vendored `rc1-tester` copy. Requiring
-  cleanup paths to catch or suppress `OSError` prevents a cleanup failure from
-  replacing the exception being handled.
+- **Semgrep rule [vmaf-py-cleanup-process-control-oserror](.semgrep.yml).** Adds a Semgrep rule
+  that refuses unguarded process-control calls (`terminate`, `kill`, `send_signal`, `os.kill`,
+  `os.killpg`) inside `except` handlers and `finally` blocks in
+  [`safe_subprocess.py`](scripts/lib/safe_subprocess.py) and its vendored `rc1-tester`
+  [copy](tools/rc1-tester/src/vmaf_rc1_tester/_safe_subprocess.py). Requiring cleanup paths to
+  catch or suppress `OSError` prevents a cleanup failure from replacing the exception being
+  handled. The rule's [tests](scripts/ci/tests/test_semgrep_cleanup_process_control.py) plant
+  unguarded calls in both copies and require zero findings on the real modules.
 
 
 - **Semgrep rule vmaf-no-count-store-before-bound-check.** Adds a Semgrep rule to detect
@@ -1438,7 +1453,11 @@ Contributed by luoye-cpu.
 
 
 - CI refreshes list APT sources and name a missing Ubuntu package index after
-  one retry. Ubuntu dev-image installs retry failed fetches up to 30 times.
+  one retry ([`apt-install-cached.sh`](scripts/ci/apt-install-cached.sh),
+  tested by
+  [`test-apt-install-cached.sh`](scripts/ci/tests/test-apt-install-cached.sh)).
+  Ubuntu dev-image installs retry failed fetches up to 30 times
+  ([`ubuntu.sh`](scripts/setup/ubuntu.sh)).
 
 
 - **APT fetches retry for about 13 minutes instead of 7 seconds.** Every
@@ -1783,6 +1802,14 @@ Contributed by luoye-cpu.
 - **FFmpeg builds take shared fix series v0.6.0, so `libvmaf_cuda` scores the chroma planes of CUDA frames.** The series adds patches 0040-0042 to `vf_libvmaf.c`: it accepts more planar pixel formats, copies every plane of a CUDA hardware frame instead of only luma, and pops the CUDA context when a plane copy fails. Patch 0037 (`aom_film_grain`) takes the form its FFmpeg pull request settled on in review: it states the predicted-luma bound with `av_assume()` instead of an explicit check. The six VMAFx FFmpeg patches apply on the new series unchanged.
 
 
+- **The vmafx FFmpeg patches apply on FFmpeg n9.1 as well as n9.0.2.** Patches `0003` and `0004` now
+  place their `configure` check and `libavfilter/Makefile` build lines where both releases carry the same
+  surrounding lines, so the stack applies unchanged on the n9.1 shared fix series that the
+  `ffmpeg-patches` repository is preparing
+  ([`0003-add-vmafx-filter.patch`](ffmpeg-patches/0003-add-vmafx-filter.patch),
+  [`0004-add-vmafx-pre-filter.patch`](ffmpeg-patches/0004-add-vmafx-pre-filter.patch)).
+
+
 - **Consolidated repeated Docker pad-order checks into `_assert_docker_pad_order`.** `test_registry_port_qualified_image` and `test_explicit_ffmpeg_on_arbitrary_image` in `ffmpeg-patches/test/test_input_contract.py` call the shared helper for fixture creation, baseline verification, and reversed pad mutation assertions (HISS-19).
 
 
@@ -1832,6 +1859,9 @@ Contributed by luoye-cpu.
   extractor. Build with `-Denable_float_vif_hip_autodispatch=false` for the
   old behaviour, where the twin runs only as `--feature float_vif_hip`. See
   [`enable_float_vif_hip_autodispatch`](docs/development/build-flags.md#enable_float_vif_hip_autodispatch).
+
+
+- **`approve-fork-runs` guards fork workflow-run approvals against merge-queue starvation.** [`scripts/dev/merge_train_guard.py`](scripts/dev/merge_train_guard.py) adds `python3 scripts/dev/merge_train_guard.py approve-fork-runs <number> --reviewed-head <sha> --state-dir .claude/mergetrain [--apply]`, selecting bounded single-page `action_required` runs on the verified cross-repository head and refusing approval whenever any queued `merge_group` run or queued job of an in-progress `merge_group` run has waited longer than 30 minutes (`MERGE_GROUP_STARVED_MINUTES = 30`), with regression coverage in [`scripts/dev/tests/test_merge_train_guard.py`](scripts/dev/tests/test_merge_train_guard.py).
 
 
 - **Every hosted-runner disk cleanup calls `scripts/ci/free-runner-disk.sh`.**
@@ -2534,12 +2564,16 @@ Contributed by luoye-cpu.
   refuses. Updates stay below Python 3.15 during the 1.0.0 freeze (ADR-3312).
 
 
-- Reviewed Renovate updates now carry `hold`. The catch-all rule omits the label
-  so automerged updates can land. Regression tests detect missing reviewed rules,
-  missing or misplaced holds, holds that can reach automerged updates,
-  unsupported selectors on review or automerge rules, and `overrideDatasource`,
-  `overrideDepName`, or `overridePackageName` overrides on any package rule.
-  The merge train guard now refuses pull requests that carry `hold`.
+- Reviewed Renovate updates now carry `hold`
+  ([`renovate.json`](renovate.json)). The catch-all rule omits the label so
+  automerged updates can land. Regression tests
+  ([`test_renovate_review_hold.py`](scripts/ci/tests/test_renovate_review_hold.py))
+  detect missing reviewed rules, missing or misplaced holds, holds that can
+  reach automerged updates, unsupported selectors on review or automerge rules,
+  and `overrideDatasource`, `overrideDepName`, or `overridePackageName`
+  overrides on any package rule. The merge train guard
+  ([`merge_train_guard.py`](scripts/dev/merge_train_guard.py)) now refuses pull
+  requests that carry `hold`.
 
 
 - The backend receipt of the JSON report (`backend_used`, `feature_backends`)
@@ -2841,6 +2875,19 @@ Contributed by luoye-cpu.
 
 ### Removed
 
+- **vmafx-tune**: removed transitional Go import paths
+  `pkg/tune/codec`, `pkg/tune/predictor` and `pkg/tune/pyjson`. Import
+  [`pkg/codecadapter`](pkg/codecadapter), [`pkg/predictor`](pkg/predictor) and
+  [`pkg/pyjson`](pkg/pyjson) instead
+  ([ADR-1137](docs/adr/1137-go-dedup-tune-shadow.md)).
+
+  - Replace `tune/predictor.New(path, log)` with `predictor.NewWithModel(ctx, path, log)`. Pass a context that lives as long as the predictor is in use. Pass `slog.Default()` where you previously passed `nil`.
+  - Replace `tune/predictor.PickCRF(p, features, target, codec)` with `p.PickCRF(features, target, codec)`.
+  - Replace `tune/pyjson.Marshal(v, indent)` with `pyjson.Marshal(v, pyjson.Options{SortKeys: true, Indent: strings.Repeat(" ", indent)})` for positive indents. The old indent helper used `indent` spaces per nesting level for positive values and selected compact output for `indent <= 0`. Pass `Indent: ""` for zero and negative values. The new function returns `([]byte, error)`. Use `string(out)` if you need the previous string result.
+  - Replace `tune/pyjson.MustMarshal(v, indent)` with a call to `pyjson.Marshal` and handle the returned error.
+  - The names `predictor.ResolutionClass`, `pyjson.MarshalStrict`, `pyjson.FormatFloat`, `pyjson.EncodeString`, `codecadapter.Get`, `codecadapter.Known` and `codecadapter.Adapter` stay the same.
+
+
 - **SYCL**: removed the internal flagless `vmaf_sycl_graph_register()`
   compatibility entry point. `vmaf_sycl_graph_register_flags()` is now the
   only combined-graph registration function, so every extractor registers
@@ -3051,6 +3098,14 @@ Contributed by luoye-cpu.
 - **Align the `packaging` pin across the build locks and check co-installed locks.** The release wheels dry run installs `requirements/locks/package-build.txt` and `requirements/locks/twine.txt` in one `pip install`; after a dependency update the two pinned `packaging` 26.3 and 26.4, so pip stopped with `ResolutionImpossible`. Every lock now pins `packaging` 26.4, and `scripts/ci/check_python_dependency_locks.py check` refuses a pip command whose hash locks pin a shared package to different versions.
 
 
+- Pin ShellCheck for workflow and composite action linting so local runs and CI
+  report the same findings
+  ([`pinned_shellcheck.py`](scripts/lib/pinned_shellcheck.py));
+  [`run_actionlint.py`](scripts/ci/run_actionlint.py) refuses caller
+  `-shellcheck` and `--shellcheck` flags (use `SHELLCHECK_BIN` instead), as
+  [`test_run_actionlint.py`](scripts/ci/tests/test_run_actionlint.py) checks.
+
+
 - **ADR allocator scans open pull request heads to avoid fork PR collisions.**
   In claim mode, `scripts/adr/next-free.sh` queries `gh` for open pull request
   head commit SHAs and scans their `docs/adr` trees alongside origin branches.
@@ -3110,6 +3165,19 @@ Contributed by luoye-cpu.
   without a per-test timeout retain the unscaled base cap. With plugin autoload
   disabled it loads pytest-timeout explicitly, and without `SIGALRM` it uses the
   thread timeout method.
+
+
+- **`AGENTS.d` co-changed test check after `master` merges ([`agents_cochange_check.py`](scripts/docs/agents_cochange_check.py)).**
+  A branch that merged `master` failed `check-agents-cochange` on findings that were not its own:
+  committing a merge whose resolution touched a test or an `AGENTS.d` page read the whole staged
+  diff against `HEAD`, and pushing a `master` merge read the whole push range, so every test
+  `master` brought in was checked again (hundreds of findings on one push). During a merge the
+  check now keeps only the staged paths that also differ from every `MERGE_HEAD` commit, the
+  resolution set `pre-commit` itself selects; a ref range keeps only the paths that also differ
+  from the default branch (`origin/HEAD`, else `origin/master`). A `MERGE_HEAD` without a commit
+  id fails closed with exit `2`. Covered by
+  [`test_agents_cochange_check.py`](scripts/docs/tests/test_agents_cochange_check.py) and
+  documented in the [agents index guide](docs/development/agents-index.md#co-changed-test-check).
 
 
 - CI: the Required Checks Aggregator waits out GitHub API 5xx answers for 15
@@ -3243,6 +3311,12 @@ Contributed by luoye-cpu.
   breaks system packages without it (`--user` installs are exempt).
 
 
+- **CI:** pull request workflows also run on `ready_for_review`, so a run the
+  merge train cancelled on a held draft starts again when the draft is marked
+  ready (plurano/horistes ADR-0106;
+  [`pr-type-label.yml`](.github/workflows/pr-type-label.yml)).
+
+
 - **Changes to shared `scripts/lib` helpers and `scripts/__init__.py` now run the Build workflow's Python test legs.** A test fails when a helper imported by the Python tests is missing from the selector.
 
 
@@ -3324,9 +3398,13 @@ Contributed by luoye-cpu.
 
 
 - **Windows job containment cleanup.** Failed Windows job containment in
-  `safe_subprocess.py` and its vendored `rc1-tester` copy now suppresses
-  `OSError` rather than only `ProcessLookupError` when killing the suspended
-  child, so a kill `OSError` no longer loses the original containment error.
+  [`safe_subprocess.py`](scripts/lib/safe_subprocess.py) and its vendored `rc1-tester`
+  [copy](tools/rc1-tester/src/vmaf_rc1_tester/_safe_subprocess.py) now suppresses `OSError` rather
+  than only `ProcessLookupError` when killing the suspended child, so a kill `OSError` no longer
+  loses the original containment error. Two tests in
+  [`test_safe_subprocess.py`](scripts/lib/test_safe_subprocess.py),
+  `test_contain_windows_child_keeps_failure_when_kill_raises` and
+  `test_contain_windows_child_keeps_any_failure_when_kill_raises`, cover it.
 
 
 - **The controller no longer writes its job queue into the working directory.**
@@ -3572,6 +3650,24 @@ Contributed by luoye-cpu.
   `testdata/bench_backends.py` resolves its default `core/build/tools/vmaf`
   against the repository root, and `testdata/bench_perf.py` records an FFmpeg
   output flood as a failed backend row instead of aborting the run.
+
+
+- **The reported fps no longer restarts its timer when the first `clock()` reads 0.**
+  `vmaf_feature_collector_append()` took a zero `timer.begin` to mean that timing had not started,
+  but `clock()` on Windows counts milliseconds from process start and can read 0 on its first
+  call, so a later frame stamped the start again and the CPU-time fps came out too high. An
+  explicit flag now marks the start of both timers (twin of the upstream Netflix/vmaf fix on
+  branch fix/fps-timer-started-flag of vidiko/netflix-vmaf-contributions;
+  [`feature_collector.cpp`](core/src/feature/feature_collector.cpp),
+  [`test_feature_collector.c`](core/test/test_feature_collector.c)).
+
+
+- **Changelog fragment check on push:** a push of a branch that merged
+  `master` is no longer refused for listed fragments that `master` itself
+  edited. On a ref range the check counts a fragment only when it also
+  differs from the default branch, the scope the AGENTS.d co-change check
+  uses
+  ([`test_check_fragment_evidence_links.py`](scripts/ci/tests/test_check_fragment_evidence_links.py)).
 
 
 - **Check `vmafx_rgb_plan_init()` and zero-initialise `VmafxRgbPlan` in `frame_import.c`.** Without LTO on MinGW GCC DLL builds (#3262), GCC could not see across translation units that `vmafx_rgb_check_statement()` had already validated the RGB matrix and ranges, and because mingw-w64's `_assert()` is not `noreturn` (and `assert()` is elided under `NDEBUG`), `fill_plane()` failed `-Werror=maybe-uninitialized` on `VmafxRgbPlan rgb`. `fill_plane()` now zero-initialises `rgb` and returns an error when `vmafx_rgb_plan_init()` fails, `convert_planes()` frees its aligned buffer and propagates the failure, and `bind_frame()` maps it to `VMAFX_E_INVALID`.
@@ -3876,6 +3972,14 @@ Contributed by luoye-cpu.
 
 
 - **CI:** the mypy gate counts repeated findings, so a new occurrence of an inherited error is reported even when its path, code and message match.
+
+
+- **Netflix fixture caching** now restores verified clips before use, verifies
+  clip MD5 digests via BSD `md5 -q` on macOS when `md5sum` is absent, and
+  reserves the post-test resource cache for Python tox jobs
+  ([`action.yml`](.github/actions/netflix-fixtures/action.yml),
+  [`fetch-test-yuvs.sh`](scripts/test/fetch-test-yuvs.sh),
+  [`test_fetch_test_yuvs.py`](scripts/ci/tests/test_fetch_test_yuvs.py)).
 
 
 - CI: Renovate's CI Node.js pull request can pass the dependency-only deliverables exemption and move Node to a new major while the engine-locked documentation workflow keeps its own major until the next engine pin move.
@@ -4319,6 +4423,9 @@ Contributed by luoye-cpu.
   render bound twice in two days (ADR-3373).
 
 
+- **Scorecard Master Gate partial re-runs:** [`scorecard.yml`](.github/workflows/scorecard.yml) now exposes the `analysis` job's artifact name via `jobs.analysis.outputs.artifact` and downloads `${{ needs.analysis.outputs.artifact }}` in `gate`, so re-running failed jobs still finds the earlier `analysis` attempt's artifact; [`check_gitea_artifact_steps.py`](scripts/ci/check_gitea_artifact_steps.py) refuses `github.run_attempt` in `download-artifact` `name` and `pattern` inputs.
+
+
 - `vmafx-server` no longer cuts a `Score` or `ScoreStream` RPC that runs
   longer than about two minutes: the gRPC framework rotates connections after
   2 minutes with a 5 s grace for running RPCs, and the server now gives them
@@ -4562,6 +4669,29 @@ Contributed by luoye-cpu.
 - **Installed merge-train adapters work outside a checkout.** Releases include the gateway's derived `scripts.lib` dependencies and bind every library hash at launch. Caller and state-directory packages cannot replace release imports; library-only updates create a new release without changing the old one. A relative import, a `scripts.*` import outside `scripts.lib`, or a dynamic `__import__`/`import_module` call now refuses the preview instead of shipping a release that fails to import.
 
 
+- **`vmafx-tune-go sidecar` keeps the ONNX model for the whole command.**
+  The model session used to keep a 30 s load context that ended when setup
+  finished, so every later prediction fell back to the analytical curve. It
+  now lives on the command context, and the 30 s load timeout is gone.
+  A fit saved by `sidecar --model` before this fix learned its correction
+  against the analytical curve, and the default `predictor_v1` namespace
+  still loads it. Before the next `sidecar --model` run, delete
+  `predictor_v1/` under the sidecar cache directory (the `--cache-dir` you
+  pass, else `${XDG_CACHE_HOME:-~/.cache}/vmaf-tune/sidecar/`; the
+  `host-uuid` file beside it can stay), or pass a new `--predictor-version`
+  such as `predictor_v2` on every later `sidecar --model` run: the old fit
+  stays on disk under `predictor_v1` and loads again whenever the flag is
+  left out. Runs without `--model` need no reset. Test:
+  `TestBuildSidecarPredictorKeepsCommandContext` in
+  [`sidecar_test.go`](cmd/vmafx-tune/cmd/sidecar_test.go).
+
+
+- **`vmafx-tune-go sidecar record` uses one VMAF prediction per capture.** The
+  reported baseline and residual now match the values used to update the
+  saved sidecar fit. Test: `TestSidecarRecordUsesSingleBaseline` in
+  [`sidecar_test.go`](cmd/vmafx-tune/cmd/sidecar_test.go).
+
+
 - **The upstream push gate counts `libvmaf/tools/test/` as a test directory for C04.** Upstream
   Netflix/vmaf keeps the tests of the `vmaf` tool there, so a branch that added one beside a
   `libvmaf/tools/` change still needed a C04 self-review reason
@@ -4712,6 +4842,9 @@ Contributed by luoye-cpu.
   parameter; the mode is masked to those two bits, as the old calls effectively did.
 
 
+- **Workflow shell steps under ShellCheck 0.12:** eight workflows no longer pipe a command into `grep -q` under `pipefail` (SC2337) or copy directories with `cp -r` (SC2336). Each check now reads the command output once and matches it with a here-string, so an early `grep -q` exit can no longer fail the step through SIGPIPE, and the directory copies use `cp -R`. Touched: [`build.yml`](.github/workflows/build.yml), [`e2e-k8s.yml`](.github/workflows/e2e-k8s.yml), [`libvmaf-build-matrix.yml`](.github/workflows/libvmaf-build-matrix.yml), [`lint-and-format.yml`](.github/workflows/lint-and-format.yml), [`observability-compose.yml`](.github/workflows/observability-compose.yml), [`pr-type-label.yml`](.github/workflows/pr-type-label.yml), [`rule-enforcement.yml`](.github/workflows/rule-enforcement.yml) and [`sycl-parity.yml`](.github/workflows/sycl-parity.yml).
+
+
 - Built-in JSON and BRISQUE models and HIP kernel blobs now declare the exact
   `unsigned char[]` and `unsigned int` types emitted by `xxd -i`. Read-only
   access remains const-qualified at use sites. The CPU build compiles model
@@ -4727,6 +4860,9 @@ Contributed by luoye-cpu.
   bytes, so half the picture held the frame and the next frame started at the wrong offset (port of
   Netflix/vmaf PR 1682). A stream deeper than the picture, or an 8-bit picture, is now refused. The
   `vmaf` CLI does not use this reader, so its scores do not change.
+
+
+- Closing a [decoder stream](pkg/y4mdecode/y4mdecode.go) during a read now stops ffmpeg and reaps it once, preventing scoring from hanging during cleanup.
 
 
 ### Security
@@ -4782,9 +4918,10 @@ Contributed by luoye-cpu.
 
 - **The Go toolchain moves from 1.27.4 to 1.27.5** for GO-2026-7037,
   GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052.
-  `go.mod` declares `go 1.27.5`, and the release, development and
+  [`go.mod`](go.mod) declares `go 1.27.5`, and the release, development and
   observability images use the `golang:1.27-trixie` digest that carries
-  Go 1.27.5 (`sha256:0927a69e8e51`).
+  Go 1.27.5 (`sha256:0927a69e8e51`), as in
+  [`Dockerfile.go-server`](Dockerfile.go-server).
 
 
 - **`github.com/andybalholm/brotli` moves from v1.2.6 to v1.2.7** for GO-2026-6888
@@ -4812,11 +4949,14 @@ Contributed by luoye-cpu.
   `golang.org/x/net`.
 
 
-- **`golang.org/x/net` moves from v0.63.0 to v0.64.0** for GO-2026-7051 (excessive CPU use in
-  IDNA processing in `net/http`), which `govulncheck` traces from the operator's trainer status
-  poll (`cmd/vmafx-operator/internal/controller/vmafxmodeltraining_controller.go`). v0.64.0
-  requires `golang.org/x/crypto` v0.60.0, so that module moves from v0.59.0 too. With both,
-  `scripts/ci/govulncheck-gate.py` and the pre-push `security` hook report no finding.
+- **`golang.org/x/net` moves from v0.63.0 to v0.64.0** for GO-2026-7051
+  (excessive CPU use in IDNA processing in `net/http`), which `govulncheck`
+  traces from the operator's trainer status poll
+  ([`vmafxmodeltraining_controller.go`](cmd/vmafx-operator/internal/controller/vmafxmodeltraining_controller.go)).
+  v0.64.0 requires `golang.org/x/crypto` v0.60.0, so that module moves from
+  v0.59.0 too. With both,
+  [`govulncheck-gate.py`](scripts/ci/govulncheck-gate.py) and the pre-push
+  `security` hook report no finding.
 
 
 - **The `cpp/large-parameter` exception names code-scanning alert 1602.** Regenerating the compatibility conformance table moved the by-value `vmaf_picture_wrap()` thunk, so CodeQL reopened alert 1547 as 1602 on the same file and rule. The declared exception in `.config/lint-exceptions.d/codeql-large-parameter.toml` already covers that file; its header now lists 1602, which is dismissed as "won't fix" with the same expiry.

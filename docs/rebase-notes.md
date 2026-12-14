@@ -8,6 +8,35 @@ search:
 # Rebase notes
 
 <!-- rebase-notes:fragments:begin (rendered from docs/rebase-notes.d/; do not edit) -->
+## The fps timers start on an explicit flag (2026-12-08)
+
+`fix/fps-timer-started-flag`, twin of the upstream Netflix/vmaf fix on branch
+`fix/fps-timer-started-flag` of vidiko/netflix-vmaf-contributions.
+
+- `core/src/feature/feature_collector.h`: the `timer` struct of
+  `VmafFeatureCollector` gains `bool started`.
+- `core/src/feature/feature_collector.cpp`: `vmaf_feature_collector_append()`
+  stamps `timer.begin` and `wall_timer.begin` once, when `timer.started` is
+  false, instead of treating a zero `begin` as unset; `wall_clock_now()` no
+  longer nudges a zero time to 1 ns.
+- **On sync**: when the upstream fix lands, keep one flag for both timers (the
+  fork adds `wall_timer`); `test_feature_collector_timer_begin_stamped_once`
+  in `core/test/test_feature_collector.c` fails if either `begin` is stamped
+  twice.
+
+## FFmpeg patches 0003 and 0004 use context FFmpeg n9.0.2 and n9.1 share (2026-12-11)
+
+- `ffmpeg-patches/0003-add-vmafx-filter.patch`: the `enabled libvmafx` check in
+  `configure` follows the `libvorbis` check, and the `VMAFX` and `VMAFX_TUNE`
+  object lines in `libavfilter/Makefile` precede the `VMAFMOTION` line.
+  `0004-add-vmafx-pre-filter.patch` adds the `VMAFX_PRE` line after
+  `VMAFX_TUNE`. FFmpeg n9.1 rewrote the `libvmaf` check and added a `VQE_AMF`
+  line, both inside the old hunk context.
+- **On a refresh or a conflict**: keep these lines where both releases carry
+  the same three lines around them, so the stack applies on the pinned n9.0.2
+  series and on the n9.1 series of `vidiko/ffmpeg-patches` until the pins move.
+  `python3 scripts/ci/ffmpeg_patch_stack.py --check` replays the pinned base.
+
 ## Shared-only white-box archives (#3777) (2026-12-07)
 
 `r241/3777-shared-archive`, no ADR (build fix). Fork-only: in a
