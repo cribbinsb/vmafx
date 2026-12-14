@@ -215,14 +215,19 @@ repos:
         #   repository's, so a style edit here would make them drift.
         exclude: '^(\.agents|\.claude)/skills/(social-text|caveman|adhd-format)/|^subprojects/|^core/test/data/|^python/test/resource/|^compat/python-vmaf/resource/|^compat/python-vmaf/matlab/|^model/|(^|/)testdata/|^docs/adr/README\.md$|^CHANGELOG\.md$|^docs/adr/_index_fragments/|^docs/rebase-notes\.d/|^changelog\.d/|^tools/figures/'
 
-  - repo: https://github.com/rhysd/actionlint
-    rev: v1.7.12
+  - repo: local
     hooks:
       - id: actionlint
         # ADR-2199: actionlint deadlocks when a `run:` script is larger than the pipe
         # it writes to shellcheck before starting it, which a user holding many
         # pipes makes common. The wrapper runs it under a deadline and fails loudly.
-        entry: python3 scripts/ci/run_actionlint.py
+        name: actionlint (pinned shellcheck, bounded run)
+        entry: python scripts/ci/run_actionlint.py
+        language: python
+        additional_dependencies: ['actionlint-py==1.7.12.25', 'shellcheck-py==0.11.0.1']
+        files: '^\.github/workflows/'
+        types: [yaml]
+        pass_filenames: false
 
   # Composite actions under .github/actions/ are not workflows: actionlint rejects
   # them ("jobs section is missing"). The GitHub action schema is checked here, the
@@ -816,15 +821,21 @@ repos:
 
       - id: check-composite-actions
         name: Composite actions keep their structure and shellcheck-clean run blocks
-        entry: python3 scripts/ci/check_composite_actions.py
-        language: system
+        entry: python scripts/ci/check_composite_actions.py
+        language: python
+        # scripts/lib/pinned_shellcheck.py accepts only the pinned ShellCheck; PyYAML parses
+        # the composite action manifests. Both versions equal requirements/locks/tooling-tests.txt.
+        additional_dependencies: ['shellcheck-py==0.11.0.1', 'pyyaml==6.0.4']
         files: '^(\.github/actions/|scripts/ci/check_composite_actions\.py$)'
         pass_filenames: false
 
       - id: test-check-composite-actions
         name: Composite-action check keeps positive, negative and boundary cases
-        entry: python3 scripts/ci/tests/test_check_composite_actions.py
-        language: system
+        entry: python scripts/ci/tests/test_check_composite_actions.py
+        language: python
+        # scripts/lib/pinned_shellcheck.py accepts only the pinned ShellCheck; PyYAML parses
+        # the composite action manifests. Both versions equal requirements/locks/tooling-tests.txt.
+        additional_dependencies: ['shellcheck-py==0.11.0.1', 'pyyaml==6.0.4']
         files: '^(scripts/ci/(check_composite_actions\.py|tests/test_check_composite_actions\.py)|\.pre-commit-config\.yaml)$'
         pass_filenames: false
 

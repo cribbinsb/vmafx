@@ -509,20 +509,27 @@ device source (the CUDA / HIP decouple header, the Metal kernels) for the host, 
 
 ## GitHub Actions workflow validation
 
-Workflow files under `.github/workflows/` are validated against
-`.github/actionlint.yaml` using `actionlint` pinned to `v1.7.12`
-(HISS-11 hermetic supply chain pin).
+The `actionlint` hook checks GitHub Actions workflows whenever staged changes
+include YAML files under `.github/workflows/`. It installs actionlint `v1.7.12`
+and ShellCheck `0.11.0` from PyPI using `actionlint-py==1.7.12.25` and
+`shellcheck-py==0.11.0.1`. The actionlint settings live in `.github/actionlint.yaml`.
 
-The pre-commit hook runs on staged workflow files:
+To check all workflows:
 
 ```bash
 pre-commit run actionlint --all-files
 ```
 
 Both the hook and `make lint-actions` run actionlint through
-`scripts/ci/run_actionlint.py` ([ADR-2199](../adr/2199-actionlint-bounded-run.md)),
-which gives it 90 seconds (`ACTIONLINT_TIMEOUT_S`; a healthy run takes about
-one). actionlint v1.7.12 writes the script of a `run:` block to shellcheck's
+`scripts/ci/run_actionlint.py`. The wrapper reads the ShellCheck pin from
+`.pre-commit-config.yaml`, passes `-shellcheck=<path>` to actionlint, refuses
+caller `-shellcheck` and `--shellcheck` flags with exit 2, and exits 2 for a
+version other than the pin or 127 if ShellCheck is missing. For local runs, set
+`SHELLCHECK_BIN` to a ShellCheck `0.11.0` executable or run
+`pip install shellcheck-py==0.11.0.1` in your active Python environment.
+
+The wrapper gives actionlint 90 seconds by default (`ACTIONLINT_TIMEOUT_S`).
+actionlint v1.7.12 writes the script of a `run:` block to shellcheck's
 stdin pipe before it starts shellcheck, so it hangs when the script is larger
 than the pipe, and the kernel shrinks the pipes of a user who holds more than
 `fs.pipe-user-pages-soft` pages in total (many builds and agents at once). A
@@ -533,6 +540,7 @@ its dump; `ACTIONLINT_DUMP_DIR` chooses the directory, the temporary directory b
 default); it is a failure, never a pass. Find the process that holds the pipes
 (`ls -l /proc/*/fd | grep -c pipe`) and run again. The defect is upstream
 (rhysd/actionlint#702).
+See [ADR-2199](../adr/2199-actionlint-bounded-run.md) for the timeout design.
 
 To validate workflows, composite actions and hosted runner labels across the
 repository without pre-commit, run:
@@ -552,6 +560,8 @@ get their own two checks, run by the same pre-commit job in CI:
 | `check-github-actions` ([check-jsonschema](https://github.com/python-jsonschema/check-jsonschema) `0.38.2`) | `.github/actions/*/action.yml` | The GitHub action manifest schema |
 | `check-composite-actions` (`scripts/ci/check_composite_actions.py`) | every manifest under `.github/actions/` | `runs.using: composite`, a `description` on every input, one of `run` or `uses` per step, a `shell` on every `run` step; every `bash` and `sh` `run:` block goes through shellcheck with each `${{ ... }}` replaced by a placeholder and the same ignore list actionlint uses for a workflow block (`SC1091`, `SC2194`, `SC2050`, `SC2153`, `SC2154`, `SC2157`, `SC2043`) |
 
+The composite checker uses the same ShellCheck pin and exits 2 if ShellCheck
+is missing or its version differs from the pin.
 A step in another shell (`pwsh`, `cmd`, `python`) is printed as skipped with the
 reason `no checker for this shell`; the repository has none today.
 `test-check-composite-actions` keeps positive, negative and boundary cases for the

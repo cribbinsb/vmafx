@@ -191,7 +191,34 @@
         "pytest-timeout",
         "python-discovery",
         "pyyaml",
+        "shellcheck-py",
         "virtualenv"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The ShellCheck hook rev (https://github.com/shellcheck-py/shellcheck-py in .pre-commit-config.yaml; Renovate pre-commit manager depType \"repository\" and depName \"shellcheck-py/shellcheck-py\", https://docs.renovatebot.com/modules/manager/pre-commit/) is coupled to the shellcheck-py additional_dependencies pins on the actionlint and composite-action hooks in .pre-commit-config.yaml and to shellcheck-py in requirements/locks/tooling-tests.in (compiled into requirements/locks/tooling-tests.txt). scripts/ci/tests/test_run_actionlint.py requires the hook rev and additional_dependencies pins to agree, while the pre-commit-python rule above disables Renovate on those additional_dependencies pins until the lock refresh moves them (issue 3656), so the pre-commit manager must not update the hook rev alone.",
+      "matchManagers": [
+        "pre-commit"
+      ],
+      "matchDepTypes": [
+        "repository"
+      ],
+      "matchDepNames": [
+        "shellcheck-py/shellcheck-py"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The shellcheck-py input pin in requirements/locks/tooling-tests.in (compiled into requirements/locks/tooling-tests.txt, which installs shellcheck on PATH for the tooling suite) is coupled to the ShellCheck hook rev and the shellcheck-py additional_dependencies pins on the actionlint and composite-action hooks in .pre-commit-config.yaml: the input pin, hook rev and additional_dependencies pins move together by hand until the lock refresh owns them (issue 3656), and scripts/lib/pinned_shellcheck.py and scripts/ci/tests/test_run_actionlint.py require the ShellCheck pins to agree.",
+      "matchManagers": [
+        "pip_requirements"
+      ],
+      "matchFileNames": [
+        "requirements/locks/tooling-tests.in"
+      ],
+      "matchPackageNames": [
+        "shellcheck-py"
       ],
       "enabled": false
     },

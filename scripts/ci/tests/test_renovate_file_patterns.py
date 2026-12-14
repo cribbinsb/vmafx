@@ -23,6 +23,7 @@ from typing import Any, ClassVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from scripts.lib import pinned_shellcheck
 from scripts.lib.renovate_regex import to_python
 from scripts.lib.safe_subprocess import run as run_command
 
@@ -869,8 +870,9 @@ def _fold_uv_pin_rules(
     current_value: str,
     version: str,
     update_type: str,
+    package: str,
 ) -> tuple[list[int], bool, Any, Any, Any]:
-    """Fold matching packageRules in order for one uv pin (Renovate main
+    """Fold matching packageRules in order for one PyPI pin (Renovate main
     208cd854196d, lib/util/package-rules/index.ts:64-137, mergeChildConfig).
     Returns (indices, enabled, groupName, groupSlug, automerge). A matching
     rule that sets groupName without groupSlug replaces an inherited groupSlug
@@ -883,8 +885,8 @@ def _fold_uv_pin_rules(
             "matchManagers": manager,
             "matchFileNames": path,
             "matchDatasources": "pypi",
-            "matchPackageNames": "uv",
-            "matchDepNames": "uv",
+            "matchPackageNames": package,
+            "matchDepNames": package,
             "matchUpdateTypes": update_type,
             "matchCurrentValue": current_value,
             "matchCurrentVersion": version,
@@ -894,7 +896,7 @@ def _fold_uv_pin_rules(
     automerge = config.get(manager, {}).get("automerge", config.get("automerge", False))
     group_name = config.get("groupName")
     group_slug = config.get("groupSlug")
-    for index in indices:
+    for index in indices[:MAX_PATTERN_LIST_LENGTH]:
         rule = rules[index]
         enabled = bool(rule.get("enabled", enabled))
         automerge = rule.get("automerge", automerge)
@@ -930,7 +932,7 @@ def _uv_group_finding(
         ("custom.regex", LOCK_MANIFEST, manifest_version, manifest_version),
     ):
         indices, is_enabled, group_name, group_slug, automerge = _fold_uv_pin_rules(
-            config, manager, path, current_value, version, update_type
+            config, manager, path, current_value, version, update_type, "uv"
         )
         if not is_enabled:
             disabled.append(f"{path}: {manager} uv ({update_type}) disabled")
@@ -2014,6 +2016,443 @@ class NodeCiVersionGroup(unittest.TestCase):
         self.assertEqual(
             self.findings(remove), ["no single custom manager for node / actions/node-versions"]
         )
+
+
+SHELLCHECK_PRECOMMIT_DOCS = "https://docs.renovatebot.com/modules/manager/pre-commit/"
+PRECOMMIT_HOOK_URL = re.compile(
+    r"^[ \t]*- repo:[ \t]*(https://github\.com/([^/\s#]+/[^/\s#]+?))"
+    r"(?:\.git)?[ \t]*(?:#[^\r\n]*)?\r?$",
+    re.MULTILINE,
+)
+
+
+def _shellcheck_repo_dep_name(precommit_text: str) -> tuple[str, str] | None:
+    """Extract (owner/repo, package_version) for the ShellCheck hook in .pre-commit-config.yaml."""
+    matches = [
+        dep_name
+        for url, dep_name in PRECOMMIT_HOOK_URL.findall(precommit_text)
+        if url == pinned_shellcheck.SHELLCHECK_REPO
+    ]
+    if len(matches) != 1:
+        return None
+    try:
+        _binary_version, package_version = pinned_shellcheck.parse_pin(
+            precommit_text, PRECOMMIT_CONFIG
+        )
+    except pinned_shellcheck.ShellCheckError:
+        return None
+    return matches[0], package_version
+
+
+def _fold_precommit_dep_enabled(
+    config: dict[str, Any],
+    dep_type: str,
+    dep_name: str,
+    datasource: str,
+    current_value: str,
+    version: str,
+    update_type: str,
+) -> tuple[list[int], bool]:
+    """Fold matching packageRules in order for one pre-commit dependency."""
+    indices = matching_package_rules(
+        config,
+        {
+            "matchManagers": "pre-commit",
+            "matchFileNames": PRECOMMIT_CONFIG,
+            "matchDatasources": datasource,
+            "matchDepTypes": dep_type,
+            "matchDepNames": dep_name,
+            "matchPackageNames": dep_name,
+            "matchUpdateTypes": update_type,
+            "matchCurrentValue": current_value,
+            "matchCurrentVersion": version,
+        },
+    )
+    enabled = bool(config.get("pre-commit", {}).get("enabled", False))
+    for index in indices[:MAX_PATTERN_LIST_LENGTH]:
+        enabled = bool(config["packageRules"][index].get("enabled", enabled))
+    return indices, enabled and _manager_enabled_by_list(config, "pre-commit")
+
+
+def _shellcheck_pin_fold_findings(
+    config: dict[str, Any], dep_name: str, package_version: str
+) -> list[str]:
+    """Check that ShellCheck pre-commit pins fold disabled while sibling hooks stay enabled."""
+    findings: list[str] = []
+    checks = (
+        ("repository", dep_name, "github-tags", f"v{package_version}", package_version, False),
+        (
+            "pre-commit-python",
+            "shellcheck-py",
+            "pypi",
+            f"=={package_version}",
+            package_version,
+            False,
+        ),
+        ("repository", "pre-commit/pre-commit-hooks", "github-tags", "v6.0.0", "6.0.0", True),
+    )
+    for update_type in ("patch", "minor", "major"):
+        for dep_type, name, datasource, current_value, version, expected in checks:
+            try:
+                _indices, is_enabled = _fold_precommit_dep_enabled(
+                    config, dep_type, name, datasource, current_value, version, update_type
+                )
+            except UnsupportedPackageRuleError as exc:
+                msg = (
+                    f"packageRules[{exc.rule_index}]: "
+                    f"the shellcheck check does not model {exc.key}={exc.value!r}"
+                )
+                if msg not in findings:
+                    findings.append(msg)
+                continue
+            if is_enabled is not expected:
+                state = "enabled" if is_enabled else "disabled"
+                findings.append(
+                    f"{PRECOMMIT_CONFIG}: pre-commit {dep_type} {name} ({update_type}) is {state}"
+                )
+    return findings
+
+
+def _shellcheck_pip_fold_findings(
+    config: dict[str, Any], current_value: str, pip_version: str
+) -> list[str]:
+    """Check that the tooling-tests.in shellcheck-py pin folds disabled across update types."""
+    findings: list[str] = []
+    for update_type in ("patch", "minor", "major"):
+        try:
+            _indices, is_enabled, _group, _slug, _automerge = _fold_uv_pin_rules(
+                config,
+                "pip_requirements",
+                TOOLING_INPUT,
+                current_value,
+                pip_version,
+                update_type,
+                "shellcheck-py",
+            )
+        except UnsupportedPackageRuleError as exc:
+            msg = (
+                f"packageRules[{exc.rule_index}]: "
+                f"the shellcheck check does not model {exc.key}={exc.value!r}"
+            )
+            if msg not in findings:
+                findings.append(msg)
+            continue
+        if is_enabled:
+            findings.append(
+                f"{TOOLING_INPUT}: pip_requirements shellcheck-py ({update_type}) is enabled"
+            )
+    return findings
+
+
+def shellcheck_hook_findings(config: dict[str, Any], read: Callable[[str], str]) -> list[str]:
+    """Every way renovate.json fails to hold the ShellCheck pins for lock refreshes."""
+    extracted = _shellcheck_repo_dep_name(read(PRECOMMIT_CONFIG))
+    if extracted is None:
+        return [f"{PRECOMMIT_CONFIG}: expected one GitHub {pinned_shellcheck.SHELLCHECK_REPO} pin"]
+    dep_name, package_version = extracted
+    pip_pins = re.findall(
+        r"^shellcheck-py(==([^\s#]+))[ \t]*\r?$", read(TOOLING_INPUT), re.MULTILINE
+    )
+    if len(pip_pins) != 1:
+        return [f"{TOOLING_INPUT}: expected one exact shellcheck-py pin"]
+    current_value, pip_version = pip_pins[0]
+    ignored = _is_ignored_by_renovate(PRECOMMIT_CONFIG, config.get("ignorePaths", []))
+    if ignored is None:
+        return [
+            f"{PRECOMMIT_CONFIG}: ignorePaths holds a pattern the shellcheck check does not model"
+        ]
+    if ignored:
+        return [f"{PRECOMMIT_CONFIG}: ignored by Renovate"]
+    findings = _shellcheck_pin_fold_findings(config, dep_name, package_version)
+    for finding in _shellcheck_pip_fold_findings(config, current_value, pip_version)[
+        :MAX_PATTERN_LIST_LENGTH
+    ]:
+        if finding not in findings:
+            findings.append(finding)
+    return findings
+
+
+class ShellCheckPreCommitPin(unittest.TestCase):
+    """Positive: the checked-in config disables pre-commit and pip_requirements
+    updates on the shellcheck-py hook rev, additional_dependencies pins, and
+    tooling-tests.in pin while leaving other pre-commit hooks and uv enabled.
+    Negative: removing a rule, matching the wrong target, re-enabling it later,
+    or adding an unmodeled matcher fails. Boundary: widening a disable rule to
+    all pre-commit repositories or all tooling-tests.in packages fails."""
+
+    config: ClassVar[dict[str, Any]]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        RenovateFilePatterns.setUpClass()
+        cls.config = RenovateFilePatterns.config
+
+    def findings(
+        self,
+        change: Callable[[dict[str, Any]], None] | None = None,
+        files: dict[str, str] | None = None,
+    ) -> list[str]:
+        """Evaluate shellcheck_hook_findings on a copy of renovate.json."""
+        config = json.loads(json.dumps(self.config))
+        if change is not None:
+            change(config)
+
+        def read(path: str) -> str:
+            """Return an overridden fixture file or the checked-in text."""
+            if files and path in files:
+                return files[path]
+            return (ROOT / path).read_text(encoding="utf-8")
+
+        return shellcheck_hook_findings(config, read)
+
+    @staticmethod
+    def _disable_rules(config: dict[str, Any]) -> list[dict[str, Any]]:
+        """Find packageRules that disable the shellcheck-py repository pin."""
+        return [
+            rule
+            for rule in config["packageRules"]
+            if rule.get("matchManagers") == ["pre-commit"]
+            and rule.get("matchDepTypes") == ["repository"]
+            and rule.get("matchDepNames") == ["shellcheck-py/shellcheck-py"]
+            and rule.get("enabled") is False
+        ]
+
+    @staticmethod
+    def _pip_disable_rules(config: dict[str, Any]) -> list[dict[str, Any]]:
+        """Find packageRules that disable the tooling-tests.in shellcheck-py pin."""
+        return [
+            rule
+            for rule in config["packageRules"]
+            if rule.get("matchManagers") == ["pip_requirements"]
+            and rule.get("matchFileNames") == [TOOLING_INPUT]
+            and rule.get("matchPackageNames") == ["shellcheck-py"]
+            and rule.get("enabled") is False
+        ]
+
+    def test_checked_in_config_disables_shellcheck_hook_rev(self) -> None:
+        """Positive: the checked-in rule matches and documents the coupling."""
+        self.assertEqual(self.findings(), [])
+        rules = self._disable_rules(self.config)
+        self.assertEqual(len(rules), 1)
+        description = str(rules[0].get("description", ""))
+        self.assertIn(SHELLCHECK_PRECOMMIT_DOCS, description)
+        self.assertIn("test_run_actionlint.py", description)
+        self.assertIn("3656", description)
+
+    def test_checked_in_config_disables_shellcheck_pip_input_pin(self) -> None:
+        """Positive: the checked-in pip_requirements rule disables shellcheck-py and documents it."""
+        self.assertEqual(self.findings(), [])
+        hook_rules = self._disable_rules(self.config)
+        pip_rules = self._pip_disable_rules(self.config)
+        self.assertEqual(len(hook_rules), 1)
+        self.assertEqual(len(pip_rules), 1)
+        self.assertEqual(
+            self.config["packageRules"].index(pip_rules[0]),
+            self.config["packageRules"].index(hook_rules[0]) + 1,
+        )
+        description = str(pip_rules[0].get("description", ""))
+        self.assertIn("test_run_actionlint.py", description)
+        self.assertIn("3656", description)
+
+    def test_missing_or_reenabled_pip_input_rule_fails(self) -> None:
+        """Negative: removing, mis-targeting, or re-enabling the pip_requirements rule fails."""
+        enabled_errors = [
+            f"{TOOLING_INPUT}: pip_requirements shellcheck-py ({kind}) is enabled"
+            for kind in ("patch", "minor", "major")
+        ]
+
+        def remove(config: dict[str, Any]) -> None:
+            """Drop the pip_requirements shellcheck-py disable rule."""
+            rules = self._pip_disable_rules(config)
+            self.assertEqual(len(rules), 1)
+            config["packageRules"] = [r for r in config["packageRules"] if r not in rules]
+
+        def wrong_package(config: dict[str, Any]) -> None:
+            """Point the pip_requirements disable rule at a different package name."""
+            rules = self._pip_disable_rules(config)
+            self.assertEqual(len(rules), 1)
+            for rule in rules[:MAX_PATTERN_LIST_LENGTH]:
+                rule["matchPackageNames"] = ["shellcheck"]
+
+        def reenable_later(config: dict[str, Any]) -> None:
+            """Append a later rule that re-enables pip_requirements shellcheck-py."""
+            config["packageRules"].append(
+                {
+                    "matchManagers": ["pip_requirements"],
+                    "matchFileNames": [TOOLING_INPUT],
+                    "matchPackageNames": ["shellcheck-py"],
+                    "enabled": True,
+                }
+            )
+
+        for mutation in (remove, wrong_package, reenable_later):
+            with self.subTest(mutation=mutation.__name__):
+                self.assertEqual(self.findings(mutation), enabled_errors)
+
+    def test_unmodeled_matcher_or_missing_pip_input_pin_fails(self) -> None:
+        """Negative: an unmodeled pip_requirements matcher or missing tooling-tests.in pin fails."""
+        rule_index = len(self.config["packageRules"])
+
+        def add_unmodeled_pip(config: dict[str, Any]) -> None:
+            """Append a pip_requirements shellcheck-py rule with an unmodeled matcher."""
+            config["packageRules"].append(
+                {
+                    "matchManagers": ["pip_requirements"],
+                    "matchFileNames": [TOOLING_INPUT],
+                    "matchPackageNames": ["shellcheck-py"],
+                    "matchConfidence": ["high"],
+                    "enabled": True,
+                }
+            )
+
+        self.assertEqual(
+            self.findings(add_unmodeled_pip),
+            [
+                f"packageRules[{rule_index}]: "
+                "the shellcheck check does not model matchConfidence=['high']"
+            ],
+        )
+        self.assertEqual(
+            self.findings(files={TOOLING_INPUT: "uv==0.13.6\n"}),
+            [f"{TOOLING_INPUT}: expected one exact shellcheck-py pin"],
+        )
+
+    def test_overbroad_pip_input_disable_fails_uv_group_check(self) -> None:
+        """Boundary: dropping matchPackageNames on the tooling-tests.in rule disables uv and fails."""
+        config = json.loads(json.dumps(self.config))
+        rules = self._pip_disable_rules(config)
+        self.assertEqual(len(rules), 1)
+        for rule in rules[:MAX_PATTERN_LIST_LENGTH]:
+            rule.pop("matchPackageNames", None)
+        uv_findings = uv_lock_generator_findings(
+            config, lambda path: (ROOT / path).read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            uv_findings,
+            [
+                "requirements/locks/tooling-tests.in: pip_requirements uv (patch) disabled",
+                "requirements/locks/tooling-tests.in: pip_requirements uv (minor) disabled",
+                "requirements/locks/tooling-tests.in: pip_requirements uv (major) disabled",
+            ],
+        )
+
+    def test_missing_or_mismatched_rule_fails(self) -> None:
+        """Negative: a missing rule, wrong depName/depType, or later re-enable fails."""
+        enabled_errors = [
+            f"{PRECOMMIT_CONFIG}: pre-commit repository shellcheck-py/shellcheck-py ({kind}) is enabled"
+            for kind in ("patch", "minor", "major")
+        ]
+
+        def remove(config: dict[str, Any]) -> None:
+            rules = self._disable_rules(config)
+            self.assertEqual(len(rules), 1)
+            config["packageRules"] = [r for r in config["packageRules"] if r not in rules]
+
+        def wrong_dep_name(config: dict[str, Any]) -> None:
+            rules = self._disable_rules(config)
+            self.assertEqual(len(rules), 1)
+            for rule in rules[:MAX_PATTERN_LIST_LENGTH]:
+                rule["matchDepNames"] = [pinned_shellcheck.SHELLCHECK_REPO]
+
+        def wrong_dep_type(config: dict[str, Any]) -> None:
+            rules = self._disable_rules(config)
+            self.assertEqual(len(rules), 1)
+            for rule in rules[:MAX_PATTERN_LIST_LENGTH]:
+                rule["matchDepTypes"] = ["pre-commit-python"]
+
+        def reenable_later(config: dict[str, Any]) -> None:
+            config["packageRules"].append(
+                {
+                    "matchManagers": ["pre-commit"],
+                    "matchDepTypes": ["repository"],
+                    "matchDepNames": ["shellcheck-py/shellcheck-py"],
+                    "enabled": True,
+                }
+            )
+
+        for mutation in (remove, wrong_dep_name, wrong_dep_type, reenable_later):
+            with self.subTest(mutation=mutation.__name__):
+                self.assertEqual(self.findings(mutation), enabled_errors)
+
+    def test_overbroad_disable_or_unmodeled_matcher_fails(self) -> None:
+        """Boundary and negative: disabling sibling hooks or an unmodeled matcher fails."""
+
+        def disable_all_repos(config: dict[str, Any]) -> None:
+            for rule in self._disable_rules(config)[:MAX_PATTERN_LIST_LENGTH]:
+                rule.pop("matchDepNames", None)
+
+        self.assertEqual(
+            self.findings(disable_all_repos),
+            [
+                f"{PRECOMMIT_CONFIG}: pre-commit repository pre-commit/pre-commit-hooks ({kind}) is disabled"
+                for kind in ("patch", "minor", "major")
+            ],
+        )
+        rule_index = len(self.config["packageRules"])
+
+        def add_unmodeled(config: dict[str, Any]) -> None:
+            config["packageRules"].append(
+                {
+                    "matchManagers": ["pre-commit"],
+                    "matchDepTypes": ["repository"],
+                    "matchDepNames": ["shellcheck-py/shellcheck-py"],
+                    "matchConfidence": ["high"],
+                    "enabled": True,
+                }
+            )
+
+        self.assertEqual(
+            self.findings(add_unmodeled),
+            [
+                f"packageRules[{rule_index}]: "
+                "the shellcheck check does not model matchConfidence=['high']"
+            ],
+        )
+
+    def test_comment_between_repo_and_rev_parses(self) -> None:
+        """Positive: an indented comment between repo: and rev: yields no expected-pin finding."""
+        text = (
+            "repos:\n"
+            f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
+            "    # Renovate disabled: coupled to actionlint and composite-action hooks.\n"
+            "    rev: v0.11.0.1\n"
+            "    hooks:\n"
+            "      - id: shellcheck\n"
+        )
+        self.assertEqual(self.findings(files={PRECOMMIT_CONFIG: text}), [])
+
+    def test_hooks_before_rev_parses(self) -> None:
+        """Positive: hooks: before rev: in the ShellCheck block yields no expected-pin finding."""
+        text = (
+            "repos:\n"
+            f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
+            "    hooks:\n"
+            "      - id: shellcheck\n"
+            "    rev: v0.11.0.1\n"
+        )
+        self.assertEqual(self.findings(files={PRECOMMIT_CONFIG: text}), [])
+
+    def test_missing_or_malformed_shellcheck_pin_reports_expected_pin(self) -> None:
+        """Negative: missing the ShellCheck repo or its rev: reports the expected-pin finding."""
+        expected = [
+            f"{PRECOMMIT_CONFIG}: expected one GitHub {pinned_shellcheck.SHELLCHECK_REPO} pin"
+        ]
+        no_shellcheck = (
+            "repos:\n"
+            "  - repo: https://github.com/pre-commit/pre-commit-hooks\n"
+            "    rev: v6.0.0\n"
+            "    hooks:\n"
+            "      - id: end-of-file-fixer\n"
+        )
+        missing_rev = (
+            "repos:\n"
+            f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
+            "    hooks:\n"
+            "      - id: shellcheck\n"
+        )
+        for label, text in (("no_shellcheck", no_shellcheck), ("missing_rev", missing_rev)):
+            with self.subTest(case=label):
+                self.assertEqual(self.findings(files={PRECOMMIT_CONFIG: text}), expected)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,9 @@
 # flawfinder is the flawfinder-new hook's pin: scripts/ci/tests/
 # test_check_flawfinder_new.py fails when it is not on PATH.
 # jsonschema validates the winget manifests in scripts/release/tests.
+# shellcheck-py is the actionlint and shellcheck hooks' pin: scripts/lib/
+# pinned_shellcheck.py refuses any other ShellCheck version, so the composite
+# action and actionlint tests need this one on PATH.
 # Semgrep is not here: it pins its own dependencies exactly and runs from the
 # semgrep-local hook's environment or the pinned image (ADR-3375).
 # tenacity is imported by research radar (.github/workflows/research-radar.yml:41-43) and tests.
@@ -25,5 +28,6 @@ pre-commit==4.7.0
 pytest-timeout==2.4.0
 pyyaml==6.0.4
 reuse==6.2.0
+shellcheck-py==0.11.0.1
 tenacity==9.2.1
 uv==0.13.6

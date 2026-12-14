@@ -22,13 +22,13 @@ workflow gets:
    (zizmor ``template-injection``); the step passes it through ``env:`` and quotes the
    variable instead. This holds for every shell, not only the ones shellcheck reads.
 
-Exit 0 when every action passes, 1 on a finding, 2 when shellcheck is missing.
+Exit 0 when every action passes, 1 on a finding, 2 when the pinned ShellCheck
+cannot be resolved.
 """
 
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -37,6 +37,10 @@ from typing import Any
 import yaml  # type: ignore[import-untyped]  # PyYAML ships no stubs in the hook env, as in scripts/ci/check-helm-selector-isolation.py
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from scripts.lib.pinned_shellcheck import ShellCheckError, resolve_shellcheck  # noqa: E402
+
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
 PLACEHOLDER = "__GHA_EXPRESSION__"
 SHELLCHECK_SHELLS = {"bash": "bash", "sh": "sh"}
@@ -119,11 +123,8 @@ def check_structure(manifest: object) -> list[str]:
     return findings
 
 
-def shellcheck_block(shell: str, script: str) -> str:
+def shellcheck_block(executable: str, shell: str, script: str) -> str:
     """Run shellcheck over one block; return its report, empty when clean."""
-    executable = shutil.which("shellcheck")
-    if executable is None:
-        return "shellcheck not found on PATH"
     cleaned = EXPRESSION.sub(PLACEHOLDER, script)
     result = subprocess.run(  # noqa: S603 -- fixed argv, script on stdin
         [
@@ -143,7 +144,9 @@ def shellcheck_block(shell: str, script: str) -> str:
     return result.stdout.strip() if result.returncode else ""
 
 
-def check_shell(manifest: dict[str, Any], label: str, notes: list[str]) -> list[str]:
+def check_shell(
+    manifest: dict[str, Any], label: str, notes: list[str], executable: str
+) -> list[str]:
     """shellcheck every bash and sh ``run`` block; record skips in ``notes``."""
     findings: list[str] = []
     steps = (manifest.get("runs") or {}).get("steps") or []
@@ -156,7 +159,7 @@ def check_shell(manifest: dict[str, Any], label: str, notes: list[str]) -> list[
                 f"{label}: step {index} shell={shell or '?'} skipped: no checker for this shell"
             )
             continue
-        report = shellcheck_block(shell, str(step["run"]))
+        report = shellcheck_block(executable, shell, str(step["run"]))
         if report:
             findings.append(f"{label}: step {index} ({step.get('name', 'unnamed')}):\n{report}")
     return findings
@@ -179,7 +182,7 @@ def check_run_expressions(manifest: dict[str, Any], label: str) -> list[str]:
     return findings
 
 
-def check_action(path: Path, root: Path, notes: list[str]) -> list[str]:
+def check_action(path: Path, root: Path, notes: list[str], executable: str) -> list[str]:
     """All findings for one action manifest."""
     label = str(path.relative_to(root))
     try:
@@ -188,15 +191,19 @@ def check_action(path: Path, root: Path, notes: list[str]) -> list[str]:
         return [f"{label}: invalid YAML: {exc}"]
     findings = [f"{label}: {item}" for item in check_structure(manifest)]
     if not findings:
-        findings = check_run_expressions(manifest, label) + check_shell(manifest, label, notes)
+        findings = check_run_expressions(manifest, label) + check_shell(
+            manifest, label, notes, executable
+        )
     return findings
 
 
 def main(argv: list[str]) -> int:
     """Check every composite action under the repository root (argv[1], default: this checkout)."""
     root = Path(argv[1]).resolve() if len(argv) > 1 else ROOT
-    if shutil.which("shellcheck") is None:
-        print("check_composite_actions: shellcheck not found on PATH", file=sys.stderr)
+    try:
+        executable = resolve_shellcheck()
+    except ShellCheckError as exc:
+        print(f"check_composite_actions: {exc}", file=sys.stderr)
         return 2
     actions = find_actions(root)
     if not actions:
@@ -208,7 +215,7 @@ def main(argv: list[str]) -> int:
     notes: list[str] = []
     findings: list[str] = []
     for path in actions:
-        findings.extend(check_action(path, root, notes))
+        findings.extend(check_action(path, root, notes, executable))
     for note in notes:
         print(f"note: {note}")
     for finding in findings:

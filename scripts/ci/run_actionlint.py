@@ -21,9 +21,13 @@ makes a Go program print the stack of every goroutine to stderr, saves that dump
 to a file it names (``ACTIONLINT_DUMP_DIR``, default the temporary directory:
 the stack is the evidence an upstream report needs and a hook's captured output
 is gone after the run; ``ACTIONLINT_DUMP_WAIT_S`` bounds the wait for it, default 10 s), terminates the whole process group, says why, and exits
-124. It never reports a pass for a run that did not finish. Every other outcome
-is actionlint's own: its output, its exit status. A missing actionlint is exit
-127.
+124. Before actionlint starts, the wrapper checks ShellCheck against the
+pre-commit pin and passes its absolute path to actionlint, refusing caller
+``-shellcheck`` and ``--shellcheck`` flags so a later argument cannot override
+the pin. This keeps workflow diagnostics consistent across hosts. Caller
+ShellCheck flags, a wrong or unverifiable ShellCheck version, or an invalid pin
+exits 2. A missing actionlint or ShellCheck exits 127. Completed actionlint runs
+pass through their output and exit status.
 
 Usage: run_actionlint.py [actionlint arguments...]
 """
@@ -43,6 +47,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from scripts.lib.pinned_shellcheck import ShellCheckError, resolve_shellcheck
 from scripts.lib.safe_subprocess import signal_process_group
 
 DEFAULT_TIMEOUT_S = 90.0
@@ -53,6 +58,7 @@ PIPE_SIZE_FCNTL = 1032  # F_GETPIPE_SZ on Linux
 FULL_PIPE_BYTES = 65536
 EXIT_TIMEOUT = 124
 EXIT_MISSING = 127
+MAX_ARGS = 4096
 
 
 def pipe_capacity() -> int | None:
@@ -61,7 +67,7 @@ def pipe_capacity() -> int | None:
         import fcntl  # noqa: PLC0415 - not available everywhere
 
         read_end, write_end = os.pipe()
-    except (ImportError, OSError):
+    except ImportError, OSError:
         return None
     try:
         return int(fcntl.fcntl(write_end, PIPE_SIZE_FCNTL))
@@ -156,7 +162,7 @@ def stop_hung(process: subprocess.Popen[str]) -> str:
         _out, remaining_err = process.communicate(timeout=KILL_WAIT_S)
         if remaining_err:
             dump = (dump + remaining_err) if dump else remaining_err
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         pass
     with contextlib.suppress(OSError, subprocess.SubprocessError):
         process.wait(timeout=KILL_WAIT_S)
@@ -180,9 +186,40 @@ def run_bounded(executable: str, args: list[str], limit: float) -> tuple[int, st
     return process.returncode, out, err, False
 
 
+def _caller_arg_error(args: Sequence[str]) -> str | None:
+    """Refuse caller arguments that set actionlint's -shellcheck option or exceed MAX_ARGS.
+
+    Go's flag package accepts -shellcheck, --shellcheck, -shellcheck=<value> and
+    --shellcheck=<value> (and a value-taking flag such as -ignore can consume a
+    preceding ``--``), while leaving distinct flag names (-shellcheckx,
+    ---shellcheck=) and file paths (shellcheck.yml, ./-shellcheck) untouched.
+    """
+    if len(args) > MAX_ARGS:
+        return f"too many arguments ({len(args)} > {MAX_ARGS})"
+    for arg in args[:MAX_ARGS]:
+        if arg in {"-shellcheck", "--shellcheck"} or arg.startswith(
+            ("-shellcheck=", "--shellcheck=")
+        ):
+            return (
+                f"{arg!r} is not allowed; the wrapper sets -shellcheck to the pinned "
+                "ShellCheck (use SHELLCHECK_BIN to point at a matching binary)"
+            )
+    return None
+
+
+def _find_actionlint() -> str | None:
+    """Return the configured or PATH actionlint binary, or None when missing."""
+    return os.environ.get("ACTIONLINT_BIN") or shutil.which("actionlint")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    """Validate the toolchain and run actionlint within the configured deadline."""
     args = list(sys.argv[1:] if argv is None else argv)
-    binary = os.environ.get("ACTIONLINT_BIN") or shutil.which("actionlint")
+    arg_error = _caller_arg_error(args)
+    if arg_error is not None:
+        print(f"run_actionlint: {arg_error}", file=sys.stderr)
+        return 2
+    binary = _find_actionlint()
     if not binary:
         print("run_actionlint: actionlint is not on PATH (set ACTIONLINT_BIN)", file=sys.stderr)
         return EXIT_MISSING
@@ -191,13 +228,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ValueError as exc:
         print(f"run_actionlint: {exc}", file=sys.stderr)
         return 2
+    try:
+        shellcheck = resolve_shellcheck()
+    except ShellCheckError as exc:
+        print(f"run_actionlint: {exc}", file=sys.stderr)
+        return EXIT_MISSING if exc.not_found else 2
     executable = str(Path(binary).resolve(strict=True))
     # A process started as a background job of a non-interactive shell inherits SIGQUIT as
     # ignored, and an ignored signal stays ignored across exec: the hung child would then
     # never print its stacks. The merge train runs that way (2026-10-08). Hand the child the
     # default disposition.
     signal.signal(signal.SIGQUIT, signal.SIG_DFL)
-    status, out, err, timed_out = run_bounded(executable, args, limit)
+    status, out, err, timed_out = run_bounded(
+        executable, [f"-shellcheck={shellcheck}", *args], limit
+    )
     if timed_out:
         dump = save_dump(err) if err else None
         print(diagnosis(limit, pipe_capacity(), dump), file=sys.stderr)
