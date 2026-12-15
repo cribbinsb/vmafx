@@ -5,6 +5,7 @@ paths:
   - scripts/ci/tests/test-check-vcs-version-not-bare-sha.sh
   - .github/workflows/macos-tester-bundle.yml
   - .github/workflows/docker-publish-tester.yml
+  - scripts/ci/tests/test_ci_impact.py
 invariant: `vcs_tag` and tester `git describe`: `--match 'v*.*.*'`, no `--always`; `fallback:`; `build.yml` `fetch-depth: 0`.
 area: release
 ---
