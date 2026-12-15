@@ -363,6 +363,38 @@ if grep -qiE -- '- \[x\].*Research digest' "$tmp_body"; then
     fail=1
   fi
 fi
+# Decision matrix — if ticked, expect the decision record in this diff: a
+# docs/research/NNNN-*.md digest, or a top-level docs/adr/NNNN-*.md that holds
+# '## Alternatives considered' at the head commit (.github/PULL_REQUEST_TEMPLATE.md).
+# A table left in the PR description alone is not a decision record. A digest counts
+# by name, as in the Research digest check above. The local validator
+# (scripts/ci/validate-pr-body.sh) names its checkout's head validator-head, so ADR
+# text is read at HEAD there.
+if grep -qiE -- '- \[x\].*Decision matrix' "$tmp_body"; then
+  matrix_rev="${diff_head}"
+  if [ "${diff_head}" = "validator-head" ]; then
+    matrix_rev="HEAD"
+  fi
+  matrix_record=""
+  while IFS= read -r f; do
+    if [[ "$f" =~ ^docs/research/[0-9]+- ]]; then
+      matrix_record="$f"
+      break
+    fi
+    [[ "$f" =~ ^docs/adr/[0-9]+-[^/]*\.md$ ]] || continue
+    [ "$(git cat-file -t "${matrix_rev}:${f}" 2>/dev/null)" = "blob" ] || continue
+    adr_text="$(git show "${matrix_rev}:${f}")"
+    if grep -qiE '^##[[:space:]]+Alternatives considered' <<<"$adr_text"; then
+      matrix_record="$f"
+      break
+    fi
+  done <"$tmp_diff"
+  if [ -z "$matrix_record" ]; then
+    echo "::error title=ADR-0108 decision matrix::Checkbox ticked but this PR adds or edits no docs/adr/NNNN-*.md holding '## Alternatives considered' and no docs/research/NNNN-*.md digest; a matrix in the PR description alone is not a decision record."
+    echo "  Hint: put the matrix in the ADR's '## Alternatives considered', OR untick the box AND write 'no alternatives: <reason>'."
+    fail=1
+  fi
+fi
 
 # CHANGELOG entry — if ticked, expect a new fragment file under
 # changelog.d/<section>/ (ADR-0221; CHANGELOG.md itself is rendered, ADR-2197).

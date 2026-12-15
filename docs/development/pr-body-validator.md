@@ -73,6 +73,7 @@ parser enforces:
    | Ticked item       | Required diff entry                              |
    |-------------------|--------------------------------------------------|
    | Research digest   | `^docs/research/[0-9]+-`                         |
+   | Decision matrix   | ADR with `## Alternatives considered`, or digest |
    | CHANGELOG fragment| `^CHANGELOG\.md` or `^changelog\.d/<sec>/.*\.md` |
    | Rebase note       | `^docs/rebase-notes\.md$`                        |
 
