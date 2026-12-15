@@ -9,6 +9,8 @@ import os
 import shutil
 import sys
 import tempfile
+import time
+from importlib import import_module
 from importlib.resources import files
 from pathlib import Path
 
@@ -20,6 +22,51 @@ HOOKS = ("pre-commit", "commit-msg", "pre-push", "pre-rebase")
 # Every hook lefthook installs calls its runner through this function
 # (lefthook v2 internal/templates/hook.tmpl).
 LEFTHOOK_SHIM = b"call_lefthook run "
+# AvailableHooks in Lefthook's internal/config/available_hooks.go is identical in
+# v2.1.14 (the CI pin in .github/workflows/standards-gate.yml) and v2.2.2.
+LEFTHOOK_HOOKS = frozenset(
+    (
+        "applypatch-msg",
+        "pre-applypatch",
+        "post-applypatch",
+        "pre-commit",
+        "pre-merge-commit",
+        "prepare-commit-msg",
+        "commit-msg",
+        "post-commit",
+        "pre-rebase",
+        "post-checkout",
+        "post-merge",
+        "pre-push",
+        "pre-receive",
+        "update",
+        "proc-receive",
+        "post-receive",
+        "post-update",
+        "reference-transaction",
+        "push-to-checkout",
+        "pre-auto-gc",
+        "post-rewrite",
+        "sendemail-validate",
+        "fsmonitor-watchman",
+        "p4-changelist",
+        "p4-prepare-changelist",
+        "p4-post-changelist",
+        "p4-pre-submit",
+        "post-index-change",
+    )
+)
+# MainConfigNames and LocalConfigNames in Lefthook's internal/config/loader.go are
+# identical in v2.1.14 (the CI pin in .github/workflows/standards-gate.yml) and v2.2.2.
+LEFTHOOK_CONFIG_NAMES = (
+    "lefthook",
+    ".lefthook",
+    ".config/lefthook",
+    "lefthook-local",
+    ".lefthook-local",
+    ".config/lefthook-local",
+)
+YAML_SUFFIXES = (".yml", ".yaml")
 SOURCES = {
     "pre-commit": "scripts/githooks/pre-commit.sh",
     "pre-push": "scripts/git-hooks/pre-push",
@@ -88,6 +135,74 @@ def managed_source_link(path: Path, common: Path) -> bool:
 def lefthook_owned(path: Path) -> bool:
     """A lefthook shim owns its hook (ADR-2012); the installer leaves it in place."""
     return path.is_file() and not path.is_symlink() and LEFTHOOK_SHIM in path.read_bytes()
+
+
+def read_lefthook_stages(path: Path) -> frozenset[str]:
+    """Read the Git hook keys from one self-contained Lefthook YAML config."""
+    try:
+        yaml = import_module("yaml")
+    except ImportError as error:
+        raise ValueError("PyYAML is unavailable") from error
+    if not path.is_file():
+        raise ValueError(f"{path.name} is not a regular config file")
+    try:
+        config = yaml.safe_load(path.read_bytes())
+    except (yaml.YAMLError, ValueError, RecursionError) as error:
+        raise ValueError(f"cannot parse {path.name}") from error
+    if not isinstance(config, dict):
+        raise ValueError(f"{path.name} has no top-level mapping")
+    if "extends" in config or "remotes" in config:
+        raise ValueError(f"{path.name} declares extends or remotes")
+    return LEFTHOOK_HOOKS.intersection(config)
+
+
+def lefthook_stages(root: Path) -> set[str]:
+    """Collect stages from the checkout's main and local Lefthook configs."""
+    if os.environ.get("LEFTHOOK_CONFIG"):
+        raise ValueError("LEFTHOOK_CONFIG is set")
+    configs = []
+    for name in LEFTHOOK_CONFIG_NAMES:
+        for suffix in (*YAML_SUFFIXES, ".json", ".jsonc", ".toml"):
+            path = root / f"{name}{suffix}"
+            try:
+                path.lstat()
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            if suffix not in YAML_SUFFIXES:
+                raise ValueError(f"{name}{suffix} uses an unsupported format")
+            configs.append(path)
+    if not configs:
+        raise ValueError("no Lefthook YAML config found")
+    stages: set[str] = set()
+    for path in configs:
+        stages.update(read_lefthook_stages(path))
+    return stages
+
+
+def retire_stale_lefthook_shims(root: Path, hooks: Path) -> None:
+    """Move unconfigured Lefthook shims to unique backups beside the hooks."""
+    try:
+        stages = lefthook_stages(root)
+    except (OSError, ValueError) as error:
+        print(f"install-hooks: lefthook stages unknown ({error}); lefthook shims left in place")
+        return
+
+    stamp = time.strftime("%Y%m%dT%H%M%S")
+    for hook in sorted(LEFTHOOK_HOOKS - stages):
+        path = hooks / hook
+        if not lefthook_owned(path):
+            continue
+        descriptor, backup = tempfile.mkstemp(prefix=f"{hook}.vmafx-stale-{stamp}-", dir=hooks)
+        try:
+            os.close(descriptor)
+            path.replace(backup)
+        except OSError:
+            Path(backup).unlink(missing_ok=True)
+            raise
+        print(
+            f"install-hooks: moved stale lefthook shim {path} "
+            f"(stage {hook} not in the lefthook config) to {backup}"
+        )
 
 
 def managed(path: Path, common: Path, template: bytes) -> bool:
@@ -184,6 +299,7 @@ def main() -> None:
         raise SystemExit("install-hooks: VMAFX_NATIVE_HOOKS must be 0 or 1")
     validate_sources(root, hooks, common, template)
     prepare_framework(root, framework)
+    retire_stale_lefthook_shims(root, hooks)
     content = template.replace(b"mode=framework", b"mode=native") if mode == "1" else template
     owned = [hook for hook in HOOKS if lefthook_owned(hooks / hook)]
     install_dispatchers(hooks, content)

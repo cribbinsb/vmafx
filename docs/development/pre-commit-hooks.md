@@ -132,8 +132,14 @@ The hooks run in Git for Windows' Bash. Set up a checkout once:
    `bash scripts/githooks/install.sh` (the command behind `make install-hooks`).
    Lefthook's `pre-commit`, `commit-msg` and `pre-push` jobs run through
    `framework-hooks.sh` and find `.venv` themselves. The installer keeps a
-   Lefthook shim at `.git/hooks/commit-msg`. If Lefthook does not own that hook,
-   the installer places the dispatcher there, which finds `pre-commit` on `PATH`.
+   configured Lefthook shim at `.git/hooks/commit-msg`. If Lefthook does not own
+   that hook, the installer places the dispatcher there, which finds `pre-commit`
+   on `PATH`. A shim for a stage the Lefthook config no longer names is stale.
+   The installer moves it to a `<hook>.vmafx-stale-<time>-*` backup beside the
+   original path and installs a dispatcher for `pre-commit`, `commit-msg`,
+   `pre-push`, or `pre-rebase`, leaving other stage paths empty. When
+   `LEFTHOOK_CONFIG` is non-empty or the installer cannot determine the stage
+   list, it prints the reason and leaves every shim in place.
    An unrecognized custom hook blocks installation.
 5. For pushes, install the push-stage tools into the same virtualenv:
    `requirements/locks/mypy.txt` (with `--require-hashes`) and

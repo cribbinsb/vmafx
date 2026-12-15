@@ -924,6 +924,7 @@ ir-diff-update:
 # and pre-rebase dispatchers (ADR-1241). Unknown custom hooks are refused;
 # replaced managed hooks are retained in unique backups. Native mode changes
 # only pre-commit formatting; all push and message checks remain active.
+# Stale Lefthook shims are moved to unique backups when the stage list is known.
 # See docs/development/pre-commit-hooks.md.
 install-hooks:
 	@scripts/githooks/install.sh

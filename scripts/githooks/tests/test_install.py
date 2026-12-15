@@ -70,6 +70,7 @@ if sys.argv[1] == 'commit-msg' and pathlib.Path(sys.argv[2]).read_text().startsw
 if sys.argv[1] == os.environ.get('HOOK_TEST_FAIL'):
     sys.exit(1)
 """
+LEFTHOOK_SHIM = '#!/bin/sh\ncall_lefthook()\n{\n  exit 0\n}\ncall_lefthook run "HOOK" "$@"\n'
 
 
 class HookInstallTests(unittest.TestCase):
@@ -136,6 +137,7 @@ class HookInstallTests(unittest.TestCase):
         self.env.pop("VMAFX_NATIVE_HOOKS", None)
         self.env.pop("VMAFX_GIT_HOOK_ARG1", None)
         self.env.pop("LEFTHOOK", None)
+        self.env.pop("LEFTHOOK_CONFIG", None)
         self.run_git("init", "-b", "master")
         self.run_git("config", "user.name", "Hook Test")
         self.run_git("config", "user.email", "hook-test@example.invalid")
@@ -274,6 +276,8 @@ class HookInstallTests(unittest.TestCase):
     def test_custom_regular_and_symlink_hooks_are_untouched(self) -> None:
         hooks = self.repo / ".git/hooks"
         path = hooks / "pre-push"
+        self.write("lefthook.yml", "pre-commit:\n")
+        stale = self.write_lefthook_shim("prepare-commit-msg")
         for symlink in (False, True):
             with self.subTest(symlink=symlink):
                 if symlink:
@@ -286,13 +290,20 @@ class HookInstallTests(unittest.TestCase):
                 self.assertIn("custom hooks left untouched", result.stderr)
                 self.assertEqual(path.readlink() if symlink else path.read_text(), before)
                 self.assertFalse((hooks / "pre-commit").exists())
+                self.assertEqual((hooks / "prepare-commit-msg").read_bytes(), stale)
+                self.assertEqual(list(hooks.glob("*.vmafx-stale-*")), [])
                 path.unlink()
+
+    def write_lefthook_shim(self, hook: str) -> bytes:
+        """Plant a Lefthook shim and return its original bytes."""
+        path = f".git/hooks/{hook}"
+        self.write(path, LEFTHOOK_SHIM.replace("HOOK", hook), executable=True)
+        return (self.repo / path).read_bytes()
 
     def test_install_leaves_lefthook_shims_in_place_and_installs_the_rest(self) -> None:
         hooks = self.repo / ".git/hooks"
-        shim = '#!/bin/sh\ncall_lefthook()\n{\n  exit 0\n}\ncall_lefthook run "HOOK" "$@"\n'
         for hook in ("pre-commit", "pre-push"):
-            self.write(f".git/hooks/{hook}", shim.replace("HOOK", hook), executable=True)
+            self.write_lefthook_shim(hook)
         result = self.install()
         self.assertIn("left lefthook's", result.stdout)
         dispatcher = (self.repo / "scripts/githooks/dispatch.sh").read_bytes()
@@ -307,6 +318,130 @@ class HookInstallTests(unittest.TestCase):
             self.run_git("commit", "--allow-empty", "-m", "bad message", check=False).returncode, 0
         )
         self.run_git("commit", "--allow-empty", "-m", "test: accepted")
+
+    def test_install_retires_stale_lefthook_shims(self) -> None:
+        """Retire both Git-only and dispatcher stages removed from the config."""
+        self.write("lefthook.yml", "rc:\nagent-checkpoint-tool:\npre-commit:\npre-push:\n")
+        hooks = self.repo / ".git/hooks"
+        shims = {
+            hook: self.write_lefthook_shim(hook)
+            for hook in ("pre-commit", "pre-push", "prepare-commit-msg", "pre-rebase")
+        }
+
+        result = self.install()
+
+        for hook in ("pre-commit", "pre-push"):
+            self.assertEqual((hooks / hook).read_bytes(), shims[hook])
+            self.assertEqual(list(hooks.glob(f"{hook}.vmafx-stale-*")), [])
+        self.assertFalse((hooks / "prepare-commit-msg").exists())
+        self.assertEqual(
+            (hooks / "pre-rebase").read_bytes(),
+            (self.repo / "scripts/githooks/dispatch.sh").read_bytes(),
+        )
+        for hook in ("prepare-commit-msg", "pre-rebase"):
+            backups = list(hooks.glob(f"{hook}.vmafx-stale-*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_bytes(), shims[hook])
+            self.assertIn(str(backups[0]), result.stdout)
+        self.assertIn("lefthook owns pre-commit, pre-push;", result.stdout)
+
+    def test_install_keeps_lefthook_stages_from_local_config(self) -> None:
+        """A stage declared only in the local config still owns its shim."""
+        self.write("lefthook.yml", "pre-commit:\n")
+        self.write("lefthook-local.yml", "prepare-commit-msg:\n")
+        shim = self.write_lefthook_shim("prepare-commit-msg")
+        hooks = self.repo / ".git/hooks"
+
+        self.install()
+
+        self.assertEqual((hooks / "prepare-commit-msg").read_bytes(), shim)
+        self.assertEqual(list(hooks.glob("*.vmafx-stale-*")), [])
+
+    def test_install_keeps_lefthook_shims_when_stages_are_unknown(self) -> None:
+        """Incomplete or invalid config discovery must leave shims in place."""
+        shim = self.write_lefthook_shim("prepare-commit-msg")
+        hooks = self.repo / ".git/hooks"
+        configs: tuple[dict[str, str], ...] = (
+            {},
+            {"lefthook.yml": "extends:\n"},
+            {"lefthook.yml": "pre-commit:\n", "lefthook.json": "{}\n"},
+            {".config/lefthook-local.yaml": "remotes:\n"},
+            {".lefthook.yaml": "pre-commit: [\n"},
+            {".lefthook-local.yml": "- pre-commit\n"},
+        )
+        for files in configs:
+            with self.subTest(files=files):
+                for path, contents in files.items():
+                    self.write(path, contents)
+                result = self.install()
+                self.assertEqual((hooks / "prepare-commit-msg").read_bytes(), shim)
+                self.assertEqual(list(hooks.glob("*.vmafx-stale-*")), [])
+                self.assertEqual(result.stdout.count("lefthook stages unknown"), 1)
+                self.assertRegex(
+                    result.stdout,
+                    r"(?m)^install-hooks: lefthook stages unknown \(.+\); "
+                    r"lefthook shims left in place$",
+                )
+                for path in files:
+                    (self.repo / path).unlink()
+
+    def test_install_keeps_lefthook_shims_with_config_override(self) -> None:
+        """Keep shims when Lefthook uses a config override."""
+        self.write("lefthook.yml", "pre-commit:\n")
+        self.write("other-lefthook.yml", "prepare-commit-msg:\n")
+        shim = self.write_lefthook_shim("prepare-commit-msg")
+        hooks = self.repo / ".git/hooks"
+        self.env["LEFTHOOK_CONFIG"] = "other-lefthook.yml"
+        self.addCleanup(self.env.pop, "LEFTHOOK_CONFIG", None)
+
+        result = self.install()
+
+        self.assertEqual(list(hooks.glob("*.vmafx-stale-*")), [])
+        self.assertEqual((hooks / "prepare-commit-msg").read_bytes(), shim)
+        self.assertEqual(
+            [line for line in result.stdout.splitlines() if "lefthook stages unknown" in line],
+            [
+                "install-hooks: lefthook stages unknown (LEFTHOOK_CONFIG is set); "
+                "lefthook shims left in place"
+            ],
+        )
+
+    def test_install_retires_stale_lefthook_shims_with_empty_config_override(self) -> None:
+        """Treat an empty override as unset and retire stale shims."""
+        self.write("lefthook.yml", "pre-commit:\n")
+        shim = self.write_lefthook_shim("prepare-commit-msg")
+        hooks = self.repo / ".git/hooks"
+        self.env["LEFTHOOK_CONFIG"] = ""
+        self.addCleanup(self.env.pop, "LEFTHOOK_CONFIG", None)
+
+        result = self.install()
+
+        self.assertFalse((hooks / "prepare-commit-msg").exists())
+        backups = list(hooks.glob("prepare-commit-msg.vmafx-stale-*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), shim)
+        self.assertIn(str(backups[0]), result.stdout)
+
+    def test_install_keeps_custom_hooks_for_unconfigured_lefthook_stages(self) -> None:
+        """Retirement leaves custom files and symlinked shims untouched."""
+        self.write("lefthook.yml", "pre-commit:\n")
+        name = "prepare-commit-msg"
+        hooks = self.repo / ".git/hooks"
+        path = hooks / name
+        custom = "#!/bin/sh\nexit 17\n"
+        self.write(f".git/hooks/{name}", custom, executable=True)
+
+        self.install()
+        self.assertEqual(path.read_text(), custom)
+
+        shim = self.write_lefthook_shim(name)
+        target = path.rename(hooks / "user-hook")
+        path.symlink_to(target)
+
+        self.install()
+        self.assertEqual(path.readlink(), target)
+        self.assertEqual(target.read_bytes(), shim)
+        self.assertEqual(list(hooks.glob("*.vmafx-stale-*")), [])
 
     def test_framework_migration_preserves_legacy_and_native_stages(self) -> None:
         self.run_command(
