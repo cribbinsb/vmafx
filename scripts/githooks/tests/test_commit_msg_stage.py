@@ -10,10 +10,12 @@ A revision bump requires recording the new manifest's `stages`.
 
 from __future__ import annotations
 
+import copy
 import unittest
 from pathlib import Path
 from typing import Any
 
+import yaml  # type: ignore[import-untyped]
 from pre_commit.clientlib import LOCAL, STAGES, load_config
 from pre_commit.constants import DEFAULT
 from pre_commit.repository import _hook
@@ -37,15 +39,19 @@ MESSAGE_HOOKS = COMMIT_MSG_ONLY | frozenset(
 
 # History checks that need the full history and must stay off commit-msg.
 HISTORY_HOOKS = ("check-adr-status-drift", "check-source-adr-citations")
+DRIFT_HOOK = "check-adr-status-drift"
 
 MAX_REPOS = 500
 MAX_HOOKS = 500
+MAX_MAPPING_KEYS = 10_000
+MERGE_TAG = "tag:yaml.org,2002:merge"
 DEFAULT_STAGES = ("pre-commit", "pre-push", "manual")
 HookStages = tuple[str, str, tuple[str, ...]]
 
 PRE_COMMIT_HOOKS = "https://github.com/pre-commit/pre-commit-hooks"
 CLANG_FORMAT = "https://github.com/pre-commit/mirrors-clang-format"
 SHFMT = "https://github.com/scop/pre-commit-shfmt"
+CONVENTIONAL = "https://github.com/compilerla/conventional-pre-commit"
 # Stages from each revision's .pre-commit-hooks.yaml.
 REMOTE_MANIFEST_STAGES: dict[tuple[str, str, str], tuple[str, ...]] = {
     (PRE_COMMIT_HOOKS, "v6.0.0", "check-added-large-files"): ("pre-commit", "pre-push", "manual"),
@@ -67,11 +73,7 @@ REMOTE_MANIFEST_STAGES: dict[tuple[str, str, str], tuple[str, ...]] = {
     ("https://github.com/rhysd/actionlint", "v1.7.12", "actionlint"): (),
     ("https://github.com/python-jsonschema/check-jsonschema", "0.39.0", "check-github-actions"): (),
     ("https://github.com/gitleaks/gitleaks", "v8.30.1", "gitleaks"): (),
-    (
-        "https://github.com/compilerla/conventional-pre-commit",
-        "v4.5.0",
-        "conventional-pre-commit",
-    ): ("commit-msg",),
+    (CONVENTIONAL, "v4.5.0", "conventional-pre-commit"): ("commit-msg",),
 }
 
 
@@ -118,6 +120,49 @@ def effective_stages(config: dict[str, Any]) -> list[HookStages]:
 def stage_hooks(entries: list[HookStages], stage: str) -> list[tuple[str, str]]:
     """Return the repository and id of each hook at the given stage."""
     return [(repo, hook_id) for repo, hook_id, stages in entries if stage in stages]
+
+
+def _construct_unique_mapping(loader: Any, node: Any) -> dict[Any, Any]:
+    """Construct one YAML mapping, refusing a scalar key repeated in it."""
+    if len(node.value) > MAX_MAPPING_KEYS:
+        raise ValueError(f"YAML mapping exceeds {MAX_MAPPING_KEYS} keys")
+    seen: set[object] = set()
+    for key_node, _ in node.value:
+        if not isinstance(key_node, yaml.ScalarNode) or key_node.tag == MERGE_TAG:
+            continue
+        key = loader.construct_object(key_node, deep=False)
+        if key in seen:
+            line = int(key_node.start_mark.line) + 1
+            raise ValueError(f"duplicate YAML mapping key {key!r} at line {line}")
+        seen.add(key)
+    mapping: dict[Any, Any] = loader.construct_mapping(node)
+    return mapping
+
+
+UNIQUE_KEY_LOADER: Any = type("UniqueKeyLoader", (yaml.SafeLoader,), {})
+UNIQUE_KEY_LOADER.add_constructor("tag:yaml.org,2002:map", _construct_unique_mapping)
+
+
+def load_unique_yaml_mapping(text: str) -> dict[str, Any]:
+    """Parse a YAML mapping document, refusing a repeated key at any depth."""
+    loader = UNIQUE_KEY_LOADER(text)
+    try:
+        loaded = loader.get_single_data()
+    finally:
+        loader.dispose()
+    if not isinstance(loaded, dict):
+        raise TypeError("top-level YAML document must be a mapping")
+    return loaded
+
+
+def find_hook(config: dict[str, Any], hook_id: str) -> dict[str, Any]:
+    """Return the first hook mapping with the given id."""
+    for repo in config["repos"][:MAX_REPOS]:
+        for hook in repo["hooks"][:MAX_HOOKS]:
+            if hook["id"] == hook_id:
+                found: dict[str, Any] = hook
+                return found
+    raise KeyError(hook_id)
 
 
 class CommitMsgStageTests(unittest.TestCase):
@@ -193,6 +238,65 @@ class CommitMsgStageTests(unittest.TestCase):
             self.assertIn(hook_id, hooks)
         self.assertNotIn("check-added-large-files", hooks)
         self.assertGreater(len(hooks), len(MESSAGE_HOOKS))
+
+    def test_one_stage_less_always_run_hook_moved_to_commit_msg(self) -> None:
+        """Boundary: one stage-less always_run hook moved to commit-msg is the only addition."""
+        config = copy.deepcopy(self.config)
+        drift = find_hook(config, DRIFT_HOOK)
+        self.assertEqual(drift["stages"], [])
+        self.assertIs(drift["always_run"], True)
+        drift["stages"] = ["commit-msg"]
+        hooks = stage_hooks(effective_stages(config), "commit-msg")
+        self.assertCountEqual([hook_id for _, hook_id in hooks], [*MESSAGE_HOOKS, DRIFT_HOOK])
+        minimal = {
+            **self.config,
+            "repos": [
+                {
+                    "repo": CONVENTIONAL,
+                    "rev": "v4.5.0",
+                    "hooks": [{"id": "conventional-pre-commit"}],
+                },
+                {"repo": LOCAL, "hooks": [{"id": DRIFT_HOOK, "always_run": True}]},
+            ],
+        }
+        entries = effective_stages(minimal)
+        self.assertEqual(
+            stage_hooks(entries, "commit-msg"), [(CONVENTIONAL, "conventional-pre-commit")]
+        )
+        self.assertEqual(stage_hooks(entries, "pre-commit"), [(LOCAL, DRIFT_HOOK)])
+
+    def test_strict_loader_refuses_duplicate_mapping_keys(self) -> None:
+        """The shipped config has no repeated key; a repeated key fails at any depth."""
+        with self.subTest(case="positive"):
+            text = CONFIG.read_text(encoding="utf-8")
+            self.assertEqual(load_unique_yaml_mapping(text), yaml.safe_load(text))
+        with self.subTest(case="negative top level"):
+            top = "default_stages: [pre-commit]\ndefault_stages: [pre-push]\n"
+            with self.assertRaisesRegex(
+                ValueError, r"duplicate YAML mapping key 'default_stages' at line 2"
+            ):
+                load_unique_yaml_mapping(top)
+        with self.subTest(case="negative nested"):
+            nested = (
+                "repos:\n"
+                "  - repo: local\n"
+                "    hooks:\n"
+                "      - id: demo\n"
+                "        stages: [pre-commit]\n"
+                '        "stages": [commit-msg]\n'
+            )
+            with self.assertRaisesRegex(
+                ValueError, r"duplicate YAML mapping key 'stages' at line 6"
+            ):
+                load_unique_yaml_mapping(nested)
+        with self.subTest(case="boundary merge key"):
+            merged = (
+                "base: &base\n  stages: [pre-commit]\nhook:\n  <<: *base\n  stages: [commit-msg]\n"
+            )
+            self.assertEqual(load_unique_yaml_mapping(merged)["hook"]["stages"], ["commit-msg"])
+        with self.subTest(case="boundary non-mapping"):
+            with self.assertRaisesRegex(TypeError, r"top-level YAML document must be a mapping"):
+                load_unique_yaml_mapping("- item\n")
 
 
 if __name__ == "__main__":
