@@ -25,3 +25,8 @@ after upstream sync touching `core/src/feature/`.
 
 - Any file under `scripts/ci/` = CI-authority input: changing one forces
   `full` mode for that PR by design.
+- `merge_group` routed like push: group `base..head`, ancestor check, full
+  plan on doubt (ADR-3657). Every planner `--base` resolves to
+  `github.event.merge_group.base_sha`: step `BASE_SHA`, or workflow
+  `IMPACT_BASE` in `tests-and-quality-gates.yml` (64 KiB size bound).
+  `test_ci_impact.py` `MergeGroupBaseWiring` pins it (step, job, workflow env).

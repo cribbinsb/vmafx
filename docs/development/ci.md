@@ -381,8 +381,9 @@ python3 scripts/ci/plan-ci-impact.py --event pull_request \
 ```
 
 The planner diffs the event's exact revisions (the merge-base of head and base
-for a PR, the exact `before..head` for a push) and maps the changed paths onto
-the selectors declared in `.github/ci-impact.json`. There are 27 selectors:
+for a PR, the exact `before..head` for a push, the exact group `base..head`
+for a merge group) and maps the changed paths onto the selectors declared in
+`.github/ci-impact.json`. There are 27 selectors:
 
 | Selector | Owns | Gates |
 | --- | --- | --- |
@@ -622,9 +623,11 @@ repository's only landing path.
 - The workflow contract refuses jobs on `merge_group` that read a secret other
   than `GITHUB_TOKEN` or run self-hosted without an exclusion or the provenance
   guard in `.github/actions/runner-probe/action.yml`.
-- Every `merge_group` run executes tier `full` (`scripts/ci/ci_tier.py`) and
-  the full impact plan (`scripts/ci/plan-ci-impact.py` emits
-  `event-not-routed:merge_group`).
+- Every `merge_group` run executes tier `full` (`scripts/ci/ci_tier.py`), and
+  the impact planner (`scripts/ci/plan-ci-impact.py`) diffs the group's own
+  `base..head` like a push, running the full plan when the base is absent,
+  zero or not an ancestor of the head
+  ([ADR-3657](../adr/3657-merge-group-impact-route.md)).
 - `Required Checks Aggregator` exempts `pullRequestOnly` contexts plus both
   OpenSSF Scorecard gates on `merge_group`: `Scorecard PR Gate` requires a
   pull-request payload and already ran on the pull request, while `Scorecard

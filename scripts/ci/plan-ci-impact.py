@@ -8,6 +8,9 @@ check can start unconditionally (its status context always exists) and then
 do real work only when its surface is impacted. Anything the planner cannot
 prove safe collapses to ``mode=full`` — every selector true — which is exactly
 today's behaviour. See ADR-1140.
+A ``merge_group`` event is routed like a push, by its own ``base..head`` diff
+with the ancestor check; a base that is not an ancestor of the head runs the
+full plan (ADR-3657).
 
 One declared exception (ADR-1700): a selector with ``"own_paths_only": true``
 in the config is never set by the fallback itself. When the changed paths are
@@ -264,9 +267,10 @@ def collect_changes(
         else:
             base_sha = merge_base.stdout.decode("ascii").strip()
     elif _git(repo_root, "merge-base", "--is-ancestor", base_sha, head_sha).returncode != 0:
-        # Push with a non-linear `before` (force-push, branch creation): the
-        # delta cannot be bounded, so run everything.
-        fallback = "non-linear-push"
+        # A push with a non-linear `before` (force-push, branch creation) or a
+        # merge group whose base is not an ancestor of its head cannot be
+        # bounded, so run everything.
+        fallback = {"merge_group": "non-linear-merge-group"}.get(event, "non-linear-push")
     if fallback is None:
         diff = _git(
             repo_root,
@@ -411,7 +415,7 @@ def main(argv: list[str] | None = None) -> int:
             args.repo_root / args.config if not args.config.is_absolute() else args.config
         )
         effective_base = args.base
-        if args.event in {"pull_request", "push"}:
+        if args.event in {"pull_request", "push", "merge_group"}:
             changes, fallback, effective_base = collect_changes(
                 args.repo_root, args.event, args.base, args.head, config["limits"]
             )

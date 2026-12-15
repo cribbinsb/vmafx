@@ -1,0 +1,1 @@
+| [ADR-3657](3657-merge-group-impact-route.md) | Route merge_group events through the CI impact planner by the group's base..head diff, full plan on doubt | Accepted; supersedes in part [ADR-3556](3556-merge-queue-merge-group.md) | ci, fork-local |
