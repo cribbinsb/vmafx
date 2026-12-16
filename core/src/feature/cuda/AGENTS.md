@@ -33,6 +33,7 @@ in [`../../cuda/AGENTS.md`](../../cuda/AGENTS.md).
 | `float_vif_cuda.c`, `float_vif_cuda.h` | [float-vif](AGENTS.d/float-vif.md) | float_vif options must be kernel arguments and match CPU reference bits. |
 | `integer_adm_cuda.c`, `integer_ssim_cuda.c` | [ground-rules](AGENTS.d/ground-rules.md) | Parent rules, license headers, include order, and no FMA contraction across all CUDA kernels. |
 | `integer_cambi_cuda.c`, `integer_adm_cuda.c` | [host-preprocessing-download](AGENTS.d/host-preprocessing-download.md) | Host-side preprocessing in submit callbacks must download GPU to host first. |
+| `/core/src/cuda/common.c`, `/core/src/cuda/common.h`, `speed_cuda_pipeline.c`, `integer_cambi_cuda.c`, `integer_vif_cuda.c`, `/core/test/test_cuda_init_upload_order.c` | [init-table-uploads](AGENTS.d/init-table-uploads.md) | Init-time tables go to device via vmaf_cuda_buffer_upload(), never bare cuMemcpyHtoD. |
 | `integer_adm_cuda.c`, `integer_cambi_cuda.c` | [kernel-launch-params](AGENTS.d/kernel-launch-params.md) | cuLaunchKernel kernelParams must point to device-pointer value, not buffer struct. |
 | `integer_adm_cuda.c`, `integer_ssim_cuda.c` | [kernel-templates](AGENTS.d/kernel-templates.md) | Kernel templates mirror HIP, enforce extern C, mul24 ban, register caps, and LDG loads. |
 | `integer_adm_cuda.c`, `integer_cambi_cuda.c` | [module-lifetime](AGENTS.d/module-lifetime.md) | Every successfully loaded CUDA module has owned handle and context. |

@@ -22,15 +22,23 @@
  * each round starts NUM_THREADS instances on one shared CUcontext, each with
  * its own VmafCudaState and VmafContext, so every round initialises the
  * extractors afresh. Every score of every frame must equal the score of one
- * instance run on a quiet GPU, bit for bit. On the unfixed code about 3 % of
+ * instance run on a quiet GPU, bit for bit, and that single run must itself
+ * match the CPU extractors (to the parity tests' tolerances: equality for SpEED
+ * and CAMBI, 1e-4 for VIF), so a frame 0 that is wrong every time fails too.
+ * Every score the test names must be present at every frame of every run. On
+ * the unfixed code about 3 % of
  * instances scored frame 0 wrong, so NUM_ROUNDS x NUM_THREADS instances make a
  * pass by chance unlikely (about 1 %).
  *
- * The test skips (exit 77) when no CUDA device is visible.
+ * The test skips (exit 77) only when the CUDA driver cannot be loaded or no
+ * CUDA device is visible; any other failure fails it.
  */
 
 #include <errno.h>
+#include <math.h>
 #include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,15 +49,16 @@
 #include "test.h"
 
 #include "cuda/common.h"
+#include "cuda/vmafx_cuda_internal.h"
 #include "libvmaf/feature.h"
 #include "libvmaf/libvmaf.h"
 #include "libvmaf/libvmaf_cuda.h"
 #include "libvmaf/picture.h"
 
-/* NOLINTBEGIN(modernize-use-nullptr): C translation unit. The fork builds C as
+/* NOLINTBEGIN(modernize-use-nullptr): C TU, ADR-1138. The fork builds C as
  * C23, where clang-tidy also proposes the `nullptr` keyword, but MSVC's
  * documented /std:clatest C23 feature set does not include `nullptr` while the
- * required Windows build compiles this TU with cl.exe. ADR-1138. */
+ * required Windows build compiles this TU with cl.exe. */
 
 #define NUM_THREADS 4u
 #define NUM_ROUNDS 40u
@@ -57,22 +66,29 @@
 #define FRAME_W 576u
 #define FRAME_H 324u
 #define LOAD_BYTES ((size_t)16u << 20)
+/* The load stops when the rounds are done, or after this many round trips
+ * (16 MiB each way, far more than the rounds take). */
+#define LOAD_MAX_ROUND_TRIPS 100000u
 
 /* The extractors whose init() uploads tables to the device. A SpEED instance
  * with a lanczos4 prescale also uploads the prescale weights. */
 typedef struct {
-    const char *name;
+    const char *cuda_name;
+    const char *cpu_name;
     int lanczos4_prescale;
 } Extractor;
 
 #define NUM_EXTRACTORS 5u
 static const Extractor EXTRACTORS[NUM_EXTRACTORS] = {
-    {"speed_chroma_cuda", 0},
-    {"speed_temporal_cuda", 0},
-    {"speed_temporal_cuda", 1},
-    {"cambi_cuda", 0},
-    {"vif_cuda", 0},
+    {"speed_chroma_cuda", "speed_chroma", 0},
+    {"speed_temporal_cuda", "speed_temporal", 0},
+    {"speed_temporal_cuda", "speed_temporal", 1},
+    {"cambi_cuda", "cambi", 0},
+    {"vif_cuda", "vif", 0},
 };
+
+/* BACKEND_CUDA first: a zeroed Job runs on CUDA. */
+typedef enum { BACKEND_CUDA, BACKEND_CPU } Backend;
 
 #define NUM_KEYS 7u
 #define KEY_CAMBI 5u
@@ -84,8 +100,13 @@ static const FeatureKey KEYS[NUM_KEYS] = {
     "VMAF_integer_feature_vif_scale0_score",
 };
 
-/* One run's scores; a feature without a score at a frame (speed_temporal at
- * frame 0) is recorded as absent, and must be absent in every run. */
+/* CUDA vs CPU tolerance per key, as the parity tests have it: 0 means equal
+ * (test_cuda_speed_chroma_parity, test_cuda_speed_temporal_parity,
+ * test_cuda_cambi_parity); VIF 1e-4 (test_integer_vif_cpu_cuda_parity). */
+static const double CPU_TOLERANCE[NUM_KEYS] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1e-4};
+
+/* One run's scores; a score a run does not have is recorded as absent, and an
+ * absent score fails the test. */
 typedef struct {
     double value[NUM_FRAMES][NUM_KEYS];
     int present[NUM_FRAMES][NUM_KEYS];
@@ -95,6 +116,7 @@ typedef struct {
     VmafCudaState *shared;
     Scores scores;
     int err;
+    Backend backend;
 } Job;
 
 /* lowbias32 hash of position, frame, plane and picture: stateless, so every
@@ -177,7 +199,7 @@ static void read_scores(VmafContext *vmaf, Scores *out)
     }
 }
 
-static int use_extractor(VmafContext *vmaf, const Extractor *e)
+static int use_extractor(VmafContext *vmaf, const Extractor *e, Backend backend)
 {
     VmafFeatureDictionary *opts = NULL;
     int err = 0;
@@ -191,44 +213,65 @@ static int use_extractor(VmafContext *vmaf, const Extractor *e)
         }
     }
     /* Consumes `opts` once the extractor is found. */
-    return vmaf_use_feature(vmaf, e->name, opts);
+    return vmaf_use_feature(vmaf, backend == BACKEND_CUDA ? e->cuda_name : e->cpu_name, opts);
 }
 
-static int use_extractors(VmafContext *vmaf)
+static int use_extractors(VmafContext *vmaf, Backend backend)
 {
     for (unsigned e = 0; e < NUM_EXTRACTORS; e++) {
-        const int err = use_extractor(vmaf, &EXTRACTORS[e]);
+        const int err = use_extractor(vmaf, &EXTRACTORS[e], backend);
         if (err)
             return err;
     }
     return 0;
 }
 
-/* One instance on the shared context: its own state, its own VmafContext,
- * so its extractors initialise (and upload their tables) afresh. */
-static int run_instance(Job *job)
+/* vmaf_close()'s contract: a failed close keeps the context teardown-only and
+ * must be retried; the imported CUDA state must outlive a successful close. */
+static int close_context(VmafContext *vmaf)
 {
-    VmafCudaState *state = NULL;
-    VmafCudaConfiguration cuda_cfg = {.cu_ctx = job->shared->ctx};
-    int err = vmaf_cuda_state_init(&state, cuda_cfg);
+    int err = vmaf_close(vmaf);
     if (err)
-        return err;
-    VmafConfiguration cfg = {.log_level = VMAF_LOG_LEVEL_NONE};
-    VmafContext *vmaf = NULL;
-    err = vmaf_init(&vmaf, cfg);
+        err = vmaf_close(vmaf);
+    return err;
+}
+
+static int score_instance(VmafContext *vmaf, VmafCudaState *state, Job *job)
+{
+    int err = state ? vmaf_cuda_import_state(vmaf, state) : 0;
     if (!err)
-        err = vmaf_cuda_import_state(vmaf, state);
-    if (!err)
-        err = use_extractors(vmaf);
+        err = use_extractors(vmaf, job->backend);
     if (!err)
         err = feed_frames(vmaf);
     if (!err)
         read_scores(vmaf, &job->scores);
-    if (vmaf) {
-        const int close_err = vmaf_close(vmaf);
-        err = err ? err : close_err;
+    return err;
+}
+
+/* One instance: its own VmafContext and, on CUDA, its own state on the shared
+ * context, so its extractors initialise (and upload their tables) afresh. A
+ * state whose context could not be closed is left allocated, as the close
+ * contract requires: the test fails and the process ends. */
+static int run_instance(Job *job)
+{
+    VmafCudaState *state = NULL;
+    if (job->backend == BACKEND_CUDA) {
+        VmafCudaConfiguration cuda_cfg = {.cu_ctx = job->shared->ctx};
+        const int err = vmaf_cuda_state_init(&state, cuda_cfg);
+        if (err)
+            return err;
     }
-    const int free_err = vmaf_cuda_state_free(state);
+    VmafConfiguration cfg = {.log_level = VMAF_LOG_LEVEL_NONE};
+    VmafContext *vmaf = NULL;
+    int err = vmaf_init(&vmaf, cfg);
+    if (!err)
+        err = score_instance(vmaf, state, job);
+    if (vmaf) {
+        const int close_err = close_context(vmaf);
+        if (close_err)
+            return err ? err : close_err;
+    }
+    const int free_err = state ? vmaf_cuda_state_free(state) : 0;
     return err ? err : free_err;
 }
 
@@ -248,7 +291,7 @@ static void *instance_main(void *arg)
 
 static int same_score(const Scores *a, const Scores *b, unsigned i, unsigned k)
 {
-    if (a->present[i][k] != b->present[i][k])
+    if (!a->present[i][k] || !b->present[i][k])
         return 0;
     return vmaf_test_identical_f64(a->value[i][k], b->value[i][k]);
 }
@@ -277,6 +320,7 @@ static int run_round(Job *jobs, VmafCudaState *shared)
     for (unsigned t = 0; t < NUM_THREADS; t++) {
         (void)memset(&jobs[t], 0, sizeof(jobs[t]));
         jobs[t].shared = shared;
+        jobs[t].backend = BACKEND_CUDA;
         if (pthread_create(&threads[t], NULL, instance_main, &jobs[t]) != 0)
             break;
         started++;
@@ -290,7 +334,7 @@ static int run_round(Job *jobs, VmafCudaState *shared)
  * moving LOAD_BYTES to the device and back until the rounds are done. */
 typedef struct {
     VmafCudaState *shared;
-    volatile int stop;
+    atomic_int stop;
     int err;
 } Load;
 
@@ -304,7 +348,9 @@ static int load_copies(Load *load, CudaFunctions *cu)
         res = cu->cuMemAlloc(&dev, LOAD_BYTES);
     if (res == CUDA_SUCCESS)
         res = cu->cuStreamCreate(&stream, CU_STREAM_NON_BLOCKING);
-    while (res == CUDA_SUCCESS && !load->stop) {
+    for (unsigned trip = 0; trip < LOAD_MAX_ROUND_TRIPS && res == CUDA_SUCCESS &&
+                            !atomic_load_explicit(&load->stop, memory_order_acquire);
+         trip++) {
         res = cu->cuMemcpyHtoDAsync(dev, host, LOAD_BYTES, stream);
         if (res == CUDA_SUCCESS)
             res = cu->cuMemcpyDtoHAsync(host, dev, LOAD_BYTES, stream);
@@ -341,6 +387,7 @@ static int run_rounds(const Job *single, VmafCudaState *shared)
     static Job jobs[NUM_THREADS];
     static Load load;
     load.shared = shared;
+    atomic_init(&load.stop, 0);
     pthread_t load_thread;
     if (pthread_create(&load_thread, NULL, load_main, &load) != 0)
         return -EAGAIN;
@@ -355,40 +402,89 @@ static int run_rounds(const Job *single, VmafCudaState *shared)
             }
         }
     }
-    load.stop = 1;
+    atomic_store_explicit(&load.stop, 1, memory_order_release);
     (void)pthread_join(load_thread, NULL);
     return (result >= 0 && load.err != 0) ? load.err : result;
 }
 
+/* Skip only without a CUDA driver or device; true when one is there. */
+static bool cuda_device_present(void)
+{
+    const VmafxCudaDriver *const drv = vmafx_cuda_driver();
+    int count = 0;
+    return drv && drv->f && drv->f->cuDeviceGetCount(&count) == CUDA_SUCCESS && count > 0;
+}
+
+/* Every score present at every frame, and within the parity tolerance of the
+ * CPU extractors; the number of scores that fail. */
+static unsigned check_reference(const Scores *cuda, const Scores *cpu)
+{
+    unsigned failures = 0;
+    for (unsigned i = 0; i < NUM_FRAMES; i++) {
+        for (unsigned k = 0; k < NUM_KEYS; k++) {
+            const double a = cuda->value[i][k];
+            const double b = cpu->value[i][k];
+            const int ok = cuda->present[i][k] && cpu->present[i][k] &&
+                           (CPU_TOLERANCE[k] > 0.0 ? fabs(a - b) <= CPU_TOLERANCE[k] :
+                                                     vmaf_test_identical_f64(a, b));
+            if (ok)
+                continue;
+            (void)fprintf(stderr, "\n  frame %u %s: cuda=%.17g (%s) cpu=%.17g (%s)", i, KEYS[k], a,
+                          cuda->present[i][k] ? "present" : "absent", b,
+                          cpu->present[i][k] ? "present" : "absent");
+            failures++;
+        }
+    }
+    return failures;
+}
+
+static char *check_concurrent(const Job *single, VmafCudaState *shared)
+{
+    const int result = run_rounds(single, shared);
+    if (result < 0) {
+        (void)fprintf(stderr, "\n  a concurrent instance or the load failed with %d\n", result);
+        return "a concurrent instance or the copy-engine load failed";
+    }
+    if (result > 0) {
+        (void)fprintf(stderr, "\n  %d scores differ or are absent\n", result);
+        return "concurrent instances score differently from a single instance";
+    }
+    return NULL;
+}
+
 static char *test_concurrent_instances_score_frame_0_from_finished_tables(void)
 {
-    VmafCudaState *shared = NULL;
-    VmafCudaConfiguration cuda_cfg = {0};
-    if (vmaf_cuda_state_init(&shared, cuda_cfg) != 0 || shared == NULL) {
+    if (!cuda_device_present()) {
         (void)fprintf(stderr, "[skip: no CUDA device] ");
         mu_skipped = 1;
         return NULL;
     }
+    VmafCudaState *shared = NULL;
+    VmafCudaConfiguration cuda_cfg = {0};
+    mu_assert("vmaf_cuda_state_init failed with a CUDA device present",
+              vmaf_cuda_state_init(&shared, cuda_cfg) == 0 && shared != NULL);
 
+    static Job cpu;
     static Job single;
+    cpu.backend = BACKEND_CPU;
     single.shared = shared;
-    instance_main(&single);
+    single.backend = BACKEND_CUDA;
+    cpu.err = run_instance(&cpu);
+    if (cpu.err == 0)
+        (void)instance_main(&single);
     char *msg = NULL;
-    if (single.err != 0) {
+    if (cpu.err != 0) {
+        (void)fprintf(stderr, "\n  CPU reference run failed with %d\n", cpu.err);
+        msg = "the CPU reference run failed";
+    } else if (single.err != 0) {
         (void)fprintf(stderr, "\n  single instance failed with %d\n", single.err);
         msg = "the single-instance reference run failed";
-    } else if (!single.scores.present[0][0] || !single.scores.present[1][4] ||
-               !(single.scores.value[0][KEY_CAMBI] > 0.0)) {
-        msg = "the single instance lacks a SpEED score or CAMBI banding";
+    } else if (check_reference(&single.scores, &cpu.scores) != 0) {
+        msg = "the single CUDA instance does not match the CPU extractors";
+    } else if (!(single.scores.value[0][KEY_CAMBI] > 0.0)) {
+        msg = "the fixture shows CAMBI no banding";
     } else {
-        const int result = run_rounds(&single, shared);
-        if (result < 0) {
-            (void)fprintf(stderr, "\n  a concurrent instance or the load failed with %d\n", result);
-            msg = "a concurrent instance or the copy-engine load failed";
-        } else if (result > 0) {
-            (void)fprintf(stderr, "\n  %d scores differ\n", result);
-            msg = "concurrent instances score differently from a single instance";
-        }
+        msg = check_concurrent(&single, shared);
     }
     (void)vmaf_cuda_state_free(shared);
     return msg;
