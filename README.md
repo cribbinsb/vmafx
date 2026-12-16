@@ -116,6 +116,29 @@ rounds agreed within about 10 %. The script is `tools/nanocodec_ab_bench.py`.
   scoring it raised one server's throughput by about 15 % and cut its CPU per
   frame by about 60 %.
 
+**With bitstream input** (same day, machine and clips): each distorted side is the
+clip's first 120 frames encoded with x264 (`medium`, 1 Mbit/s, no B-frames).
+The original and the fork's ordinary command line read it from ffmpeg's CPU
+decoder through a pipe (ffmpeg's default threads); the fork can instead decode
+it on the GPU with NVDEC (`--distorted-codec h264`). CPU time includes
+ffmpeg's. Script: `tools/nanocodec_ab_bench_decode.py`.
+
+| build and decoder | alone: s per run | alone: frames/s | 8 at once: frames/s | CPU core-s per 1,000 frames (8 at once) |
+|---|---|---|---|---|
+| upstream VMAFx `1068c69` + ffmpeg | 0.65 | 185 | 255 | 34.7 |
+| this fork + ffmpeg, separate processes | 0.34 | 358 | 530 | 18.1 |
+| this fork + ffmpeg, via `--serve` | 0.21 | 568 | 954 | 20.1 |
+| this fork + NVDEC, separate processes | 0.34 | 352 | 442 | 11.0 |
+| this fork + NVDEC, via `--serve` | 0.14 | 874 | 2,308 | 0.8 |
+
+- **Results:** pooled VMAF was identical in all five setups.
+- **With a CPU decoder** the decoder becomes the limit: the server gains less
+  than with raw YUV (954 against 2,105 frames/s with 8 at once).
+- **NVDEC through the server** is about 9x the original with ffmpeg at 8 at
+  once (2,308 against 255 frames/s), at about 1/45 of its CPU per frame.
+  NVDEC in separate processes gains little, because each run creates its own
+  decoder; the server keeps decoder sessions across runs.
+
 **Kernel time per 720p frame** (Nsight Systems, measured as each change landed):
 
 | kernel | before | after |
