@@ -34,8 +34,10 @@ typedef bool (*VmafServeIdleFn)(void);
 int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job, VmafServeStartFn start,
                     VmafServeIdleFn idle);
 
-/* argv: {prog, "--via-server", NAME, args...}; paths in args must be absolute
- * and the distorted (or reference) input may be /dev/stdin. The client opens
+/* argv: {prog, "--via-server", NAME, args...}; relative paths in args are
+ * resolved against the client's working directory, which the client passes
+ * as a descriptor and the run's thread enters, and the distorted (or
+ * reference) input may be /dev/stdin. The client opens
  * /dev/stdin and every argument naming a FIFO itself and passes them as
  * descriptors: the server never opens a FIFO by path. Exits with the run's
  * status, or one of the VMAF_SERVE_STATUS_* codes. */
@@ -46,7 +48,7 @@ int vmaf_serve_client_main(int argc, char *argv[]);
  * `--drain-server` only from a build of a strictly higher generation, so an
  * older tree can never retire a newer pool. Servers publish it in their
  * status file. */
-#define VMAF_SERVE_GENERATION 10
+#define VMAF_SERVE_GENERATION 11
 
 /* argv: {prog, "--drain-server", NAME}: if this build's generation is newer
  * than the server's, the server finishes its running jobs, refuses new ones

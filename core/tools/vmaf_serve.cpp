@@ -7,7 +7,10 @@
  *   client -> server: uint32 argc, uint32 bytes, then `bytes` of argv strings,
  *                     each NUL-terminated; the run's input descriptors travel
  *                     as SCM_RIGHTS on the header message, and argument
- *                     "vmaf-serve-input:K" stands for the K-th of them.
+ *                     "vmaf-serve-input:K" stands for the K-th of them. After
+ *                     the inputs comes the client's working directory (a
+ *                     directory descriptor; clients before generation 11 send
+ *                     none), against which the run resolves relative paths.
  *   server -> client: int32 messages: MESSAGE_HEARTBEAT while the run waits
  *                     or makes progress, then its exit status (>= 0).
  *   A header with argc 0 is a control request: the second word is its code,
@@ -55,6 +58,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sched.h>
 #include <signal.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
@@ -101,6 +105,8 @@ constexpr uint32_t MAX_ARGV_BYTES = 1u << 20;
 constexpr uint32_t MAX_ARGC = 4096;
 /* A run has a reference and a distorted input; a few spare. */
 constexpr size_t MAX_INPUTS = 4;
+/* Descriptors a request may carry: its inputs and the client's directory. */
+constexpr size_t MAX_PASSED_FDS = MAX_INPUTS + 1;
 const std::string INPUT_TOKEN = "vmaf-serve-input:";
 /* Larger than one 8-bit 1080p frame's luma, so a writer of whole frames
  * blocks far less often than with the default 64 KiB pipe. */
@@ -240,6 +246,9 @@ void close_fd(int *fd)
 struct Job {
     int conn = -1;
     std::vector<int> inputs;
+    /* The client's working directory, or -1 (a client before generation 11:
+     * the server's own). */
+    int cwd = -1;
     std::vector<std::string> args;
     /* Who asked and for what, taken when the request arrives (`describe_job`): the
      * connection is closed early on a stall or disconnect, and the relays rewrite
@@ -280,7 +289,7 @@ Request receive_request(int conn, Job *job)
 {
     const auto deadline = Clock::now() + std::chrono::seconds(REQUEST_TIMEOUT_SECONDS);
     uint32_t header[2] = {0, 0};
-    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int) * MAX_INPUTS)];
+    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int) * MAX_PASSED_FDS)];
     iovec iov = {header, sizeof(header)};
     msghdr msg = {};
     msg.msg_iov = &iov;
@@ -297,6 +306,13 @@ Request receive_request(int conn, Job *job)
             std::memcpy(&fd, CMSG_DATA(c) + i * sizeof(int), sizeof(int));
             job->inputs.push_back(fd);
         }
+    }
+    /* An input is a FIFO or a client's stdin, never a directory: a directory
+     * passed last is the client's working directory. */
+    struct stat last = {};
+    if (!job->inputs.empty() && fstat(job->inputs.back(), &last) == 0 && S_ISDIR(last.st_mode)) {
+        job->cwd = job->inputs.back();
+        job->inputs.pop_back();
     }
     if (got != (ssize_t)sizeof(header) || (msg.msg_flags & MSG_CTRUNC))
         return Request::Invalid;
@@ -323,6 +339,24 @@ void close_job_inputs(Job *job)
 {
     for (int &fd : job->inputs)
         close_fd(&fd);
+    close_fd(&job->cwd);
+}
+
+/* Moves the calling thread (a run's scorer) into the client's working
+ * directory, so the run's relative paths (-o, --model path=, ...) mean what
+ * they mean to the client. The thread first takes a working directory of its
+ * own (unshare(CLONE_FS)): the server's other threads, and its other runs,
+ * keep theirs. */
+bool enter_client_directory(int cwd)
+{
+    if (cwd < 0)
+        return true;
+    if (unshare(CLONE_FS) != 0 || fchdir(cwd) != 0) {
+        (void)std::fprintf(stderr, "vmaf --serve: cannot enter the client's directory: %s\n",
+                           std::strerror(errno));
+        return false;
+    }
+    return true;
 }
 
 void reply(int conn, int32_t status)
@@ -714,7 +748,8 @@ int32_t run_scorer(Job *job, VmafServeJobFn fn, ServerState *state, bool *answer
     argv.push_back(nullptr);
     std::atomic<int> status{EXIT_FAILURE};
     std::thread scorer([&] {
-        status = fn((int)job->args.size(), argv.data());
+        if (enter_client_directory(job->cwd))
+            status = fn((int)job->args.size(), argv.data());
         const uint64_t one = 1;
         (void)!write(scorer_done, &one, sizeof(one));
     });
@@ -1090,32 +1125,40 @@ bool send_job(int conn, int argc, char *argv[], const char *name)
         }
         blob += arg + '\0';
     }
+    /* Our working directory, last: the server resolves the run's relative
+     * paths against it. */
+    const int cwd = open(".", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (cwd < 0) {
+        (void)fprintf(stderr, "vmaf --via-server: cannot open the working directory: %s\n",
+                      std::strerror(errno));
+        return false;
+    }
+    std::vector<int> passed = inputs;
+    passed.push_back(cwd);
     const uint32_t header[2] = {(uint32_t)(argc - 2), (uint32_t)blob.size()};
-    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int) * MAX_INPUTS)] = {};
+    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int) * MAX_PASSED_FDS)] = {};
     iovec iov = {const_cast<uint32_t *>(header), sizeof(header)};
     msghdr msg = {};
     msg.msg_iov = &iov;
     msg.msg_iovlen = 1;
-    if (!inputs.empty()) {
-        msg.msg_control = control;
-        msg.msg_controllen = CMSG_SPACE(sizeof(int) * inputs.size());
-        cmsghdr *c = CMSG_FIRSTHDR(&msg);
-        c->cmsg_level = SOL_SOCKET;
-        c->cmsg_type = SCM_RIGHTS;
-        c->cmsg_len = CMSG_LEN(sizeof(int) * inputs.size());
-        std::memcpy(CMSG_DATA(c), inputs.data(), sizeof(int) * inputs.size());
-    }
-    if (sendmsg(conn, &msg, MSG_NOSIGNAL) != (ssize_t)sizeof(header) ||
-        !write_all(conn, blob.data(), blob.size())) {
-        (void)fprintf(stderr, "vmaf --via-server: could not send the job to \"%s\"\n", name);
-        return false;
-    }
-    /* The server holds its own copies; ours of the FIFOs are not needed. */
-    for (const int fd : inputs) {
+    msg.msg_control = control;
+    msg.msg_controllen = CMSG_SPACE(sizeof(int) * passed.size());
+    cmsghdr *c = CMSG_FIRSTHDR(&msg);
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    c->cmsg_len = CMSG_LEN(sizeof(int) * passed.size());
+    std::memcpy(CMSG_DATA(c), passed.data(), sizeof(int) * passed.size());
+    const bool sent = sendmsg(conn, &msg, MSG_NOSIGNAL) == (ssize_t)sizeof(header) &&
+                      write_all(conn, blob.data(), blob.size());
+    /* The server holds its own copies; ours of the FIFOs and the directory
+     * are not needed. */
+    for (const int fd : passed) {
         if (fd != STDIN_FILENO)
             close(fd);
     }
-    return true;
+    if (!sent)
+        (void)fprintf(stderr, "vmaf --via-server: could not send the job to \"%s\"\n", name);
+    return sent;
 }
 
 } // namespace
