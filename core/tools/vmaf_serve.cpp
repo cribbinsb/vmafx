@@ -120,8 +120,8 @@ constexpr int RUN_STALL_SECONDS = 180;
  * RUN_STALL_SECONDS plus a heartbeat, so a stalled run's own, clearer verdict
  * from the server arrives first. */
 constexpr int CLIENT_STALL_SECONDS = 240;
-/* A request arrives in one go; a client that stops half-way must not hold
- * the accept loop. */
+/* A request arrives in one go; a client that stops half-way, or trickles it,
+ * must not hold the accept loop: the whole request has this long. */
 constexpr int REQUEST_TIMEOUT_SECONDS = 5;
 
 /* Where a server publishes its state (`nceval gpu-status`). */
@@ -202,6 +202,32 @@ int accept_own_user(int listener)
     return -1;
 }
 
+/* read_all() that gives up at `deadline`, however the bytes trickle in. */
+bool read_all_by(int fd, void *data, size_t len, Clock::time_point deadline)
+{
+    char *p = static_cast<char *>(data);
+    while (len) {
+        const auto left =
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
+        if (left.count() <= 0)
+            return false;
+        pollfd pfd = {fd, POLLIN, 0};
+        const int ready = poll(&pfd, 1, (int)left.count());
+        if (ready < 0 && errno == EINTR)
+            continue;
+        if (ready <= 0)
+            return false;
+        const ssize_t n = read(fd, p, len);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN))
+            continue;
+        if (n <= 0)
+            return false;
+        p += n;
+        len -= (size_t)n;
+    }
+    return true;
+}
+
 void close_fd(int *fd)
 {
     if (*fd >= 0)
@@ -227,12 +253,12 @@ enum class Request { Job, Drain, RefusedDrain, Invalid };
 
 /* A control request's body. Drains are one way: only a newer generation
  * may retire this server. */
-Request receive_control(int conn, uint32_t code)
+Request receive_control(int conn, uint32_t code, Clock::time_point deadline)
 {
     if (code != CONTROL_DRAIN)
         return Request::Invalid;
     uint32_t generation = 0;
-    if (!read_all(conn, &generation, sizeof(generation))) {
+    if (!read_all_by(conn, &generation, sizeof(generation), deadline)) {
         (void)std::fprintf(stderr, "vmaf --serve: ignored a drain from a build without a "
                                    "generation (older than generation %u)\n",
                            GENERATION);
@@ -247,9 +273,12 @@ Request receive_control(int conn, uint32_t code)
 }
 
 /* Header plus the passed descriptors. A header with argc 0 is a control
- * request whose code is in the second word. */
+ * request whose code is in the second word. The whole request must arrive
+ * within REQUEST_TIMEOUT_SECONDS: the header's receive is bounded by the
+ * connection's SO_RCVTIMEO (set to it on accept), the rest by the deadline. */
 Request receive_request(int conn, Job *job)
 {
+    const auto deadline = Clock::now() + std::chrono::seconds(REQUEST_TIMEOUT_SECONDS);
     uint32_t header[2] = {0, 0};
     alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int) * MAX_INPUTS)];
     iovec iov = {header, sizeof(header)};
@@ -274,11 +303,11 @@ Request receive_request(int conn, Job *job)
     const uint32_t argc = header[0];
     const uint32_t bytes = header[1];
     if (argc == 0)
-        return receive_control(conn, bytes);
+        return receive_control(conn, bytes, deadline);
     if (argc > MAX_ARGC || bytes > MAX_ARGV_BYTES)
         return Request::Invalid;
     std::string blob(bytes, '\0');
-    if (!read_all(conn, blob.data(), bytes))
+    if (!read_all_by(conn, blob.data(), bytes, deadline))
         return Request::Invalid;
     for (size_t at = 0; at < blob.size() && job->args.size() < argc;) {
         const size_t end = blob.find('\0', at);
