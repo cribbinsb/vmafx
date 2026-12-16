@@ -147,6 +147,20 @@ std::string server_log_path(const char *name)
     return std::string("/tmp/vmaf-serve-") + name + ".log";
 }
 
+/* A status file in /tmp, truncated, for writing. Never through a symlink:
+ * another user could plant one at the predictable name to have the server
+ * write over a file of its owner. */
+FILE *open_status_file(const std::string &path)
+{
+    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0)
+        return nullptr;
+    FILE *f = fdopen(fd, "w");
+    if (!f)
+        close(fd);
+    return f;
+}
+
 socklen_t socket_address(const char *name, sockaddr_un *addr)
 {
     std::memset(addr, 0, sizeof(*addr));
@@ -535,7 +549,7 @@ class ServerState {
     {
         const std::string path = server_status_path(name_);
         const std::string tmp = path + ".tmp";
-        FILE *f = std::fopen(tmp.c_str(), "w");
+        FILE *f = open_status_file(tmp);
         if (!f)
             return;
         char self[PATH_MAX] = {};
@@ -881,7 +895,7 @@ int serve_retired(const char *name, int listener)
     (void)signal(SIGPIPE, SIG_IGN);
     const auto until = Clock::now() + std::chrono::seconds(RETIRED_SECONDS);
     const std::string status = server_status_path(name);
-    if (FILE *f = std::fopen(status.c_str(), "w")) {
+    if (FILE *f = open_status_file(status)) {
         (void)std::fprintf(f, "{\"name\": \"%s\", \"pid\": %d, \"state\": \"retired\", "
                            "\"generation\": %u}\n",
                            name, (int)getpid(), GENERATION);
@@ -954,9 +968,10 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
     }
     if (listen(listener, 128) != 0)
         return EXIT_FAILURE;
-    /* Only the owner of the name writes its log. */
-    const int log_fd =
-        open(server_log_path(name).c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    /* Only the owner of the name writes its log; never through a symlink
+     * (open_status_file). */
+    const int log_fd = open(server_log_path(name).c_str(),
+                            O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (log_fd >= 0) {
         dup2(log_fd, STDOUT_FILENO);
         dup2(log_fd, STDERR_FILENO);
