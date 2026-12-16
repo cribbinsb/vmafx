@@ -70,8 +70,9 @@ typedef void (*video_input_get_info_func)(void *_ctx, video_input_info *_ti);
 typedef int (*video_input_fetch_frame_func)(void *_ctx, FILE *_fin, video_input_ycbcr _ycbcr,
                                             char _tag[5]);
 typedef void (*video_input_close_func)(void *_ctx);
+/* NULL on failure, with *status RAW_INPUT_SIZE_MISMATCH or -1 (see raw_input_open). */
 typedef void *(*raw_input_open_func)(FILE *_fin, unsigned width, unsigned height, int pix_fmt,
-                                     unsigned bitdepth);
+                                     unsigned bitdepth, int *status);
 
 typedef int (*video_input_fetch_into_vmaf_picture_func)(void *_ctx, FILE *_fin, VmafPicture *pic);
 typedef int (*raw_input_set_rgb_func)(void *_ctx, unsigned matrix, unsigned range,
@@ -97,6 +98,12 @@ struct video_input {
 /* `pix_fmt` is a VmafPixelFormat (1 to 4: planar 4:2:0 / 4:2:2 / 4:4:4 / 4:0:0) or, from 16
  * up, a VmafxPixelFormat layout of the import table (NV12, P010, YUYV422, V210, RGBA ...):
  * the frame the reader makes is the planar frame of that layout (ADR-2145). */
+/* raw_input_open(): a regular file whose size is not a whole number of frames
+ * of the given geometry and depth (a wrong -w, -h, -b or pixel format). The
+ * CLI exits with this status (ADR-0141 / ADR-0278). */
+#define RAW_INPUT_SIZE_MISMATCH 2
+
+/* 0, RAW_INPUT_SIZE_MISMATCH, or -1 on any other failure. */
 int raw_input_open(video_input *_vid, FILE *_fin, unsigned width, unsigned height, int pix_fmt,
                    unsigned bitdepth);
 

@@ -115,20 +115,21 @@ typedef struct yuv_input {
  * mismatched --bitdepth flag surfaces a clear error instead of heap
  * corruption (malloc fastbin misalignment) at the first fread.
  *
- * Exits with code 2 on any geometry/depth mismatch (following the
- * cli_parse.c convention of calling exit() directly for bad-usage errors).
- * Returns silently when the fd is not a regular file (pipe, socket) — the
- * reader will discover EOF naturally.
+ * False on any geometry/depth mismatch, after saying why; the CLI then exits
+ * with RAW_INPUT_SIZE_MISMATCH (2). It used to exit() here, which under
+ * `vmaf --serve` ended every job's process for one job's bad -w/-h.
+ * True when the fd is not a regular file (pipe, socket) — the reader will
+ * discover EOF naturally.
  *
  * Uses fstat rather than fseek/ftell to avoid disturbing the stream
  * position and to correctly handle sizes >2 GiB via the
  * _LARGEFILE64_SOURCE / _FILE_OFFSET_BITS=64 definitions in vidinput.h.
  */
-static void yuv_check_file_size(FILE *fin, const yuv_input *yuv)
+static bool yuv_check_file_size(FILE *fin, const yuv_input *yuv)
 {
     struct stat st;
     if (fstat(yuv_fileno(fin), &st) != 0 || !S_ISREG(st.st_mode))
-        return; /* pipe or fstat failure — skip, let reader hit EOF */
+        return true; /* pipe or fstat failure — skip, let reader hit EOF */
 
     off_t file_sz = (off_t)st.st_size;
     size_t frame_sz = yuv->frame_sz;
@@ -146,10 +147,7 @@ static void yuv_check_file_size(FILE *fin, const yuv_input *yuv)
                       "got %lld bytes\n",
                       frame_sz, yuv->width, yuv->height, yuv->bitdepth, fmt_name,
                       (long long)file_sz);
-        /* CLI is single-threaded at open time; mirrors the cli_parse.c exit()
-         * pattern. ADR-0141 / ADR-0278. */
-        // NOLINTNEXTLINE(concurrency-mt-unsafe)
-        exit(2);
+        return false;
     }
     if (file_sz % (off_t)frame_sz != 0) {
         (void)fprintf(stderr,
@@ -159,11 +157,9 @@ static void yuv_check_file_size(FILE *fin, const yuv_input *yuv)
                       "%u-bit frames need %u byte%s per sample)\n",
                       frame_sz, yuv->width, yuv->height, yuv->bitdepth, fmt_name,
                       (long long)file_sz, yuv->bitdepth, bpp, bpp == 1u ? "" : "s");
-        /* CLI is single-threaded at open time; mirrors the cli_parse.c exit()
-         * pattern. ADR-0141 / ADR-0278. */
-        // NOLINTNEXTLINE(concurrency-mt-unsafe)
-        exit(2);
+        return false;
     }
+    return true;
 }
 
 /* Derive the chroma decimation factors and the destination buffer size from
@@ -285,8 +281,9 @@ static int yuv_layout_setup(yuv_input *yuv, const VmafxImportLayout *layout)
 }
 
 static yuv_input *yuv_input_open(FILE *_fin, unsigned width, unsigned height, int pix_fmt,
-                                 unsigned bitdepth)
+                                 unsigned bitdepth, int *status)
 {
+    *status = -1;
     yuv_input *yuv = calloc(1, sizeof(*yuv));
     if (!yuv) {
         (void)fprintf(stderr, "Could not allocate yuv reader state.\n");
@@ -312,7 +309,12 @@ static yuv_input *yuv_input_open(FILE *_fin, unsigned width, unsigned height, in
         yuv->rgb_ready = false;
     }
 
-    yuv_check_file_size(_fin, yuv); /* exits with code 2 on mismatch */
+    if (!yuv_check_file_size(_fin, yuv)) {
+        *status = RAW_INPUT_SIZE_MISMATCH;
+        free(yuv->src_buf);
+        free(yuv);
+        return NULL;
+    }
 
     yuv->dst_buf = malloc(yuv->dst_buf_sz);
     if (!yuv->dst_buf) {
@@ -573,9 +575,10 @@ static int yuv_fetch_into_vmaf_picture(yuv_input *yuv, FILE *fin, VmafPicture *p
  * which UBSan's -fsanitize=function detects at runtime as undefined behaviour.
  * The concrete implementations remain typed for readability and safety.
  */
-static void *yuv_vtbl_open_raw(FILE *fin, unsigned w, unsigned h, int pix_fmt, unsigned bitdepth)
+static void *yuv_vtbl_open_raw(FILE *fin, unsigned w, unsigned h, int pix_fmt, unsigned bitdepth,
+                               int *status)
 {
-    return yuv_input_open(fin, w, h, pix_fmt, bitdepth);
+    return yuv_input_open(fin, w, h, pix_fmt, bitdepth, status);
 }
 
 static void yuv_vtbl_get_info(void *ctx, video_input_info *info)

@@ -30,16 +30,17 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.*/
 int raw_input_open(video_input *_vid, FILE *_fin, unsigned width, unsigned height, int pix_fmt,
                    unsigned bitdepth)
 {
-    void *ctx = YUV_INPUT_VTBL.open_raw(_fin, width, height, pix_fmt, bitdepth);
+    int status = -1;
+    void *ctx = YUV_INPUT_VTBL.open_raw(_fin, width, height, pix_fmt, bitdepth, &status);
     if (ctx != NULL) {
         _vid->vtbl = &YUV_INPUT_VTBL;
         _vid->ctx = ctx;
         _vid->fin = _fin;
         return 0;
-    } else {
-        (void)fprintf(stderr, "Unknown file type.\n");
     }
-    return -1;
+    if (status != RAW_INPUT_SIZE_MISMATCH) /* that one has said why */
+        (void)fprintf(stderr, "Unknown file type.\n");
+    return status;
 }
 
 int raw_input_set_rgb(video_input *_vid, unsigned matrix, unsigned range, unsigned transfer,

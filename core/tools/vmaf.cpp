@@ -673,7 +673,8 @@ namespace
  * video_input_open). On success transfers FILE* ownership from *file_ref/dist
  * to the corresponding video_input and zeros the pointers so the cleanup
  * fclose() doesn't double-close. Sets *vid_ref_open / *vid_dist_open to true
- * for cleanup unwinding. Returns 0 on success and -1 on any failure.
+ * for cleanup unwinding. Returns 0 on success, RAW_INPUT_SIZE_MISMATCH for a raw
+ * file that does not fit its geometry, and -1 on any other failure.
  */
 namespace
 {
@@ -713,7 +714,7 @@ namespace
          * "ref" slot; surface the actually-opened path on failure. */
         const char *const opened_path = c->no_reference ? c->path_dist : c->path_ref;
         (void)fprintf(stderr, "problem with reference file: %s\n", opened_path);
-        return -1;
+        return err == RAW_INPUT_SIZE_MISMATCH ? err : -1;
     }
     *vid_ref_open = true;
     *file_ref = nullptr; /* ownership transferred to vid_ref */
@@ -727,7 +728,7 @@ namespace
     }
     if (err) {
         (void)fprintf(stderr, "problem with distorted file: %s\n", c->path_dist);
-        return -1;
+        return err == RAW_INPUT_SIZE_MISMATCH ? err : -1;
     }
     *vid_dist_open = true;
     *file_dist = nullptr; /* ownership transferred to vid_dist */
@@ -2583,7 +2584,7 @@ namespace
     print_cli_banner(&state->c, istty);
     int err = open_cli_inputs(state);
     if (err)
-        return -1;
+        return err; /* -1, or RAW_INPUT_SIZE_MISMATCH: the CLI's status 2 */
     err = init_cli_context(state);
     if (err)
         return err;
