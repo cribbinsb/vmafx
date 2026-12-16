@@ -747,15 +747,18 @@ int32_t run_scorer(Job *job, VmafServeJobFn fn, ServerState *state, bool *answer
         argv.push_back(arg.data());
     argv.push_back(nullptr);
     std::atomic<int> status{EXIT_FAILURE};
+    std::atomic<bool> abandoned{false};
     std::thread scorer([&] {
         if (enter_client_directory(job->cwd))
-            status = fn((int)job->args.size(), argv.data());
+            status = fn((int)job->args.size(), argv.data(), &abandoned);
         const uint64_t one = 1;
         (void)!write(scorer_done, &one, sizeof(one));
     });
     const RelayEnd end = relay_inputs(job->conn, scorer_done, &relays);
     int32_t result = EXIT_FAILURE;
     if (end != RelayEnd::ScorerDone) {
+        /* Before the answer, so the client's retry never races this run's report. */
+        abandoned = true;
         /* End the scorer's inputs: it reads to their end and stops. */
         for (auto &relay : relays) {
             close_fd(&relay.pipe_write);

@@ -25,10 +25,12 @@
  * thread, a bounded number of frames ahead of the scoring loop. */
 
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <climits>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -2126,6 +2128,9 @@ struct CliRunState {
     /* RC4 WP5: the command line, recorded in the provenance record. */
     int argc = 0;
     char *const *argv = nullptr;
+    /* A `--serve` job's: set once its server has given up on it (vmaf_serve.h);
+     * null for a standalone run. */
+    const std::atomic<bool> *abandoned = nullptr;
 };
 
 [[nodiscard]] int cleanup_gpu_states(GpuStates *states)
@@ -2469,6 +2474,49 @@ namespace
 namespace
 {
 
+#ifndef _WIN32
+/* A `--serve` job's report. Its server abandons a run (client gone, inputs
+ * stalled) by ending its inputs, which the run reads as the end of the
+ * sequence: it would then write a truncated report, perhaps over the one of
+ * the client's retry. So the report is written beside -o and renamed over it
+ * only while the run is not abandoned (the server sets the flag before it
+ * answers the client, so a retry's report is never replaced by the run it
+ * retried). An -o that is not a regular file (/dev/stdout, a FIFO) is
+ * written in place, once the flag has been checked. */
+[[nodiscard]] int write_server_job_output(const CliRunState *state)
+{
+    const CLISettings &c = state->c;
+    if (state->abandoned->load()) {
+        (void)fprintf(stderr, "vmaf: the server abandoned this run; no report written\n");
+        return -1;
+    }
+    struct stat st = {};
+    if (stat(c.output_path, &st) == 0 && !S_ISREG(st.st_mode))
+        return cli_write_report(state->vmaf, c.output_path, c.output_fmt, c.precision_fmt,
+                                c.provenance_sidecar);
+    const std::string sidecar = ".provenance.json"; /* cli_write_report()'s */
+    const std::string path = c.output_path;
+    const std::string partial = path + ".vmaf-serve-partial." + std::to_string(gettid());
+    int err = cli_write_report(state->vmaf, partial.c_str(), c.output_fmt, c.precision_fmt,
+                               c.provenance_sidecar);
+    if (!err && state->abandoned->load()) {
+        (void)fprintf(stderr, "vmaf: the server abandoned this run; no report written\n");
+        err = -1;
+    }
+    if (!err && c.provenance_sidecar &&
+        std::rename((partial + sidecar).c_str(), (path + sidecar).c_str()) != 0)
+        err = -errno;
+    if (!err && std::rename(partial.c_str(), path.c_str()) != 0)
+        err = -errno;
+    if (err) {
+        (void)std::remove(partial.c_str());
+        if (c.provenance_sidecar)
+            (void)std::remove((partial + sidecar).c_str());
+    }
+    return err;
+}
+#endif
+
 /* RC4 WP5 (#2142): the library writes the report with its provenance record,
  * the backend receipt (`backend_used`, `feature_backends`, ADR-1359) and the
  * score format; the CLI no longer edits the file afterwards. */
@@ -2476,6 +2524,10 @@ namespace
 {
     if (!state->c.output_path)
         return 0;
+#ifndef _WIN32
+    if (state->abandoned)
+        return write_server_job_output(state);
+#endif
     return cli_write_report(state->vmaf, state->c.output_path, state->c.output_fmt,
                             state->c.precision_fmt, state->c.provenance_sidecar);
 }
@@ -2578,11 +2630,12 @@ namespace
 // NOLINTBEGIN(clang-analyzer-unix.Malloc) — ADR-1336: when both bounded
 // vmaf_close attempts fail, model and backend owners must remain allocated
 // until process exit rather than dangling the retryable context.
-/* A `--serve` job (server_job) shares its process with every other job, so a
- * parse that ends the run (--help, --version, a bad argument) returns instead
- * of exiting; one that would exit 0 scored nothing, and its client must not
- * take it for a run, so it fails. */
-[[nodiscard]] int vmaf_cli_run(int argc, char *argv[], int istty, bool server_job)
+/* A `--serve` job (`abandoned` non-null) shares its process with every other
+ * job, so a parse that ends the run (--help, --version, a bad argument)
+ * returns instead of exiting; one that would exit 0 scored nothing, and its
+ * client must not take it for a run, so it fails. */
+[[nodiscard]] int vmaf_cli_run(int argc, char *argv[], int istty,
+                               const std::atomic<bool> *abandoned)
 {
     CliRunState state = {};
     CliRunGuard guard(&state);
@@ -2602,12 +2655,13 @@ namespace
     }
     if (!parsed) {
         const int cleanup_err = guard.close();
-        if (server_job && parse_status == EXIT_SUCCESS)
+        if (abandoned && parse_status == EXIT_SUCCESS)
             return EXIT_FAILURE;
         return cleanup_err ? EXIT_FAILURE : parse_status;
     }
     state.argc = argc;
     state.argv = argv;
+    state.abandoned = abandoned;
     if (state.c.list_backends) {
         const int list_err = cli_list_backends(stdout);
         const int list_cleanup_err = guard.close();
@@ -2625,7 +2679,7 @@ namespace
 int rerun_cli(int argc, char **argv, void * /*user*/)
 {
     cli_parse_reset();
-    return vmaf_cli_run(argc, argv, 0, false);
+    return vmaf_cli_run(argc, argv, 0, nullptr);
 }
 
 [[nodiscard]] int vmaf_cli_main(int argc, char *argv[])
@@ -2633,7 +2687,7 @@ int rerun_cli(int argc, char **argv, void * /*user*/)
     const char *const report = cli_verify_provenance_arg(argc, argv);
     if (report)
         return cli_verify_provenance(report, argv[0], rerun_cli, nullptr);
-    return vmaf_cli_run(argc, argv, isatty(fileno(stderr)), false);
+    return vmaf_cli_run(argc, argv, isatty(fileno(stderr)), nullptr);
 }
 
 } // namespace
@@ -2658,9 +2712,9 @@ int wmain(int argc, wchar_t *argv[])
 #else
 namespace
 {
-int serve_job(int argc, char *argv[])
+int serve_job(int argc, char *argv[], const std::atomic<bool> *abandoned)
 {
-    return vmaf_cli_run(argc, argv, 0, true);
+    return vmaf_cli_run(argc, argv, 0, abandoned);
 }
 
 #ifdef HAVE_CUDA

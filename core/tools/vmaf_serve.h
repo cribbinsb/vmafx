@@ -17,8 +17,13 @@
 #ifndef VMAF_SERVE_H_
 #define VMAF_SERVE_H_
 
-/* One scoring run of the CLI: parse (serialised) and run. */
-typedef int (*VmafServeJobFn)(int argc, char *argv[]);
+#include <atomic>
+
+/* One scoring run of the CLI: parse (serialised) and run. `abandoned`
+ * becomes true when the server gives up on the run (its client went, its
+ * inputs stalled) and ends its inputs: the run must then not write its
+ * report, which would hold a truncated sequence. */
+typedef int (*VmafServeJobFn)(int argc, char *argv[], const std::atomic<bool> *abandoned);
 
 /* Called once the server owns NAME, before the first job: whatever must
  * live as long as the server (e.g. a reference to the device's context). */
