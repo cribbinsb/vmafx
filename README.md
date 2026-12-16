@@ -12,7 +12,7 @@ extractors. The `nanocodec` branch is the scorer that
 scores VMAF v1 (`vmaf_v1.0.16`), MS-SSIM, PSNR and XPSNR on an NVIDIA GPU for
 tens of thousands of short encodes per run.
 
-The branch adds 43 code commits (as of 2026-12-16; `git log 1068c69..nanocodec`
+The branch adds 47 code commits (as of 2026-12-16; `git log 1068c69..nanocodec`
 lists them) to upstream VMAFx at `1068c69` (2026-11-11). They are licensed
 under EUPL-1.2, like VMAFx, and new files carry "Copyright 2026 nanocodec
 contributors". The changes were written by AI coding agents (mainly
@@ -43,7 +43,10 @@ in it.
 - **Memory:** a server idle for 10 s releases its reference cache, decoder
   sessions and the tool's input buffer pools. libvmaf's CUDA resource cache is
   not released: it keeps up to 1 GiB of device and 1 GiB of pinned host
-  buffers for the next runs.
+  buffers for the next runs, and no unused device buffer while the card has
+  under 2 GiB free. A run starts only while 1.5 GiB of the card are free; when
+  every run waits for that, the server first releases what it keeps idle, so
+  runs wait only for memory other processes hold.
 
 **Scoring a bitstream without decoding it on the CPU.**
 `--distorted-codec h264|hevc|av1|vp9` decodes the distorted side with NVDEC
@@ -67,7 +70,9 @@ about 13 µs per 720p frame.
 - **SpEED and CAMBI tables:** these features now wait for their init-time
   table uploads. Before, frame 0's `speed_chroma` was 0 in about 10 % of runs,
   moving frame 0's VMAF v1 by up to 6.5. Frame 0 now matches libvmaf 3.2.1 on
-  the CPU to six decimals.
+  the CPU to six decimals. Unpatched upstream VMAFx still has this race under
+  concurrency: 4 of 480 concurrent runs had a wrong frame 0, with
+  `speed_chroma` off by up to 7.8 and pooled VMAF by up to 0.017.
 - **MS-SSIM sums:** the per-scale term sums are added on the device in a fixed
   order, so results are deterministic. They used to be read back to the host,
   about 24 MB per 720p frame.
@@ -133,10 +138,13 @@ SpEED 11 %, ADM 11-13 %, MS-SSIM 8-15 %, motion 2-10 %.
 - **Since then:** the only change that alters results is the fused MS-SSIM.
   Against the build before it, per-frame MS-SSIM is within 3.2e-8 and every
   other metric is bit-identical.
-- **Known issue:** the GPU scorer is not run-to-run reproducible on a few
-  points. On 8 of 144 points, sequence VMAF moved by up to 0.037 between runs
-  on bit-identical pictures, and single frames by up to 5.5. Treat sequence
-  scores as reproducible to about 0.04 VMAF.
+- **Reproducibility:** a 1,040-run test of the current build (156,000 frame
+  rows: direct runs, 3 concurrent processes, NVDEC input, `--serve` with 3
+  clients, and with every cached buffer poisoned with 0xFF) found no
+  difference in any per-frame value. An earlier report of 8 of 144 points
+  moving by up to 0.037 VMAF (2026-11-13) came from scores stored before the
+  frame-0 SpEED/CAMBI fix (`b628f55`) was deployed: each mismatch was one bad
+  frame 0, off by up to 5.5 VMAF, which moves a 150-frame sequence by 0.037.
 
 ## Building
 
