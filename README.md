@@ -29,8 +29,8 @@ in it.
   working directory to the server over a Unix socket. The server scores the
   run and writes the report to the `-o` path, with relative paths resolved
   against the client's working directory; the client gets back the run's
-  exit status. This removes the CUDA start-up and teardown of about 1 s per
-  run.
+  exit status. This removes the CUDA start-up and teardown of each run (about 0.2 s
+  per run in the benchmark below).
 - **Access:** the socket name is abstract, which any local user can reach, so
   each side checks the other's uid: the server serves only its own user, and
   a client talks only to its own user's server.
@@ -89,33 +89,34 @@ about 13 µs per 720p frame.
 
 ## Benchmarks
 
-All on one RTX 5090, at 720p unless noted. The card and CPU were often shared
-with other jobs, so treat absolute rates as approximate; the before/after pairs
-in each table were measured under the same conditions.
+**Original against this fork, same machine and inputs** (2026-12-16; RTX 5090
+otherwise idle, Ryzen 9 5950X). Each run scores VMAF v1 (`vmaf_v1.0.16_3d0h`)
+plus `float_ms_ssim` on CUDA, on 120 frames of a 720p pair read as raw YUV, so
+no decoding is involved. "Alone" is one run at a time; "8 at once" is 8
+concurrent runs. Two interleaved rounds, the second in reverse order; the
+rounds agreed within about 10 %. The script is `tools/nanocodec_ab_bench.py`.
 
-**Single run, 300 frames, VMAF v1 + MS-SSIM** (2026-11-12, busy machine):
+| build | alone: s per run | alone: frames/s | 8 at once: frames/s | CPU core-s per 1,000 frames (8 at once) |
+|---|---|---|---|---|
+| upstream VMAFx `1068c69` | 0.58 | 206 | 275 | 24.9 |
+| this fork, separate processes | 0.29 | 413 | 626 | 5.5 |
+| this fork, via `--serve` | 0.09 | 1,353 | 2,105 | 2.3 |
 
-| build | wall time | CPU time |
-|---|---|---|
-| upstream VMAFx + the frame-0 fix | 7.03 s | 7.4 CPU-s |
-| + device MS-SSIM sums and the server | 2.46 s | 2.5 CPU-s |
+- **Results:** pooled VMAF and MS-SSIM were identical in all three setups.
+- **Separate processes:** 2.0-2.3x the original with the same command line,
+  from the MS-SSIM sums on the device, the direct YUV read and the kernel
+  changes below.
+- **The server:** a further 3.3x, mostly from not creating and destroying a
+  CUDA context per run. It helps most with many short runs like these; on long
+  sequences the start-up cost matters less.
+- **Overall:** about 6.5x (alone) and 7.7x (8 at once) the original's
+  throughput, with under a tenth of its CPU per frame.
+- **Not measured here:** bitstream input through NVDEC (`--distorted-codec`),
+  which also removes the CPU decoder and the copies of both pictures; in our
+  scoring it raised one server's throughput by about 15 % and cut its CPU per
+  frame by about 60 %.
 
-MS-SSIM alone went from 5.68 s to 2.13 s per 300 frames.
-
-**Aggregate throughput, VMAF v1 + MS-SSIM:**
-
-| configuration | frames/s |
-|---|---|
-| upstream + frame-0 fix, 8 separate processes (2026-11-12) | 164 |
-| 4 servers, 8 runs (2026-11-12) | 440-473 |
-| one server, 12 clients, CPU-decoded input (2026-12-10) | 1,458 |
-| one server, 12 clients, NVDEC input (2026-12-10) | 1,682 |
-| final build, 12 clients, quiet card (2026-12-11) | 3,300-3,750 |
-
-With NVDEC input, CPU per 1,000 frames fell from 4.0 to 1.5 core-seconds. The
-GPU was then 92-97 % busy, so the metric kernels themselves set the ceiling.
-
-**Kernel time per 720p frame** (Nsight Systems):
+**Kernel time per 720p frame** (Nsight Systems, measured as each change landed):
 
 | kernel | before | after |
 |---|---|---|
