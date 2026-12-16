@@ -35,9 +35,9 @@ class ReferenceInput
     [[nodiscard]] virtual const std::string &error() const = 0;
 };
 
-/* An idle server shrinks the reference cache to its idle floor. */
-/* Shrink the cache to its idle floor; false when the context push failed
- * (nothing evicted). */
-bool reference_release_idle();
+/* An idle server shrinks the reference cache to its idle floor, or with `all`
+ * (runs wait for device memory) evicts every reference not in use; false when
+ * the context push failed (nothing evicted). */
+bool reference_release_idle(bool all);
 
 #endif /* VMAF_REFERENCE_H_ */

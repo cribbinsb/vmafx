@@ -2735,11 +2735,12 @@ void serve_start()
 #endif
 }
 /* An idle server's release (vmaf_serve.h): the device inputs' pools, decoder
- * sessions and the reference cache down to its idle floor. */
-bool serve_idle()
+ * sessions and the reference cache down to its idle floor (with `all`, every
+ * reference not in use). */
+bool serve_idle(bool all)
 {
 #ifdef VMAF_CLI_NVDEC
-    const bool references = reference_release_idle();
+    const bool references = reference_release_idle(all);
     const long decoders = nvdec_release_idle();
     const bool pools = vmaf_device::release_idle();
     (void)fprintf(stderr,
@@ -2753,6 +2754,7 @@ bool serve_idle()
                               "failed)\n");
     return references && decoders >= 0 && pools;
 #else
+    (void)all;
     return true;
 #endif
 }

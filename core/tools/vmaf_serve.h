@@ -29,11 +29,13 @@ typedef int (*VmafServeJobFn)(int argc, char *argv[], const std::atomic<bool> *a
  * live as long as the server (e.g. a reference to the device's context). */
 typedef void (*VmafServeStartFn)(void);
 
-/* Called when the server has had no run for IDLE_RELEASE_SECONDS (once per
- * idle spell): give back what it keeps between runs, down to a bounded floor. */
-/* An idle server's release; false when it could not run (it is retried after
- * another idle period). */
-typedef bool (*VmafServeIdleFn)(void);
+/* Gives back what the server keeps between runs; false when it could not run
+ * (it is retried later). Called with `all` false when the server has had no
+ * run for IDLE_RELEASE_SECONDS (once per idle spell): down to a bounded floor.
+ * Called with `all` true when runs wait for device memory and none is
+ * scoring: everything not in use, since what the server keeps may be the very
+ * memory they wait for. */
+typedef bool (*VmafServeIdleFn)(bool all);
 
 /* argv: {prog, "--serve", NAME[, IDLE_SECONDS[, MAX_JOBS]]}. */
 int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job, VmafServeStartFn start,

@@ -436,14 +436,14 @@ class ReferenceInputImpl final : public ReferenceInput
 
 } // namespace
 
-bool reference_release_idle()
+bool reference_release_idle(bool all)
 {
     if (!vmaf_device::driver_usable())
         return true;
     const ContextScope scope("idle_push_references");
     if (!scope.pushed()) /* nothing is evicted: a later release retries */
         return false;
-    Cache::get().shrink(Cache::idle_floor());
+    Cache::get().shrink(all ? 0 : Cache::idle_floor());
     return true;
 }
 

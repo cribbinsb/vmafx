@@ -530,6 +530,14 @@ class ServerState {
         return running_ + waiting_;
     }
 
+    /* Every running job waits for device memory: nothing of the server is
+     * scoring, so what it keeps is all idle. */
+    bool none_scoring()
+    {
+        const std::lock_guard<std::mutex> hold(lock_);
+        return running_ == memory_waits_;
+    }
+
     void set_waiting_for_memory(int delta)
     {
         const std::lock_guard<std::mutex> hold(lock_);
@@ -585,7 +593,34 @@ class ServerState {
 enum class MemoryWait { Ready, TimedOut, ClientGone };
 
 /* Waits until the device has MIN_FREE_DEVICE_BYTES free, with heartbeats. */
-MemoryWait wait_for_memory(DeviceMemory *memory, ServerState *state, int conn)
+/* While runs wait for device memory and none is scoring, the server's own
+ * idle holdings (reference cache, decoder sessions, input pools) are counted
+ * as used by the device like anyone else's, and nothing releases them: the
+ * idle release needs a server with no run, and waiting runs count. On a card
+ * another process nearly fills, the runs then waited for memory the server
+ * itself held (2026-12-16: every run of a 3-client server beside a process
+ * leaving 2.5 GB free waited 600 s after the first batch). So the waiters
+ * release everything not in use, one waiter at a time and at most once every
+ * IDLE_RELEASE_SECONDS for the server; memory held by other processes is
+ * still waited for. */
+void release_for_waiting_runs(VmafServeIdleFn idle_fn, ServerState *state)
+{
+    static std::mutex releasing;
+    static Clock::time_point next_release; /* guarded by `releasing` */
+    if (!idle_fn || !state->none_scoring())
+        return;
+    const std::unique_lock<std::mutex> hold(releasing, std::try_to_lock);
+    if (!hold.owns_lock() || Clock::now() < next_release)
+        return; /* another waiter is releasing, or did lately */
+    next_release = Clock::now() + std::chrono::seconds(IDLE_RELEASE_SECONDS);
+    const bool released = idle_fn(true);
+    (void)std::fprintf(stderr, "vmaf --serve: runs wait for device memory and none is scoring: "
+                               "released the server's idle holdings%s\n",
+                       released ? "" : " (incomplete: the context push failed)");
+}
+
+MemoryWait wait_for_memory(DeviceMemory *memory, ServerState *state, int conn,
+                           VmafServeIdleFn idle_fn)
 {
     if (memory->free_bytes() >= MIN_FREE_DEVICE_BYTES)
         return MemoryWait::Ready;
@@ -594,11 +629,12 @@ MemoryWait wait_for_memory(DeviceMemory *memory, ServerState *state, int conn)
     auto beat = Clock::now();
     MemoryWait result = MemoryWait::TimedOut;
     while (Clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(MEMORY_POLL_MS));
+        release_for_waiting_runs(idle_fn, state);
         if (memory->free_bytes() >= MIN_FREE_DEVICE_BYTES) {
             result = MemoryWait::Ready;
             break;
         }
+        std::this_thread::sleep_for(std::chrono::milliseconds(MEMORY_POLL_MS));
         if (Clock::now() - beat >= std::chrono::seconds(HEARTBEAT_SECONDS)) {
             beat = Clock::now();
             if (!send_heartbeat(conn)) {
@@ -853,7 +889,8 @@ void log_failed_job(const Job &job, int32_t status, const std::string &why)
                        (int)job.peer.uid, job.described.c_str());
 }
 
-void serve_job(Job job, VmafServeJobFn fn, ServerState *state, DeviceMemory *memory)
+void serve_job(Job job, VmafServeJobFn fn, VmafServeIdleFn idle_fn, ServerState *state,
+               DeviceMemory *memory)
 {
     describe_job(&job);
     const Admission admission = state->begin_job(job.conn);
@@ -868,7 +905,7 @@ void serve_job(Job job, VmafServeJobFn fn, ServerState *state, DeviceMemory *mem
     int32_t status = STATUS_NO_MEMORY;
     bool answered = false;
     std::string why;
-    const MemoryWait memory_wait = wait_for_memory(memory, state, job.conn);
+    const MemoryWait memory_wait = wait_for_memory(memory, state, job.conn, idle_fn);
     if (memory_wait == MemoryWait::Ready) {
         status = run_scorer(&job, fn, state, &answered, &why);
     } else if (memory_wait == MemoryWait::TimedOut) {
@@ -1000,7 +1037,7 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
                 /* A server idle between passes gives the card back to its other
                  * users down to a bounded floor (2026-12-11: a server holding 21.6 GB
                  * starved them). */
-                released = idle_fn();
+                released = idle_fn(false);
                 if (released) {
                     (void)std::fprintf(stderr, "vmaf --serve: idle for %d s: released the pools, "
                                                "decoder sessions and reference cache to their "
@@ -1041,7 +1078,7 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
         state.enqueue();
         idle_since = Clock::now();
         released = false; /* this job may fill the caches, however short it is */
-        std::thread(serve_job, std::move(job), job_fn, &state, &memory).detach();
+        std::thread(serve_job, std::move(job), job_fn, idle_fn, &state, &memory).detach();
     }
 }
 
