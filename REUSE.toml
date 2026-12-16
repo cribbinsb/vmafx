@@ -19,14 +19,6 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 luoye-cpu"
 SPDX-License-Identifier = "EUPL-1.2"
 
-# The CUDA init-upload stress test is contributor-authored (ADR-3401): the
-# fork-local EUPL-1.2 default applies, credited to its author.
-[[annotations]]
-path = ["core/test/test_cuda_init_upload_order.c"]
-precedence = "closest"
-SPDX-FileCopyrightText = "2026 Bernando Cribbenza"
-SPDX-License-Identifier = "EUPL-1.2"
-
 # These six files descend from Netflix/vmaf root files.  ADR-1250 requires
 # inherited work, and every fork contribution to it, to remain on the terms it
 # already carried rather than being swept into the fork-local EUPL default.
@@ -283,6 +275,15 @@ path = [
 precedence = "closest"
 SPDX-FileCopyrightText = "2016-2020 Netflix, Inc."
 SPDX-License-Identifier = "BSD-2-Clause-Patent"
+
+# The CUDA init-upload stress test is contributor-authored (ADR-3401): the
+# fork-local EUPL-1.2 default applies, credited to its author. It follows the core/** annotation
+# because the last matching annotation applies.
+[[annotations]]
+path = ["core/test/test_cuda_init_upload_order.c"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Bernando Cribbenza"
+SPDX-License-Identifier = "EUPL-1.2"
 
 [[annotations]]
 path = ["core/src/mcp/3rdparty/cJSON/**"]
