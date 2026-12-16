@@ -180,6 +180,28 @@ bool read_all(int fd, void *data, size_t len)
     return true;
 }
 
+/* True when the other end of `fd` runs as our user. The name is abstract, so
+ * any local user may bind or connect to it: a server serves only its own
+ * user, and a client passes its inputs only to its own user's server. */
+bool peer_is_own_user(int fd)
+{
+    ucred peer = {};
+    socklen_t len = sizeof(peer);
+    return getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &len) == 0 && peer.uid == geteuid();
+}
+
+/* Accepts the next connection from our own user; -1 if there was none or it
+ * came from another user (closed). */
+int accept_own_user(int listener)
+{
+    const int conn = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
+    if (conn < 0 || peer_is_own_user(conn))
+        return conn;
+    (void)std::fprintf(stderr, "vmaf --serve: refused a connection from another user\n");
+    close(conn);
+    return -1;
+}
+
 void close_fd(int *fd)
 {
     if (*fd >= 0)
@@ -802,7 +824,7 @@ int serve_retired(const char *name, int listener)
         pollfd pfd = {listener, POLLIN, 0};
         if (poll(&pfd, 1, 1000) <= 0)
             continue;
-        const int conn = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
+        const int conn = accept_own_user(listener);
         if (conn < 0)
             continue;
         const timeval timeout = {REQUEST_TIMEOUT_SECONDS, 0};
@@ -916,7 +938,7 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
             }
             continue;
         }
-        const int conn = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
+        const int conn = accept_own_user(listener);
         if (conn < 0)
             continue;
         const timeval timeout = {REQUEST_TIMEOUT_SECONDS, 0};
@@ -946,17 +968,29 @@ int vmaf_serve_main(int argc, char *argv[], VmafServeJobFn job_fn, VmafServeStar
 namespace
 {
 
+/* connect_server(): nothing listens on the name. */
+constexpr int NO_SERVER = -1;
+/* connect_server(): another user's process holds the name. */
+constexpr int FOREIGN_SERVER = -2;
+
+/* A connection to our own user's server NAME, or NO_SERVER / FOREIGN_SERVER. */
 int connect_server(const char *name)
 {
     const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0)
-        return -1;
+        return NO_SERVER;
     sockaddr_un addr;
     const socklen_t len = socket_address(name, &addr);
-    if (connect(fd, (sockaddr *)&addr, len) == 0)
-        return fd;
-    close(fd);
-    return -1;
+    if (connect(fd, (sockaddr *)&addr, len) != 0) {
+        close(fd);
+        return NO_SERVER;
+    }
+    if (!peer_is_own_user(fd)) {
+        (void)fprintf(stderr, "vmaf: server \"%s\" belongs to another user; not used\n", name);
+        close(fd);
+        return FOREIGN_SERVER;
+    }
+    return fd;
 }
 
 /* Detached `vmaf --serve NAME`; the server sends its output to its log
@@ -1065,24 +1099,26 @@ int vmaf_serve_client_main(int argc, char *argv[])
     }
     const char *name = argv[2];
     int conn = connect_server(name);
-    if (conn < 0) {
+    if (conn == NO_SERVER) {
         char self[PATH_MAX] = {};
         if (readlink("/proc/self/exe", self, sizeof(self) - 1) <= 0) {
             (void)fprintf(stderr, "vmaf --via-server: cannot find this program's path\n");
             return EXIT_FAILURE;
         }
         start_server(self, name);
-        for (int waited = 0; conn < 0 && waited < SERVER_START_TIMEOUT_MS;
+        for (int waited = 0; conn == NO_SERVER && waited < SERVER_START_TIMEOUT_MS;
              waited += CONNECT_RETRY_MS) {
             std::this_thread::sleep_for(std::chrono::milliseconds(CONNECT_RETRY_MS));
             conn = connect_server(name);
         }
-        if (conn < 0) {
+        if (conn == NO_SERVER) {
             (void)fprintf(stderr, "vmaf --via-server: no server \"%s\" (see %s)\n", name,
                           server_log_path(name).c_str());
             return EXIT_FAILURE;
         }
     }
+    if (conn < 0)
+        return EXIT_FAILURE;
     if (!send_job(conn, argc, argv, name))
         return EXIT_FAILURE;
 
@@ -1154,7 +1190,7 @@ int vmaf_serve_drain_main(int argc, char *argv[])
     }
     const int conn = connect_server(argv[2]);
     if (conn < 0)
-        return EXIT_FAILURE; /* no such server */
+        return EXIT_FAILURE; /* no such server, or another user's */
     const uint32_t request[3] = {0, CONTROL_DRAIN, GENERATION};
     const bool sent = write_all(conn, request, sizeof(request));
     close(conn);

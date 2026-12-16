@@ -8,9 +8,11 @@
  * is listening, and exits with the job's status. Every job runs on its own
  * thread of that one process, so all jobs share one CUDA context: their
  * kernels run concurrently instead of time-slicing between per-process
- * contexts, and the context start-up is paid once. A server publishes its
- * state in /tmp/vmaf-serve-NAME.status (JSON) and logs to
- * /tmp/vmaf-serve-NAME.log.
+ * contexts, and the context start-up is paid once. The name is an abstract
+ * socket, open to every local user, so each end checks the other's uid
+ * (SO_PEERCRED): a server serves only its own user, and a client talks only
+ * to its own user's server. A server publishes its state in
+ * /tmp/vmaf-serve-NAME.status (JSON) and logs to /tmp/vmaf-serve-NAME.log.
  */
 #ifndef VMAF_SERVE_H_
 #define VMAF_SERVE_H_
@@ -50,7 +52,7 @@ int vmaf_serve_client_main(int argc, char *argv[]);
  * than the server's, the server finishes its running jobs, refuses new ones
  * (VMAF_SERVE_STATUS_RETIRED) and then keeps only its name, with no GPU
  * memory, for a few hours; otherwise it ignores the request. Exits 1 if no
- * server listens on NAME. */
+ * server of this user listens on NAME. */
 int vmaf_serve_drain_main(int argc, char *argv[]);
 
 /* `vmaf --serve-generation`: prints VMAF_SERVE_GENERATION. */
