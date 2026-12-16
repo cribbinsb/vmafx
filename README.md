@@ -12,9 +12,10 @@ extractors. The `nanocodec` branch is the scorer that
 scores VMAF v1 (`vmaf_v1.0.16`), MS-SSIM, PSNR and XPSNR on an NVIDIA GPU for
 tens of thousands of short encodes per run.
 
-The branch adds 36 commits to upstream VMAFx at `1068c69` (2026-11-11). They
-are licensed under EUPL-1.2, like VMAFx, and new files carry "Copyright 2026
-nanocodec contributors". The changes were written by AI coding agents (mainly
+The branch adds 43 code commits (as of 2026-12-16; `git log 1068c69..nanocodec`
+lists them) to upstream VMAFx at `1068c69` (2026-11-11). They are licensed
+under EUPL-1.2, like VMAFx, and new files carry "Copyright 2026 nanocodec
+contributors". The changes were written by AI coding agents (mainly
 Claude) and reviewed in a second agent pass. Each was checked by comparing
 scores against the build before it. They have not had line-by-line human
 review. The original VMAFx README follows this section.
@@ -24,18 +25,30 @@ review. The original VMAFx README follows this section.
 **One process for many runs.** `vmaf --serve NAME` starts a server that holds
 one CUDA context, and `vmaf --via-server NAME <usual arguments>` runs a score
 in it.
-- **How:** the client passes its input file descriptors to the server over a
-  Unix socket and gets back the report. This removes the CUDA start-up and
-  teardown of about 1 s per run.
+- **How:** the client passes its arguments, its input file descriptors and its
+  working directory to the server over a Unix socket. The server scores the
+  run and writes the report to the `-o` path, with relative paths resolved
+  against the client's working directory; the client gets back the run's
+  exit status. This removes the CUDA start-up and teardown of about 1 s per
+  run.
+- **Access:** the socket name is abstract, which any local user can reach, so
+  each side checks the other's uid: the server serves only its own user, and
+  a client talks only to its own user's server.
 - **Concurrency:** the server runs a bounded number of jobs at once and holds
   back new ones while free GPU memory is low.
 - **Recovery:** clients time out when the server stalls, and a newer build's
-  server takes over from an older one cleanly. A server idle for 10 s releases
-  its buffers, decoder sessions and reference cache.
+  server takes over from an older one cleanly. A run the server abandons (its
+  client gone or its input stalled) writes no report. A bad argument,
+  `--help` or `--version` fails that run only.
+- **Memory:** a server idle for 10 s releases its reference cache, decoder
+  sessions and the tool's input buffer pools. libvmaf's CUDA resource cache is
+  not released: it keeps up to 1 GiB of device and 1 GiB of pinned host
+  buffers for the next runs.
 
 **Scoring a bitstream without decoding it on the CPU.**
-`--distorted-codec h264|hevc|av1|vp9` (Annex B or IVF) decodes the
-distorted side with NVDEC straight into device memory.
+`--distorted-codec h264|hevc|av1|vp9` decodes the distorted side with NVDEC
+straight into device memory. H.264 and HEVC streams are Annex B; AV1 and VP9
+streams are IVF.
 - **The reference** is read to the device once and kept there across runs.
 - **What it saves:** neither picture is copied back to the host, and no CPU
   decoder runs.
