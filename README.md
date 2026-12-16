@@ -3,7 +3,135 @@
      badge lines past 80 columns, so those five rules are off for this file.
      Same directive style as docs/adr/0000-template.md. The prose below still
      wraps at 80. -->
-> **This is the `nanocodec` branch of VMAFx:** a few GPU scoring additions used by [nanocodec](https://github.com/cribbinsb/nanocodec). See [NANOCODEC.md](NANOCODEC.md). Upstream: [VMAFx/vmafx](https://github.com/VMAFx/vmafx).
+# VMAFx, nanocodec branch
+
+This is a fork of [VMAFx](https://github.com/vidiko/vmafx), itself a fork of
+Netflix's [libvmaf](https://github.com/Netflix/vmaf) with CUDA feature
+extractors. The `nanocodec` branch is the scorer that
+[nanocodec](https://github.com/cribbinsb/nanocodec) uses for its benchmark. It
+scores VMAF v1 (`vmaf_v1.0.16`), MS-SSIM, PSNR and XPSNR on an NVIDIA GPU for
+tens of thousands of short encodes per run.
+
+The branch adds 36 commits to upstream VMAFx at `1068c69` (2026-11-11). They
+are licensed under EUPL-1.2, like VMAFx, and new files carry "Copyright 2026
+nanocodec contributors". The changes were written by AI coding agents (mainly
+Claude) and reviewed in a second agent pass. Each was checked by comparing
+scores against the build before it. They have not had line-by-line human
+review. The original VMAFx README follows this section.
+
+## What the changes do
+
+**One process for many runs.** `vmaf --serve NAME` starts a server that holds
+one CUDA context, and `vmaf --via-server NAME <usual arguments>` runs a score
+in it.
+- **How:** the client passes its input file descriptors to the server over a
+  Unix socket and gets back the report. This removes the CUDA start-up and
+  teardown of about 1 s per run.
+- **Concurrency:** the server runs a bounded number of jobs at once and holds
+  back new ones while free GPU memory is low.
+- **Recovery:** clients time out when the server stalls, and a newer build's
+  server takes over from an older one cleanly. A server idle for 10 s releases
+  its buffers, decoder sessions and reference cache.
+
+**Scoring a bitstream without decoding it on the CPU.**
+`--distorted-codec h264|hevc|av1|vp9` (Annex B or IVF) decodes the
+distorted side with NVDEC straight into device memory.
+- **The reference** is read to the device once and kept there across runs.
+- **What it saves:** neither picture is copied back to the host, and no CPU
+  decoder runs.
+- **Reuse:** decoder sessions, CUDA streams, events and pinned staging buffers
+  are pooled per server.
+- **Failures:** a buffer is reused only once its last reader is known to have
+  finished; one whose state is unknown after a failure is withheld for good.
+
+**XPSNR.** A CPU `xpsnr` feature and a CUDA `xpsnr_cuda` twin give XPSNR per
+frame and plane, in the same pass as VMAF. Both compute integer per-block
+sums and share one host-side scoring header, so the two agree exactly. The
+`fps` option is required and selects the temporal filter. The kernel takes
+about 13 µs per 720p frame.
+
+**CUDA correctness fixes.**
+- **SpEED and CAMBI tables:** these features now wait for their init-time
+  table uploads. Before, frame 0's `speed_chroma` was 0 in about 10 % of runs,
+  moving frame 0's VMAF v1 by up to 6.5. Frame 0 now matches libvmaf 3.2.1 on
+  the CPU to six decimals.
+- **MS-SSIM sums:** the per-scale term sums are added on the device in a fixed
+  order, so results are deterministic. They used to be read back to the host,
+  about 24 MB per 720p frame.
+
+**CUDA kernel speed-ups.** Each is bit-identical unless noted.
+- **ADM:** scale-0 work split across blocks and sized by SM count, warp-shared
+  neighbours, thresholds shared per row, and no fp64 on the per-pixel path.
+- **CAMBI:** chunk sizes retuned for a busy server.
+- **SpEED:** the linear-algebra kernel runs at 256 threads.
+- **MS-SSIM:** per-block term sums are fused into the vertical pass. The l and
+  c quotients are fp32, so this one is **not bit-exact** (see below).
+- **CLI:** raw `.yuv` input is read straight into the picture, saving one host
+  copy per frame.
+
+## Benchmarks
+
+All on one RTX 5090, at 720p unless noted. The card and CPU were often shared
+with other jobs, so treat absolute rates as approximate; the before/after pairs
+in each table were measured under the same conditions.
+
+**Single run, 300 frames, VMAF v1 + MS-SSIM** (2026-11-12, busy machine):
+
+| build | wall time | CPU time |
+|---|---|---|
+| upstream VMAFx + the frame-0 fix | 7.03 s | 7.4 CPU-s |
+| + device MS-SSIM sums and the server | 2.46 s | 2.5 CPU-s |
+
+MS-SSIM alone went from 5.68 s to 2.13 s per 300 frames.
+
+**Aggregate throughput, VMAF v1 + MS-SSIM:**
+
+| configuration | frames/s |
+|---|---|
+| upstream + frame-0 fix, 8 separate processes (2026-11-12) | 164 |
+| 4 servers, 8 runs (2026-11-12) | 440-473 |
+| one server, 12 clients, CPU-decoded input (2026-12-10) | 1,458 |
+| one server, 12 clients, NVDEC input (2026-12-10) | 1,682 |
+| final build, 12 clients, quiet card (2026-12-11) | 3,300-3,750 |
+
+With NVDEC input, CPU per 1,000 frames fell from 4.0 to 1.5 core-seconds. The
+GPU was then 92-97 % busy, so the metric kernels themselves set the ceiling.
+
+**Kernel time per 720p frame** (Nsight Systems):
+
+| kernel | before | after |
+|---|---|---|
+| ADM scale-0 CM launch | 410 µs | 100 µs |
+| ADM scale 1-3 AIM | 180 µs | 72 µs |
+| ADM, all kernels (no fp64) | 303 µs | 222 µs |
+| CAMBI c-values | 730 µs | 360 µs |
+| SpEED linalg | 211 µs | 187 µs |
+| MS-SSIM | 169 µs | 117 µs |
+
+Where the time now goes, as a share of each frame's wall time: CAMBI 29 %,
+SpEED 11 %, ADM 11-13 %, MS-SSIM 8-15 %, motion 2-10 %.
+
+## Agreement with libvmaf
+
+- **Earlier build:** in November 2026, an earlier build of this branch was
+  checked against stock libvmaf 3.2.1 on the CPU, on 200 points (same model,
+  same streams). VMAF was identical, PSNR-YUV was within 7e-15 dB and MS-SSIM
+  within 3.9e-6.
+- **Since then:** the only change that alters results is the fused MS-SSIM.
+  Against the build before it, per-frame MS-SSIM is within 3.2e-8 and every
+  other metric is bit-identical.
+- **Known issue:** the GPU scorer is not run-to-run reproducible on a few
+  points. On 8 of 144 points, sequence VMAF moved by up to 0.037 between runs
+  on bit-identical pictures, and single frames by up to 5.5. Treat sequence
+  scores as reproducible to about 0.04 VMAF.
+
+## Building
+
+Build with CUDA as in upstream VMAFx (`build-cuda`); the `vmaf` tool is at
+`build-cuda/tools/vmaf`. NVDEC input needs a driver with the NVIDIA Video Codec
+SDK interfaces.
+
+---
 
 <div align="center">
 
