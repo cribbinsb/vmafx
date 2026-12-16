@@ -173,7 +173,16 @@ typedef struct {
 
 bool detect_vmafx_mode(const char *argv0);
 
+/* Parses argv into settings; exits the process for --help, --version and
+ * parse errors (after printing what they print). */
 void cli_parse(const int argc, char *const *const argv, CLISettings *const settings);
+
+/* cli_parse() without the exit: false when the parse ended the run (--help,
+ * --version, a parse error), with the status the CLI would exit with in
+ * *status. For callers that run many parses in one process (`vmaf --serve`).
+ * The settings may hold options parsed before the end: cli_free() them. */
+bool cli_parse_status(const int argc, char *const *const argv, CLISettings *const settings,
+                      int *const status);
 
 /* Release the option buffers and every option dictionary the settings still
  * own. A caller that passes an `opts_dict` to a libvmaf call that takes it

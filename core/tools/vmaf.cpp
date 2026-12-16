@@ -2578,9 +2578,16 @@ namespace
 // NOLINTBEGIN(clang-analyzer-unix.Malloc) — ADR-1336: when both bounded
 // vmaf_close attempts fail, model and backend owners must remain allocated
 // until process exit rather than dangling the retryable context.
-[[nodiscard]] int vmaf_cli_run(int argc, char *argv[], int istty)
+/* A `--serve` job (server_job) shares its process with every other job, so a
+ * parse that ends the run (--help, --version, a bad argument) returns instead
+ * of exiting; one that would exit 0 scored nothing, and its client must not
+ * take it for a run, so it fails. */
+[[nodiscard]] int vmaf_cli_run(int argc, char *argv[], int istty, bool server_job)
 {
     CliRunState state = {};
+    CliRunGuard guard(&state);
+    bool parsed = false;
+    int parse_status = EXIT_FAILURE;
     {
         /* getopt is process-global: `--serve` runs jobs on several threads. */
         static std::mutex parse_mutex;
@@ -2591,11 +2598,16 @@ namespace
          * the previous run's last argument, a string `--serve` has freed. */
         optind = 0;
 #endif
-        cli_parse(argc, argv, &state.c);
+        parsed = cli_parse_status(argc, argv, &state.c, &parse_status);
+    }
+    if (!parsed) {
+        const int cleanup_err = guard.close();
+        if (server_job && parse_status == EXIT_SUCCESS)
+            return EXIT_FAILURE;
+        return cleanup_err ? EXIT_FAILURE : parse_status;
     }
     state.argc = argc;
     state.argv = argv;
-    CliRunGuard guard(&state);
     if (state.c.list_backends) {
         const int list_err = cli_list_backends(stdout);
         const int list_cleanup_err = guard.close();
@@ -2613,7 +2625,7 @@ namespace
 int rerun_cli(int argc, char **argv, void * /*user*/)
 {
     cli_parse_reset();
-    return vmaf_cli_run(argc, argv, 0);
+    return vmaf_cli_run(argc, argv, 0, false);
 }
 
 [[nodiscard]] int vmaf_cli_main(int argc, char *argv[])
@@ -2621,7 +2633,7 @@ int rerun_cli(int argc, char **argv, void * /*user*/)
     const char *const report = cli_verify_provenance_arg(argc, argv);
     if (report)
         return cli_verify_provenance(report, argv[0], rerun_cli, nullptr);
-    return vmaf_cli_run(argc, argv, isatty(fileno(stderr)));
+    return vmaf_cli_run(argc, argv, isatty(fileno(stderr)), false);
 }
 
 } // namespace
@@ -2630,8 +2642,8 @@ int rerun_cli(int argc, char **argv, void * /*user*/)
 // NOLINTNEXTLINE(misc-use-internal-linkage) -- ADR-1182: CRT entry point requires external wmain.
 int wmain(int argc, wchar_t *argv[])
 {
-    /* cli_parse exits directly for --help, --version, and parse errors. Static
-     * storage ensures the console restoration destructor runs on those paths. */
+    /* Static storage ensures the console restoration destructor runs on every
+     * exit path. */
     static const WindowsConsoleGuard console_guard;
     WindowsUtf8Argv utf8_argv;
     if (!windows_utf8_argv_init(argc, argv, &utf8_argv)) {
@@ -2648,7 +2660,7 @@ namespace
 {
 int serve_job(int argc, char *argv[])
 {
-    return vmaf_cli_run(argc, argv, 0);
+    return vmaf_cli_run(argc, argv, 0, true);
 }
 
 #ifdef HAVE_CUDA

@@ -75,6 +75,19 @@ constexpr const char *PRECISION_N_FMTS[] = {
 };
 constexpr long PRECISION_N_MAX = sizeof(PRECISION_N_FMTS) / sizeof(PRECISION_N_FMTS[0]);
 
+/* A parse that ends the run (--help, --version, a bad argument) throws its
+ * exit status. cli_parse() exits with it; cli_parse_status() returns it, so
+ * one `vmaf --serve` job's bad argument fails that job, not the process that
+ * runs every job. */
+struct ParseEnd {
+    int status;
+};
+
+[[noreturn]] void end_parse(int status)
+{
+    throw ParseEnd{status};
+}
+
 const char *resolve_precision_fmt(const char *optarg, const char *app, CLISettings *s)
 {
     using sv = std::string_view;
@@ -96,8 +109,7 @@ const char *resolve_precision_fmt(const char *optarg, const char *app, CLISettin
                       "%s: --precision must be an integer 1..17, "
                       "or one of: max, full, legacy (got: %s)\n",
                       app, optarg);
-        // NOLINTNEXTLINE(concurrency-mt-unsafe) — ADR-1155: CLI error exit
-        exit(1);
+        end_parse(EXIT_FAILURE);
     }
     s->precision_n = static_cast<int>(n);
     return PRECISION_N_FMTS[n - 1];
@@ -113,8 +125,7 @@ void print_usage(FILE *const out, const char *const app)
 
 [[noreturn]] void usage_exit(bool is_error)
 {
-    // NOLINTNEXTLINE(concurrency-mt-unsafe) — ADR-1155: CLI usage exit
-    exit(is_error ? 1 : 0);
+    end_parse(is_error ? EXIT_FAILURE : EXIT_SUCCESS);
 }
 
 [[noreturn]] void usage(const char *const app, const char *const reason)
@@ -222,7 +233,7 @@ void error(const char *const app, const char *const optarg, const int option,
               "Invalid argument \"%s\" for unrecognised option (internal error: "
               "option code %d not in long_opts[])",
               optarg, option);
-        return; /* unreachable — usage() calls exit(1); satisfies [[noreturn]] analysis */
+        return; /* unreachable — usage() ends the parse; satisfies [[noreturn]] analysis */
     }
     if (long_opts[n].val < 256) {
         (void)snprintf(optname, sizeof(optname), "-%c/--%s", long_opts[n].val, long_opts[n].name);
@@ -698,7 +709,8 @@ void apply_model_opt(CLIModelConfig &model_cfg, char *key, char *val, const char
 /* Release the option-string buffer before reporting a parse error.
  *
  * `usage()` is `_Noreturn` and ends the process in the shipped CLI, so this
- * free is unobservable there. It matters for the libFuzzer harness, which
+ * free is unobservable there. It matters for a `vmaf --serve` job, whose
+ * parse returns its status (cli_parse_status()), and for the libFuzzer harness, which
  * intercepts `exit` via `-Wl,--wrap=exit` and longjmps back into its own
  * frame: the half-built CLIModelConfig / CLIFeatureConfig never reaches
  * `CLISettings`, so `cli_free()` cannot release its buffer and 32 bytes leak.
@@ -1500,8 +1512,7 @@ void handle_misc_flag(const int o, const char *const app, CLISettings *const set
         } else {
             (void)fprintf(stderr, "%s\n", vmaf_version());
         }
-        // NOLINTNEXTLINE(concurrency-mt-unsafe) — ADR-1155: CLI version exit
-        exit(0);
+        end_parse(EXIT_SUCCESS);
     default:
         break;
     }
@@ -1638,7 +1649,7 @@ extern "C" bool detect_vmafx_mode(const char *const argv0)
     return (base == "vmafx" || base == "vmafx.exe");
 }
 
-void cli_parse(const int argc, char *const *const argv, CLISettings *const settings)
+static void parse_settings(const int argc, char *const *const argv, CLISettings *const settings)
 {
     (void)memset(settings, 0, sizeof(*settings));
     settings->vmafx_mode = detect_vmafx_mode(argv[0]);
@@ -1689,6 +1700,27 @@ void cli_parse(const int argc, char *const *const argv, CLISettings *const setti
         return;
     apply_backend_settings(argv[0], settings);
     validate_cli_settings(argv[0], settings);
+}
+
+bool cli_parse_status(const int argc, char *const *const argv, CLISettings *const settings,
+                      int *const status)
+{
+    try {
+        parse_settings(argc, argv, settings);
+        return true;
+    } catch (const ParseEnd &end) {
+        *status = end.status;
+        return false;
+    }
+}
+
+void cli_parse(const int argc, char *const *const argv, CLISettings *const settings)
+{
+    int status = EXIT_SUCCESS;
+    if (cli_parse_status(argc, argv, settings, &status))
+        return;
+    // NOLINTNEXTLINE(concurrency-mt-unsafe) — ADR-1155: CLI usage, version and error exit
+    exit(status);
 }
 
 const char *cli_verify_provenance_arg(const int argc, char *const *const argv)
