@@ -66,7 +66,14 @@ namespace
 #define VMAF_DEFAULT_PRECISION_FMT "%.6f"
 #define VMAF_LOSSLESS_PRECISION_FMT "%.17g"
 
-char precision_fmt_buf[16];
+/* `--precision N` formats, N = 1..17. Constant, so the concurrent jobs of a
+ * `vmaf --serve` process share them safely (a shared buffer rewritten by
+ * each parse gave one job another's format). */
+constexpr const char *PRECISION_N_FMTS[] = {
+    "%.1g",  "%.2g",  "%.3g",  "%.4g",  "%.5g",  "%.6g",  "%.7g",  "%.8g", "%.9g",
+    "%.10g", "%.11g", "%.12g", "%.13g", "%.14g", "%.15g", "%.16g", "%.17g",
+};
+constexpr long PRECISION_N_MAX = sizeof(PRECISION_N_FMTS) / sizeof(PRECISION_N_FMTS[0]);
 
 const char *resolve_precision_fmt(const char *optarg, const char *app, CLISettings *s)
 {
@@ -84,7 +91,7 @@ const char *resolve_precision_fmt(const char *optarg, const char *app, CLISettin
     }
     char *end = nullptr;
     const long n = strtol(optarg, &end, 10);
-    if (*end || end == optarg || n < 1 || n > 17) {
+    if (*end || end == optarg || n < 1 || n > PRECISION_N_MAX) {
         (void)fprintf(stderr,
                       "%s: --precision must be an integer 1..17, "
                       "or one of: max, full, legacy (got: %s)\n",
@@ -93,8 +100,7 @@ const char *resolve_precision_fmt(const char *optarg, const char *app, CLISettin
         exit(1);
     }
     s->precision_n = static_cast<int>(n);
-    (void)snprintf(precision_fmt_buf, sizeof precision_fmt_buf, "%%.%ldg", n);
-    return precision_fmt_buf;
+    return PRECISION_N_FMTS[n - 1];
 }
 
 void print_usage(FILE *const out, const char *const app)
