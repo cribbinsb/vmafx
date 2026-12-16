@@ -6439,6 +6439,24 @@ test('test_cuda_multi_instance', test_cuda_multi_instance,
     suite : ['fast', 'gpu'],
     is_parallel : false)
 
+# Concurrent CUDA instances score frame 0 from finished init-time tables:
+# speed_chroma_cuda, speed_temporal_cuda and cambi_cuda uploaded theirs with
+# cuMemcpyHtoD from pageable memory, which may return before the DMA lands, on
+# the legacy stream the library's non-blocking streams do not wait for. Four
+# instances per round on one CUcontext, every score bit for bit against a
+# single instance; skips (77) with no CUDA device.
+test_cuda_init_upload_order = executable('test_cuda_init_upload_order',
+    ['test.c', 'test_cuda_init_upload_order.c'],
+    include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
+    link_with : vmaf_test_link,
+    dependencies: [pthread_dependency, cuda_dependency, math_lib],
+    c_args: ['-DHAVE_CUDA=1'],
+    kwargs : test_link_kwargs,
+)
+test('test_cuda_init_upload_order', test_cuda_init_upload_order,
+    suite : ['fast', 'gpu'],
+    is_parallel : false)
+
 # ADR-1431 / Netflix#1420 — an out-of-memory while the first frame is read
 # returns an error and leaves the picture pool whole: the test takes the
 # device's memory itself, submits a pair from a pool of one pair, then submits

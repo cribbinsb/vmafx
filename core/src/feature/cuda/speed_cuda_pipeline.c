@@ -215,24 +215,24 @@ static int speed_load_kernels(SpeedCudaPipeline *p)
     return 0;
 }
 
-/* The filter taps: antialias in [0, 128), lowpass in [128, 256). Init only,
- * so the copy may be synchronous. */
+/* The filter taps: antialias in [0, 128), lowpass in [128, 256). Init only:
+ * the upload waits until the taps are on the device, so frame 0's kernels on
+ * the submit stream read them whole (vmaf_cuda_buffer_upload()). */
 static int speed_upload_taps(SpeedCudaPipeline *p)
 {
     float host[2u * SPEED_GPU_MAX_TAPS];
     memcpy(host, p->config.filters.antialias, sizeof(float) * SPEED_GPU_MAX_TAPS);
     memcpy(host + SPEED_GPU_MAX_TAPS, p->config.filters.lowpass,
            sizeof(float) * SPEED_GPU_MAX_TAPS);
-    CHECK_CUDA_RETURN(p->cu_state->f,
-                      cuMemcpyHtoD(p->buf[SPEED_BUF_TAPS]->data, host, sizeof(host)));
-    return 0;
+    return vmaf_cuda_buffer_upload(p->cu_state, p->buf[SPEED_BUF_TAPS], host, p->lc.str);
 }
 
 /* The lanczos4 prescale weights, evaluated here by the CPU scaler's own
  * routine so the scale kernel applies them bit for bit
- * (T-GPU-SPEED-LANCZOS4-PRESCALE-DRIFT-2026-09-30). Init only: the host table
- * is transient and the copy may be synchronous. Nothing to do for any other
- * prescale method. */
+ * (T-GPU-SPEED-LANCZOS4-PRESCALE-DRIFT-2026-09-30). Init only: the upload
+ * waits until the weights are on the device, so the transient host table can
+ * go and frame 0 reads the whole table. Nothing to do for any other prescale
+ * method. */
 static int speed_upload_lanczos(SpeedCudaPipeline *p)
 {
     const size_t count = speed_internal_gpu_lanczos_count(&p->config.geometry);
@@ -242,11 +242,8 @@ static int speed_upload_lanczos(SpeedCudaPipeline *p)
     if (!host)
         return -ENOMEM;
     int err = speed_internal_gpu_lanczos_weights(&p->config.geometry, host, count);
-    if (!err) {
-        const CUresult copied = p->cu_state->f->cuMemcpyHtoD(p->buf[SPEED_BUF_LANCZOS]->data, host,
-                                                             count * sizeof(*host));
-        err = vmaf_cuda_result_to_errno((int)copied);
-    }
+    if (!err)
+        err = vmaf_cuda_buffer_upload(p->cu_state, p->buf[SPEED_BUF_LANCZOS], host, p->lc.str);
     free(host);
     return err;
 }
@@ -310,9 +307,9 @@ int speed_cuda_pipeline_open(SpeedCudaPipeline **out, VmafCudaState *cu_state,
     if (!err)
         err = speed_allocate(p);
     if (!err)
-        err = speed_in_context(p, speed_upload_taps);
+        err = speed_upload_taps(p);
     if (!err)
-        err = speed_in_context(p, speed_upload_lanczos);
+        err = speed_upload_lanczos(p);
     return err;
 }
 

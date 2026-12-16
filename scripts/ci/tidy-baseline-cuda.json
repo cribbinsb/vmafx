@@ -4,7 +4,7 @@
   "generator": "scripts/ci/tidy-ratchet.py",
   "clang_tidy_version": "22.1.8",
   "cc_version": "gcc-15 (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
-  "tus": 511,
+  "tus": 512,
   "measured_sources": [
     "core/src/compat/path_utf8.c",
     "core/src/cpu.cpp",
@@ -273,6 +273,7 @@
     "core/test/test_cuda_float_ssim_order.c",
     "core/test/test_cuda_float_ssim_parity.c",
     "core/test/test_cuda_float_vif_parity.c",
+    "core/test/test_cuda_init_upload_order.c",
     "core/test/test_cuda_motion3_parity.c",
     "core/test/test_cuda_motion_five_frame_window.c",
     "core/test/test_cuda_motion_sad_score.c",
@@ -753,6 +754,23 @@
         }
       },
       "previous_baseline_sha256": "41a62bfc7a7447be422a5ebd87a249c072dcd8f40c7ffc0ce1a60718ba11b9ca"
+    },
+    {
+      "sources": [
+        "core/src/cuda/common.c",
+        "core/src/feature/cuda/integer_cambi_cuda.c",
+        "core/src/feature/cuda/speed_cuda_pipeline.c",
+        "core/test/test_cuda_init_upload_order.c"
+      ],
+      "clang_tidy_version": "22.1.8",
+      "changes": {
+        "measured_sources": {
+          "added": [
+            "core/test/test_cuda_init_upload_order.c"
+          ]
+        }
+      },
+      "previous_baseline_sha256": "3165d31a06513df2427b1ea3db5e6efdcebbd6604e3a835d2410c22bdb270333"
     }
   ]
 }

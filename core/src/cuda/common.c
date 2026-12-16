@@ -740,6 +740,27 @@ fail_after_pop:
     return _cuda_err;
 }
 
+/* The copy is queued on the stream the caller names and the host waits for that
+ * stream, so the data is on the device when this returns and any later work
+ * on any stream reads it. A plain cuMemcpyHtoD() gives no such guarantee: from
+ * pageable memory it may return before its DMA lands, ordered only on the
+ * legacy stream, which CU_STREAM_NON_BLOCKING streams do not wait for. */
+int vmaf_cuda_buffer_upload(VmafCudaState *cu_state, VmafCudaBuffer *buf, const void *src,
+                            CUstream c_stream)
+{
+    const int err = vmaf_cuda_buffer_upload_async(cu_state, buf, src, c_stream);
+    if (err)
+        return err;
+
+    CudaFunctions *const cu_f = cu_state->f;
+    const CUresult push_res = cu_f->cuCtxPushCurrent(cu_state->ctx);
+    if (push_res != CUDA_SUCCESS)
+        return vmaf_cuda_result_to_errno((int)push_res);
+    const CUresult sync_res = cu_f->cuStreamSynchronize(c_stream != 0 ? c_stream : cu_state->str);
+    const CUresult pop_res = cu_f->cuCtxPopCurrent(NULL);
+    return vmaf_cuda_result_to_errno((int)(sync_res != CUDA_SUCCESS ? sync_res : pop_res));
+}
+
 int vmaf_cuda_buffer_download_async(VmafCudaState *cu_state, VmafCudaBuffer *buf, void *dst,
                                     CUstream c_stream)
 {

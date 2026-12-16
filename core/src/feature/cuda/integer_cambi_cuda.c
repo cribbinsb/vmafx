@@ -573,17 +573,17 @@ static int cambi_allocate(CambiStateCuda *s)
                                        sizeof(CambiCudaResults));
 }
 
+/* Each table waits until it is on the device, so frame 0's kernels on the
+ * submit stream read it whole (vmaf_cuda_buffer_upload()). */
 static int cambi_upload(CambiStateCuda *s, CambiCudaBufferId id, const void *host)
 {
-    CHECK_CUDA_RETURN(s->cu_state->f,
-                      cuMemcpyHtoD(cambi_dptr(s, id), host, cambi_buffer_bytes(s, id)));
-    return 0;
+    return vmaf_cuda_buffer_upload(s->cu_state, s->buf[id], host, s->lc.str);
 }
 
-/* The constant tables, once at init (the copies may be synchronous), all
- * from cambi.c itself: the reciprocal table c_value_pixel() multiplies by,
- * the TVI table, the contrast weights and, when resizing, the source-index
- * walk of decimate_generic_*_and_convert_to_10b. */
+/* The constant tables, once at init, all from cambi.c itself: the reciprocal
+ * table c_value_pixel() multiplies by, the TVI table, the contrast weights
+ * and, when resizing, the source-index walk of
+ * decimate_generic_*_and_convert_to_10b. */
 static int cambi_upload_tables(CambiStateCuda *s)
 {
     int err = cambi_upload(s, CAMBI_BUF_LUT, vmaf_cambi_reciprocal_lut(NULL));
@@ -624,7 +624,7 @@ static int cambi_init_device(VmafFeatureExtractor *fex, CambiStateCuda *s)
     if (!err)
         err = cambi_allocate(s);
     if (!err)
-        err = cambi_in_context(s, cambi_upload_tables);
+        err = cambi_upload_tables(s);
     return err;
 }
 

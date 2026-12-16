@@ -29,6 +29,14 @@ cuda/
 - **`cudaMemcpyAsync` requires pinned host memory** for true async;
   using pageable host buffers silently serialises. Picture pools
   allocate pinned.
+- **Init-time table uploads: `vmaf_cuda_buffer_upload()`, never bare
+  `cuMemcpyHtoD`.** Pageable `cuMemcpyHtoD` may return before DMA lands,
+  ordered only on legacy stream; extractor streams are
+  `CU_STREAM_NON_BLOCKING`, no wait on it -> frame 0 reads table in
+  flight (speed_chroma frame 0 = 0 under concurrent GPU work).
+  `vmaf_cuda_buffer_upload()` queues on extractor stream + host-waits it.
+  Users: `speed_cuda_pipeline.c`, `integer_cambi_cuda.c`;
+  `core/test/test_cuda_init_upload_order.c` guards.
 - **Experimental toolchain flags enabled**
   (`--expt-relaxed-constexpr`, `--extended-lambda`,
   `--expt-extended-lambda`; Blackwell `sm_120` gencode). See

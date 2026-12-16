@@ -224,6 +224,25 @@ int vmaf_cuda_buffer_host_free_owned(VmafCudaState *cu_state, void **p_buf);
 int vmaf_cuda_buffer_upload_async(VmafCudaState *cu_state, VmafCudaBuffer *buf, const void *src,
                                   CUstream c_stream);
 /**
+ * Uploads data in the size of the VmafCudaBuffer from src pointer (Host/CPU)
+ * to the Device/GPU and waits until it is there: work queued afterwards on any
+ * stream reads the uploaded data. For tables uploaded once at init; per-frame
+ * uploads use vmaf_cuda_buffer_upload_async() and order the streams instead.
+ *
+ * @param cu_state  Initialized VmafCudaState object.
+ *
+ * @param buf       Destination buffer on the Device/GPU.
+ *
+ * @param src       Source Host/CPU buffer; free to reuse when this returns.
+ *
+ * @param c_stream  stream the upload is queued on and waited for (0: the
+ *                  state's stream).
+ *
+ * @return 0 on success, or < 0 (a negative errno code) on error.
+ */
+int vmaf_cuda_buffer_upload(VmafCudaState *cu_state, VmafCudaBuffer *buf, const void *src,
+                            CUstream c_stream);
+/**
  * Downloads data in the size of the VmafCudaBuffer from the GPU asynchronously.
  *
  * @param cu_state  Initialized VmafCudaState object.
