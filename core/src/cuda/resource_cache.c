@@ -8,6 +8,7 @@
 
 #include "log.h"
 
+#include <dlfcn.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -27,6 +28,17 @@
  * call that stalls the server's other runs. 3 GiB held a server at 21.6 GB with the
  * other caches and starved the card's other users, 2026-12-11: 1 GiB, oldest first.) */
 #define CACHE_FREE_LIMIT ((size_t)1 << 30)
+/* Below this much free device memory the cache keeps no unused device buffer.
+ * A `vmaf --serve` server starts a run only while 1.5 GiB are free
+ * (MIN_FREE_DEVICE_BYTES, tools/vmaf_serve.cpp); on a card another process
+ * nearly fills, buffers it kept for reuse held its own next runs back
+ * (2026-12-16: every run of a 3-client server beside a process leaving 2.5 GB
+ * free waited 600 s after the first batch). Above that gate, so the cache
+ * alone never keeps it shut. */
+#define CACHE_PRESSURE_FREE_BYTES ((size_t)2 << 30)
+
+/* cuMemGetInfo, which nv-codec-headers' loader does not load. */
+typedef CUresult CUDAAPI tcuMemGetInfo_v2(size_t *free_bytes, size_t *total_bytes);
 
 typedef enum ResourceKind {
     KIND_DEVICE,       /* cuMemAlloc: key bytes */
@@ -88,6 +100,7 @@ static struct {
     tcuEventDestroy_v2 *event_destroy;
     tcuModuleLoadData *module_load_data;
     tcuModuleUnload *module_unload;
+    tcuMemGetInfo_v2 *mem_get_info; /* NULL: no pressure check */
 } real;
 
 static void read_environment(void)
@@ -200,8 +213,22 @@ static size_t entry_bytes(const ResourceEntry *e)
     }
 }
 
+/* How many unused bytes of `host` memory (or device memory) the cache keeps:
+ * CACHE_FREE_LIMIT, or none of device memory while the device has less than
+ * CACHE_PRESSURE_FREE_BYTES free (the closing context is current). */
+static size_t unused_limit(bool host)
+{
+    size_t free_bytes = 0;
+    size_t total_bytes = 0;
+    if (!host && real.mem_get_info &&
+        real.mem_get_info(&free_bytes, &total_bytes) == CUDA_SUCCESS &&
+        free_bytes < CACHE_PRESSURE_FREE_BYTES)
+        return 0;
+    return CACHE_FREE_LIMIT;
+}
+
 /* When the unused buffers of `host` memory (or device memory) pass
- * CACHE_FREE_LIMIT, return the ones returned longest ago to the driver until
+ * unused_limit(), return the ones returned longest ago to the driver until
  * they are under it. Lock held. A buffer is unused only after its context
  * synchronised (vmaf_close), so freeing it is safe. */
 static bool is_buffer(ResourceKind kind)
@@ -218,7 +245,8 @@ static void trim(bool host)
             (e->key.kind == KIND_HOST) == host)
             unused += entry_bytes(e);
     }
-    while (unused > CACHE_FREE_LIMIT) {
+    const size_t limit = unused ? unused_limit(host) : CACHE_FREE_LIMIT;
+    while (unused > limit) {
         size_t oldest = n_entries;
         for (size_t i = 0; i < n_entries; i++) {
             const ResourceEntry *e = &entries[i];
@@ -454,6 +482,13 @@ void vmaf_cuda_resource_cache_install(CudaFunctions *f)
         real.event_destroy = f->cuEventDestroy;
         real.module_load_data = f->cuModuleLoadData;
         real.module_unload = f->cuModuleUnload;
+        /* The driver is loaded (the table came from it): only looked up, and
+         * kept open for the process. memcpy: ISO C has no object-to-function
+         * pointer conversion. */
+        void *const driver = dlopen("libcuda.so.1", RTLD_NOW | RTLD_NOLOAD);
+        void *const mem_get_info = driver ? dlsym(driver, "cuMemGetInfo_v2") : NULL;
+        if (mem_get_info)
+            memcpy(&real.mem_get_info, &mem_get_info, sizeof(real.mem_get_info));
     }
     pthread_mutex_unlock(&cache_lock);
     f->cuMemAlloc = cached_mem_alloc;
