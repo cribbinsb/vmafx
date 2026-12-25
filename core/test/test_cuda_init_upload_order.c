@@ -25,20 +25,21 @@
  * instance run on a quiet GPU, bit for bit, and that single run must itself
  * match the CPU extractors (to the parity tests' tolerances: equality for SpEED
  * and CAMBI, 1e-4 for VIF), so a frame 0 that is wrong every time fails too.
- * Every score the test names must be present at every frame of every run. On
- * the unfixed code about 3 % of
- * instances scored frame 0 wrong, so NUM_ROUNDS x NUM_THREADS instances make a
- * pass by chance unlikely (about 1 %).
+ * Every score the test names must be present at every frame of every run.
  *
- * The test skips (exit 77) only when the CUDA driver cannot be loaded or no
- * CUDA device is visible; any other failure fails it.
+ * The test can expose the race; it does not rule it out. On the machine it was
+ * written on about 3 % of the unfixed instances scored frame 0 wrong, so
+ * NUM_ROUNDS x NUM_THREADS instances failed every run there. On another machine
+ * (RTX 4090) the unfixed SpEED and CAMBI uploads passed every run.
+ *
+ * The test skips (exit 77) only when the CUDA driver cannot be loaded or
+ * reports no CUDA device; any other driver error, cleanup included, fails it.
  */
 
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
-#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -285,7 +286,9 @@ static void *instance_main(void *arg)
         return NULL;
     }
     job->err = run_instance(job);
-    (void)cu->cuCtxPopCurrent(NULL);
+    const CUresult popped = cu->cuCtxPopCurrent(NULL);
+    if (job->err == 0 && popped != CUDA_SUCCESS)
+        job->err = -EIO;
     return NULL;
 }
 
@@ -338,6 +341,13 @@ typedef struct {
     int err;
 } Load;
 
+/* The first error of two calls: cleanup goes on after a failure without hiding
+ * it, and a cleanup that fails on its own is reported. */
+static CUresult first_error(CUresult earlier, CUresult later)
+{
+    return earlier != CUDA_SUCCESS ? earlier : later;
+}
+
 static int load_copies(Load *load, CudaFunctions *cu)
 {
     void *host = NULL;
@@ -358,11 +368,11 @@ static int load_copies(Load *load, CudaFunctions *cu)
             res = cu->cuStreamSynchronize(stream);
     }
     if (stream)
-        (void)cu->cuStreamDestroy(stream);
+        res = first_error(res, cu->cuStreamDestroy(stream));
     if (dev)
-        (void)cu->cuMemFree(dev);
+        res = first_error(res, cu->cuMemFree(dev));
     if (host)
-        (void)cu->cuMemFreeHost(host);
+        res = first_error(res, cu->cuMemFreeHost(host));
     return res == CUDA_SUCCESS ? 0 : -EIO;
 }
 
@@ -376,7 +386,9 @@ static void *load_main(void *arg)
         return NULL;
     }
     load->err = load_copies(load, cu);
-    (void)cu->cuCtxDestroy(ctx);
+    const CUresult destroyed = cu->cuCtxDestroy(ctx);
+    if (load->err == 0 && destroyed != CUDA_SUCCESS)
+        load->err = -EIO;
     return NULL;
 }
 
@@ -407,12 +419,31 @@ static int run_rounds(const Job *single, VmafCudaState *shared)
     return (result >= 0 && load.err != 0) ? load.err : result;
 }
 
-/* Skip only without a CUDA driver or device; true when one is there. */
-static bool cuda_device_present(void)
+typedef enum { DEVICE_PRESENT, DEVICE_ABSENT, DEVICE_ERROR } DeviceProbe;
+
+/* Absent: no driver library, or a driver that reports no device. Any other
+ * driver error is an error, not a reason to skip. The probe calls the driver
+ * itself because vmafx_cuda_driver() is NULL for every failed cuInit(). The
+ * library stays loaded until the process ends. */
+static DeviceProbe probe_cuda_device(void)
 {
-    const VmafxCudaDriver *const drv = vmafx_cuda_driver();
+    static CudaFunctions *cu;
+    if (cuda_load_functions(&cu, NULL) != 0 || !cu)
+        return DEVICE_ABSENT;
+    const char *call = "cuInit";
     int count = 0;
-    return drv && drv->f && drv->f->cuDeviceGetCount(&count) == CUDA_SUCCESS && count > 0;
+    CUresult res = cu->cuInit(0);
+    if (res == CUDA_SUCCESS) {
+        call = "cuDeviceGetCount";
+        res = cu->cuDeviceGetCount(&count);
+    }
+    if ((int)res == VMAFX_CU_ERROR_NO_DEVICE)
+        return DEVICE_ABSENT;
+    if (res != CUDA_SUCCESS) {
+        (void)fprintf(stderr, "\n  %s failed with %d\n", call, (int)res);
+        return DEVICE_ERROR;
+    }
+    return count > 0 ? DEVICE_PRESENT : DEVICE_ABSENT;
 }
 
 /* Every score present at every frame, and within the parity tolerance of the
@@ -454,7 +485,9 @@ static char *check_concurrent(const Job *single, VmafCudaState *shared)
 
 static char *test_concurrent_instances_score_frame_0_from_finished_tables(void)
 {
-    if (!cuda_device_present()) {
+    const DeviceProbe probe = probe_cuda_device();
+    mu_assert("the CUDA driver failed while looking for a device", probe != DEVICE_ERROR);
+    if (probe == DEVICE_ABSENT) {
         (void)fprintf(stderr, "[skip: no CUDA device] ");
         mu_skipped = 1;
         return NULL;
@@ -486,8 +519,10 @@ static char *test_concurrent_instances_score_frame_0_from_finished_tables(void)
     } else {
         msg = check_concurrent(&single, shared);
     }
-    (void)vmaf_cuda_state_free(shared);
-    return msg;
+    const int free_err = vmaf_cuda_state_free(shared);
+    if (free_err != 0)
+        (void)fprintf(stderr, "\n  vmaf_cuda_state_free failed with %d\n", free_err);
+    return !msg && free_err != 0 ? "the shared CUDA state was not released" : msg;
 }
 
 char *run_tests(void)

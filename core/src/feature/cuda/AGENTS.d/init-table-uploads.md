@@ -29,4 +29,9 @@ invariant: Init-time tables go to device via vmaf_cuda_buffer_upload(), never ba
   wait in submit (see [cambi](cambi.md)).
 - **Guard:** `core/test/test_cuda_init_upload_order.c`: 40 rounds x 4
   instances beside copy-engine load in second context; every score of every
-  frame == single run, single run == CPU twins. Unfixed code fails every run.
+  frame == single run, single run == CPU twins. Can expose race under load,
+  pass != race absent: unfixed code failed every run on author's machine; on
+  RTX 4090 with SpEED + CAMBI uploads reverted 23/23 single runs and 40/40
+  four-process runs passed. Cause of difference unknown.
+- **Guard skip:** only no driver library or no device; other driver errors,
+  cleanup errors included, fail test.

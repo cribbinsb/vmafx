@@ -402,12 +402,15 @@ and the [kernel scaffolding template](../kernel-scaffolding.md).
 
 ### Init-time table uploads finish before frame 0
 
-Extractors that upload constant tables when they initialise copy them with
-`vmaf_cuda_buffer_upload()` (`core/src/cuda/common.c`). It queues the copy on the
-extractor's own stream and waits for that stream, so the table is on the device
-before any kernel reads it. These extractors are `speed_chroma` and
-`speed_temporal` (filter taps and lanczos4 weights) and `cambi` (reciprocal,
-TVI, contrast-weight and resize-index tables).
+Extractors that upload constant tables when they initialise wait until the
+tables are on the device before any kernel reads them:
+
+- `speed_chroma` and `speed_temporal` (filter taps and lanczos4 weights) and
+  `cambi` (reciprocal, TVI, contrast-weight and resize-index tables) copy them
+  with `vmaf_cuda_buffer_upload()` (`core/src/cuda/common.c`), which queues the
+  copy on the extractor's own stream and waits for that stream.
+- `vif` queues its log2 table with `vmaf_cuda_buffer_upload_async()` on its own
+  stream and waits for that stream itself before its initialisation returns.
 
 A bare `cuMemcpyHtoD` from pageable memory can return before its DMA lands, and
 it is ordered only on the legacy stream, which the extractors' non-blocking
