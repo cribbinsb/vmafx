@@ -5,4 +5,4 @@
 # dependency in reach fixes. Format and rules: scripts/ci/lint_exceptions.py. The path is the
 # lock file the alert names; an entry stops holding on `expires`, and the alert itself stays
 # open (a dismissal carries no expiry). The governance engine has no rule for this list yet:
-# its HISS-11 entries name workflow files only.
+# a HISS-11 entry can name workflow files only.

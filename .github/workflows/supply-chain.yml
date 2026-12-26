@@ -108,8 +108,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # ADR-1151 / ADR-3399. Publication jobs across supply-chain.yml,
-          # docker-publish-production.yml and docker-publish-operator-node.yml
-          # declare `environment: release-publish` / `pypi-publish`. GitHub
+          # docker-publish-production.yml, docker-publish-operator-node.yml and
+          # release-image.yml declare `environment: release-publish` / `pypi-publish`. GitHub
           # AUTO-CREATES a referenced environment that does not exist, with an
           # empty rule set, so those jobs run straight through and the
           # documented "requires the release reviewer" gate is silently absent.

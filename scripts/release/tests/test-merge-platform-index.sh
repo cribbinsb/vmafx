@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Regression tests for .github/actions/merge-platform-index, the step the
-# four publish jobs of docker-publish-operator-node.yml merge their platform
-# images with.
+# Regression tests for .github/actions/merge-platform-index, the step
+# release-image.yml merges the platform images of each release image with.
 #
 # The action's run block is executed against a stub `docker` on PATH that
 # logs its calls; each defect is planted on its own and must be refused.

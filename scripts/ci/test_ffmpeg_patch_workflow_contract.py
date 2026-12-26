@@ -159,8 +159,9 @@ class FFmpegWorkflowContract(unittest.TestCase):
         self.assertIn("    needs: tier\n", header)
 
     def test_publication_uses_generated_release_default(self) -> None:
-        publication = (ROOT / ".github/workflows/docker-publish-operator-node.yml").read_text()
-        self.assertNotRegex(publication, r"(?m)^\s+FFMPEG_TAG=n[0-9]")
+        for name in ("docker-publish-operator-node.yml", "release-image.yml"):
+            publication = (ROOT / ".github/workflows" / name).read_text()
+            self.assertNotRegex(publication, r"(?m)\bFFMPEG_TAG=n[0-9]")
 
     def test_integration_loads_config_before_consumers(self) -> None:
         integration = INTEGRATION_WORKFLOW.read_text()

@@ -3,6 +3,9 @@ paths:
   - scripts/release/tests/test-publication-environment-binding.sh
   - .github/workflows/supply-chain.yml
   - .github/workflows/docker-publish-*.yml
+  - .github/workflows/release-image.yml
+  - scripts/ci/tests/test_pr_time_verify_workflows.py
+  - scripts/release/tests/test-docker-publish-source-binding.sh
   - scripts/release/tests/test_distribution.py
 invariant: Server-side environment preflight + YAML binding check; SHA-pinned actions; exact tag identity.
 ---
@@ -23,7 +26,9 @@ binding; preflight catches repository that never configured
 environment.
 
 Two Docker publishers bind every GHCR write/OIDC job to
-`release-publish`; `supply-chain.yml` binds Sigstore and GitHub
+`release-publish`. Caller of `release-image.yml` cannot carry `environment:`:
+called jobs carry it, test refuses write scopes handed to any other
+workflow. `supply-chain.yml` binds Sigstore and GitHub
 Release writes there, keeping PyPI on its trusted-publisher
 environment `pypi-publish`. Build-provenance jobs (`provenance`,
 `mcp-provenance`, ADR-1356) are `release-publish` jobs with exactly

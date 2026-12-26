@@ -29,12 +29,18 @@ workflows = {
         "build-oneapi",
         "build-server",
     ),
-    ".github/workflows/docker-publish-operator-node.yml": (
-        "build-operator",
-        "build-server",
-        "build-node",
-    ),
+    # The multi-platform images are built by the reusable workflow below.
+    ".github/workflows/docker-publish-operator-node.yml": ("publish-node-sycl",),
 }
+IMAGE_WORKFLOW = ".github/workflows/release-image.yml"
+# caller job -> (Dockerfile, stage, source stage)
+IMAGE_CALLERS = {
+    "publish-operator": ("docker/Dockerfile.operator", "operator", "source-export"),
+    "publish-server": ("Dockerfile.go-server", "go-server", "source-export"),
+    "publish-controller": ("docker/Dockerfile.controller", "controller", "source-export"),
+    "publish-node": ("docker/Dockerfile.node", "node-cpu", "node-source-export"),
+}
+VALIDATED_INPUTS = ("tag", "is-latest", "recovery", "recipe-sha", "source-sha")
 
 validation_snippets = (
     'expected_ref="refs/tags/$PUBLISH_TAG"',
@@ -51,7 +57,7 @@ validation_snippets = (
     'echo "source_sha=$(git rev-parse HEAD)"',
 )
 
-RECOVERY_CONDITION = "        if: needs.validate-release.outputs.recovery == 'true'\n"
+VALIDATED = "needs.validate-release.outputs"
 # ADR-1350: the recovery overlay is the build recipe, which includes the patches
 # to the bundled FFmpeg. ADR-1513 / ADR-1514: the licence tooling the image build
 # runs, the composite actions that collect its licence artifacts and the script
@@ -64,6 +70,8 @@ RECIPE_PATHS = frozenset(
         "tools/rc1-tester/image/",
         ".github/actions/",
         "scripts/ci/record-copied-debian-libs.sh",
+        # Builds the oneAPI libvmaf of the SYCL node image.
+        "scripts/ci/build-oneapi-libvmaf.sh",
     )
 )
 
@@ -78,10 +86,26 @@ def overlays(block: str) -> list[list[str]]:
 # The OCI revision label names the packaged source (the tag's commit), not the
 # recipe commit a recovery run executes at (v1.0.0-rc.1's first recovered
 # images said a919f359 instead of ce00cf24).
-SOURCE_REVISION_LABEL = (
-    "            org.opencontainers.image.revision="
-    "${{ needs.validate-release.outputs.source-sha }}\n"
-)
+SOURCE_REVISION_LABEL = "            org.opencontainers.image.revision=${{{{ {}.source-sha }}}}\n"
+
+
+def check_source_binding(relative_path: str, job: str, block: str, context: str) -> None:
+    """The job builds the tag's source; `context` is where the validated values come from."""
+    if f"ref: ${{{{ {context}.tag }}}}" not in block:
+        raise AssertionError(f"{relative_path}: {job} does not check out validated tag")
+    # The recovery overlay replaces only the build recipe, only in recovery.
+    if f"        if: {context}.recovery == 'true'\n" not in block:
+        raise AssertionError(f"{relative_path}: {job} recovery overlay is not recovery-only")
+    if SOURCE_REVISION_LABEL.format(context) not in block:
+        raise AssertionError(f"{relative_path}: {job} does not label the tag's source revision")
+    found = overlays(block)
+    if len(found) != 1:
+        raise AssertionError(f"{relative_path}: {job} has {len(found)} recovery overlays, not one")
+    paths = found[0]
+    if tuple(paths[: len(RECIPE_BASE)]) != RECIPE_BASE:
+        raise AssertionError(f"{relative_path}: {job} overlay {paths} lacks the recipe {RECIPE_BASE}")
+    if len(set(paths)) != len(paths) or not set(paths) <= RECIPE_PATHS:
+        raise AssertionError(f"{relative_path}: {job} overlays {paths}, not the build recipe only")
 
 
 def job_block(jobs_text: str, job_prefix: str) -> str:
@@ -129,52 +153,57 @@ for relative_path, build_jobs in workflows.items():
         block = job_block(jobs_text, job)
         if "    needs: validate-release\n" not in block:
             raise AssertionError(f"{relative_path}: {job} bypasses validate-release")
-        if "ref: ${{ needs.validate-release.outputs.tag }}" not in block:
-            raise AssertionError(f"{relative_path}: {job} does not check out validated tag")
-        # The recovery overlay replaces only the build recipe, only in recovery.
-        if RECOVERY_CONDITION not in block:
-            raise AssertionError(f"{relative_path}: {job} recovery overlay is not recovery-only")
-        if SOURCE_REVISION_LABEL not in block:
-            raise AssertionError(f"{relative_path}: {job} does not label the tag's source revision")
-        found = overlays(block)
-        if len(found) != 1:
-            raise AssertionError(f"{relative_path}: {job} has {len(found)} recovery overlays, not one")
-        paths = found[0]
-        if tuple(paths[: len(RECIPE_BASE)]) != RECIPE_BASE:
-            raise AssertionError(f"{relative_path}: {job} overlay {paths} lacks the recipe {RECIPE_BASE}")
-        if len(set(paths)) != len(paths) or not set(paths) <= RECIPE_PATHS:
-            raise AssertionError(f"{relative_path}: {job} overlays {paths}, not the build recipe only")
+        check_source_binding(relative_path, job, block, VALIDATED)
 
     if relative_path.endswith("docker-publish-operator-node.yml"):
         # ADR-1349: every Go service image builds each architecture on a native
         # runner and merges the two digests; under QEMU the arm64 builds outran
-        # (node) or neared (server, operator) their limits.
-        for image, env_name in (("node", "NODE_IMAGE"), ("server", "SERVER_IMAGE"), ("operator", "OPERATOR_IMAGE")):
-            build = job_block(jobs_text, f"build-{image}")
+        # (node) or neared (server, operator) their limits. One reusable
+        # workflow does it for all of them, on values validate-release checked.
+        callers = set(re.findall(r"(?m)^    uses: \./" + re.escape(IMAGE_WORKFLOW) + "$", jobs_text))
+        if len(re.findall(r"(?m)^    uses: ", jobs_text)) != len(IMAGE_CALLERS) or len(callers) != 1:
+            raise AssertionError(f"{relative_path}: other calls than {sorted(IMAGE_CALLERS)}")
+        for job, (dockerfile, stage, source_stage) in IMAGE_CALLERS.items():
+            caller = job_block(jobs_text, job)
+            image = job.removeprefix("publish-")
             for snippet in (
-                "runs-on: ${{ matrix.runner }}",
-                "runner: ubuntu-26.04-arm",
-                "push-by-digest=true",
+                "    needs: validate-release\n",
+                f"    uses: ./{IMAGE_WORKFLOW}\n",
+                f"      name: {image}\n",
+                f"      image: ${{{{ github.repository_owner }}}}/vmafx-{image}\n",
+                f"      file: {dockerfile}\n      target: {stage}\n",
+                f"      source-target: {source_stage}\n",
+                *(f"      {name}: ${{{{ {VALIDATED}.{name} }}}}\n" for name in VALIDATED_INPUTS),
             ):
-                if snippet not in build:
-                    raise AssertionError(f"{relative_path}: build-{image} lacks {snippet!r}")
-            if "setup-qemu-action" in build:
-                raise AssertionError(f"{relative_path}: build-{image} still emulates arm64 with QEMU")
-            publish = job_block(jobs_text, f"publish-{image}")
-            for snippet in (
-                f"      - build-{image}\n",
-                "        id: index\n        uses: ./.github/actions/merge-platform-index\n",
-                "          image: ${{ env.REGISTRY }}/${{ env." + env_name + " }}\n",
-                "${{ env." + env_name + " }}@${{ steps.index.outputs.digest }}",
-            ):
-                if snippet not in publish:
-                    raise AssertionError(f"{relative_path}: publish-{image} lacks {snippet!r}")
-            merge_step = re.search(
-                r"uses: \./\.github/actions/merge-platform-index\n        with:\n((?:          [^\n]*\n)+)",
-                publish,
-            )
-            if merge_step is None or "platforms:" in merge_step.group(1):
-                raise AssertionError(f"{relative_path}: publish-{image} overrides the two-platform count")
+                if snippet not in caller:
+                    raise AssertionError(f"{relative_path}: {job} lacks {snippet!r}")
+        _, called = (root / IMAGE_WORKFLOW).read_text(encoding="utf-8").split("\njobs:\n", maxsplit=1)
+        build = job_block(called, "build")
+        check_source_binding(IMAGE_WORKFLOW, "build", build, "inputs")
+        for snippet in (
+            "runs-on: ${{ matrix.runner }}",
+            "runner: ubuntu-26.04-arm",
+            "push-by-digest=true",
+        ):
+            if snippet not in build:
+                raise AssertionError(f"{IMAGE_WORKFLOW}: build lacks {snippet!r}")
+        if "setup-qemu-action" in build:
+            raise AssertionError(f"{IMAGE_WORKFLOW}: build still emulates arm64 with QEMU")
+        publish = job_block(called, "publish")
+        for snippet in (
+            "    needs: build\n",
+            "        id: index\n        uses: ./.github/actions/merge-platform-index\n",
+            "          image: ${{ env.REGISTRY }}/${{ inputs.image }}\n",
+            "          subject-digest: ${{ steps.index.outputs.digest }}\n",
+        ):
+            if snippet not in publish:
+                raise AssertionError(f"{IMAGE_WORKFLOW}: publish lacks {snippet!r}")
+        merge_step = re.search(
+            r"uses: \./\.github/actions/merge-platform-index\n        with:\n((?:          [^\n]*\n)+)",
+            publish,
+        )
+        if merge_step is None or "platforms:" in merge_step.group(1):
+            raise AssertionError(f"{IMAGE_WORKFLOW}: publish overrides the two-platform count")
         # The merge itself lives in one composite action (HISS-19): it must
         # refuse anything but the two native platform digests and build the
         # index from them.

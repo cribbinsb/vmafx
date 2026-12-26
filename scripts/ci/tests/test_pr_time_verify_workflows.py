@@ -377,6 +377,10 @@ def release_build_targets() -> set[tuple[str, str]]:
     found: set[tuple[str, str]] = set()
     for name in ("docker-publish-production.yml", "docker-publish-operator-node.yml"):
         for job in load(name)["jobs"].values():
+            if job.get("uses") == "./.github/workflows/release-image.yml":
+                inputs = job["with"]
+                found.add((inputs["file"], inputs["target"]))
+                found.add((inputs["file"], inputs["source-target"]))
             for step in job.get("steps", []):
                 with_ = step.get("with", {})
                 if "build-push-action" in step.get("uses", "") and "target" in with_:

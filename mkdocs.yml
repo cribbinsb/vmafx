@@ -568,6 +568,7 @@ nav:
           - Docker publish (operator, node): development/ci-workflow-notes/docker-publish-operator-node.md
           - libvmaf build matrix: development/ci-workflow-notes/libvmaf-build-matrix.md
           - Lint and format: development/ci-workflow-notes/lint-and-format.md
+          - Release image: development/ci-workflow-notes/release-image.md
           - Tests and quality gates: development/ci-workflow-notes/tests-and-quality-gates.md
       - Self-hosted SYCL runner (Arc): development/ci-self-hosted-sycl.md
       - Publishing artifacts: development/publishing.md

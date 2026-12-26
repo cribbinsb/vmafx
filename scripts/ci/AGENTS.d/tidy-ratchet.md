@@ -13,7 +13,6 @@ paths:
   - .clang-tidy
   - scripts/ci/praetor_tidy_coverage.py
   - scripts/ci/tests/test_praetor_tidy_coverage.py
-  - .config/lint-exceptions.d/HISS-11.toml
 invariant: Baselines only via `make tidy-lane-write` (dev container); counts only decrease; `HeaderFilterRegex` starts `(^|/)`.
 area: tidy
 ---
@@ -178,9 +177,9 @@ workstation ([measuring lanes](../../../docs/development/tidy-lanes.md)).
   build in `ffmpeg-integration.yml` too, with `-Wno-error=` for that tree's own
   two gcc classes; never patch reference tree. New lane spells switch too; entry only for lane not yet gateable; stale entry fails
   audit.
-- HISS-11 entry path = workflow `praetorctl audit` failure line names. Entry
-  for other workflow, or with no gap left, fails audit as stale: remove it
-  when release workflows reach declared level.
+- HISS-11 entry path = workflow `praetorctl audit` failure line names. No
+  entry since `release-image.yml` builds and attests in one job (ADR-2321
+  status update): fix new gap in workflow. Stale entry fails audit.
 
 ## Exception categories
 

@@ -1,0 +1,380 @@
+# ADR-1349, ADR-1503, ADR-1513, ADR-1594 (design notes)
+# Design notes for this workflow: docs/development/ci-workflow-notes/release-image.md
+
+name: Release Image
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: "Short name of the image: prefix of its artifacts"
+        required: true
+        type: string
+      image:
+        description: "Repository of the image on ghcr.io, owner included"
+        required: true
+        type: string
+      file:
+        description: "Dockerfile of the image"
+        required: true
+        type: string
+      target:
+        description: "Dockerfile stage of the image"
+        required: true
+        type: string
+      source-target:
+        description: "Dockerfile stage that exports the corresponding source"
+        required: true
+        type: string
+      extra-build-args:
+        description: "Build arguments beyond the version ones, one per line"
+        required: false
+        default: ""
+        type: string
+      tag:
+        description: "Validated release tag"
+        required: true
+        type: string
+      is-latest:
+        description: "'true' when the tag also moves latest"
+        required: true
+        type: string
+      recovery:
+        description: "'true' when the run recovers a tag from the default branch"
+        required: true
+        type: string
+      recipe-sha:
+        description: "Commit whose build recipe the run uses"
+        required: true
+        type: string
+      source-sha:
+        description: "Commit the tag names"
+        required: true
+        type: string
+    outputs:
+      digest:
+        description: "Digest of the signed multi-platform index"
+        value: ${{ jobs.publish.outputs.digest }}
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+  # ADR-1594 (design notes); a caller's env does not reach a called workflow
+  IMAGE_COMPRESSION: compression=zstd,compression-level=22,force-compression=true,oci-mediatypes=true
+
+jobs:
+  build:
+    # ADR-1349 (design notes)
+    name: Build (${{ matrix.arch }})
+    # Any repository can call this file (design notes)
+    if: github.repository == 'vidiko/vmafx'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    environment: release-publish
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-26.04-arm
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          submodules: recursive
+          persist-credentials: false  # ADR-1086: drop GITHUB_TOKEN from .git/config
+
+      # ADR-1347, ADR-1350 (design notes)
+      - name: Use the recovery dispatch's build recipe
+        if: inputs.recovery == 'true'
+        env:
+          RECIPE_SHA: ${{ inputs.recipe-sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$RECIPE_SHA"
+          git checkout FETCH_HEAD -- docker/ Dockerfile.go-server ffmpeg-patches/ \
+            tools/rc1-tester/image/ .github/actions/ scripts/ci/record-copied-debian-libs.sh
+          git status --short
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          cache-binary: false  # no cache in a signing job (design notes)
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ inputs.image }}
+          labels: |
+            io.vmafx.build-recipe=${{ inputs.recipe-sha }}
+            org.opencontainers.image.revision=${{ inputs.source-sha }}
+
+      - name: Build and push by digest (${{ matrix.platform }})
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: ${{ inputs.file }}
+          target: ${{ inputs.target }}
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ inputs.image }},push-by-digest=true,name-canonical=true,push=true,${{ env.IMAGE_COMPRESSION }}
+          build-args: |
+            VMAFX_VERSION=${{ inputs.tag }}
+            VMAFX_SOURCE_COMMIT=${{ inputs.source-sha }}
+            VMAFX_IMAGE_TAG=${{ inputs.tag }}
+            ${{ inputs.extra-build-args }}
+
+      # Signed and attested by the job that built it: SLSA Build Level 3 (design notes)
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+        with:
+          cosign-release: "v3.1.7"
+
+      - name: Sign the platform image (keyless OIDC via Sigstore)
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ inputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Attest the platform image's build provenance (GitHub native)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ inputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Record the platform digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
+
+      - name: Upload the platform digest
+        if: ${{ env.GITEA_ACTIONS != 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ inputs.name }}-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload the platform digest (Gitea)
+        if: ${{ env.GITEA_ACTIONS == 'true' }}
+        uses: actions/upload-artifact@c6a366c94c3e0affe28c06c8df20a878f24da3cf  # v3.2.2
+        with:
+          name: ${{ inputs.name }}-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+      # ADR-1503, ADR-1513 (design notes)
+      - name: Push the source image by digest (${{ matrix.platform }})
+        id: push-source
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: ${{ inputs.file }}
+          target: ${{ inputs.source-target }}
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ inputs.image }},push-by-digest=true,name-canonical=true,push=true,${{ env.IMAGE_COMPRESSION }}
+          build-args: |
+            VMAFX_VERSION=${{ inputs.tag }}
+            VMAFX_SOURCE_COMMIT=${{ inputs.source-sha }}
+            VMAFX_IMAGE_TAG=${{ inputs.tag }}
+            ${{ inputs.extra-build-args }}
+
+      - name: Upload the source digest
+        env:
+          DIGEST: ${{ steps.push-source.outputs.digest }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/source-digests"
+          printf '%s\n' "${DIGEST}" > "${RUNNER_TEMP}/source-digests/${DIGEST#sha256:}"
+
+      - name: Upload the source digest artifact
+        if: ${{ env.GITEA_ACTIONS != 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ inputs.name }}-source-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/source-digests/*
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload the source digest artifact (Gitea)
+        if: ${{ env.GITEA_ACTIONS == 'true' }}
+        uses: actions/upload-artifact@c6a366c94c3e0affe28c06c8df20a878f24da3cf  # v3.2.2
+        with:
+          name: ${{ inputs.name }}-source-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/source-digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish index
+    needs: build
+    if: github.repository == 'vidiko/vmafx'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    environment: release-publish
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+    outputs:
+      digest: ${{ steps.index.outputs.digest }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.recipe-sha }}
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      - name: Download the platform digests
+        if: ${{ env.GITEA_ACTIONS != 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: ${{ inputs.name }}-digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+      - name: Download the platform digests (Gitea)
+        if: ${{ env.GITEA_ACTIONS == 'true' }}
+        shell: bash
+        run: |
+          echo '::warning::artifact download skipped on Gitea: v4+ is GitHub-only, v3 lacks merge-multiple, pattern'
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          cache-binary: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ inputs.image }}
+          tags: |
+            type=raw,value=${{ inputs.tag }}
+            type=raw,value=latest,enable=${{ inputs.is-latest == 'true' }}
+
+      - name: Merge the platform images into one index
+        id: index
+        uses: ./.github/actions/merge-platform-index
+        with:
+          image: ${{ env.REGISTRY }}/${{ inputs.image }}
+          meta-json: ${{ steps.meta.outputs.json }}
+          tag: ${{ inputs.tag }}
+          digests-dir: ${{ runner.temp }}/digests
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+        with:
+          cosign-release: "v3.1.7"
+
+      - name: Sign image (keyless OIDC via Sigstore)
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ inputs.image }}
+          DIGEST: ${{ steps.index.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Attest build provenance (GitHub native)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ inputs.image }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true
+
+      - name: Install syft (SBOM generator)
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
+
+      - name: Generate SBOM (CycloneDX JSON)
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ inputs.image }}
+          DIGEST: ${{ steps.index.outputs.digest }}
+          SBOM: sbom-${{ inputs.name }}.cdx.json
+        run: syft "${IMAGE}@${DIGEST}" --output cyclonedx-json --file "${SBOM}"
+
+      - name: Attach SBOM via cosign attest
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ inputs.image }}
+          DIGEST: ${{ steps.index.outputs.digest }}
+          SBOM: sbom-${{ inputs.name }}.cdx.json
+        run: cosign attest --yes --predicate "${SBOM}" --type cyclonedx "${IMAGE}@${DIGEST}"
+
+      - name: Upload SBOM as workflow artifact
+        if: ${{ env.GITEA_ACTIONS != 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: sbom-${{ inputs.name }}
+          path: sbom-${{ inputs.name }}.cdx.json
+          retention-days: 90
+      - name: Upload SBOM as workflow artifact (Gitea)
+        if: ${{ env.GITEA_ACTIONS == 'true' }}
+        uses: actions/upload-artifact@c6a366c94c3e0affe28c06c8df20a878f24da3cf  # v3.2.2
+        with:
+          name: sbom-${{ inputs.name }}
+          path: sbom-${{ inputs.name }}.cdx.json
+          retention-days: 90
+
+      - name: Download the source digests
+        if: ${{ env.GITEA_ACTIONS != 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: ${{ inputs.name }}-source-digest-*
+          path: ${{ runner.temp }}/source-digests
+          merge-multiple: true
+      - name: Download the source digests (Gitea)
+        if: ${{ env.GITEA_ACTIONS == 'true' }}
+        shell: bash
+        run: |
+          echo '::warning::artifact download skipped on Gitea: v4+ is GitHub-only, v3 lacks merge-multiple, pattern'
+
+      - name: Read the source digests
+        id: source-digests
+        working-directory: ${{ runner.temp }}/source-digests
+        run: |
+          mapfile -t digests < <(find . -maxdepth 1 -type f -printf 'sha256:%f\n' | sort)
+          if [[ "${#digests[@]}" -ne 2 ]]; then
+            echo "expected 2 source digests, got ${#digests[@]}" >&2
+            exit 1
+          fi
+          echo "digests=${digests[*]}" >> "$GITHUB_OUTPUT"
+
+      # ADR-1503, ADR-1513 (design notes)
+      - name: Licence artifacts (SPDX SBOM attestations, source image)
+        uses: ./.github/actions/image-licence-artifacts
+        with:
+          compression: ${{ env.IMAGE_COMPRESSION }}
+          image: ${{ env.REGISTRY }}/${{ inputs.image }}
+          digest: ${{ steps.index.outputs.digest }}
+          name: ${{ inputs.name }}
+          source-tag: ${{ inputs.tag }}-source
+          source-digests: ${{ steps.source-digests.outputs.digests }}
+          platforms: linux/amd64,linux/arm64

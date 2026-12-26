@@ -376,7 +376,8 @@ Move such a release to `controller.enabled` (see
 [upgrading](#upgrading-to-the-controller-workload)).
 
 The controller image is published with the other Go images by
-`docker-publish-operator-node.yml`, with licence notices in the image, signed
+`docker-publish-operator-node.yml` through
+[`release-image.yml`](ci-workflow-notes/release-image.md), with licence notices in the image, signed
 SBOMs and a `<tag>-source` image (see [what is signed](release.md#what-is-signed)).
 Its GHCR package is new: the first release that publishes it creates it, and
 until a maintainer has checked that it is public
