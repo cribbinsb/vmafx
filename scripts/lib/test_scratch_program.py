@@ -15,13 +15,14 @@ import contextlib
 import errno
 import os
 import shutil
+import signal
 import stat
 import sys
 import tempfile
 import unittest
 from collections.abc import Callable, Iterator
 from itertools import islice
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from unittest import mock
 
@@ -46,6 +47,8 @@ REAL_RMDIR = os.rmdir
 MODULE = "scripts.lib.scratch_program"
 MAX_SOURCE_BYTES = 1024 * 1024
 MAX_AST_NODES = 100_000
+# O_NONBLOCK keeps a tracked FIFO from blocking the read before fstat rejects it.
+SOURCE_OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 
 
 def held_for(name: str, times: int) -> tuple[Callable[..., None], list[str]]:
@@ -709,6 +712,54 @@ def tracked_python_files() -> list[str]:
     return [os.fsdecode(entry) for entry in tracked.stdout.split(b"\0") if entry]
 
 
+def _reject_linked_source_path(root: Path, name: str) -> None:
+    """Refuse a tracked source whose path escapes or traverses a link."""
+    relative = PurePosixPath(name)
+    parts = relative.parts
+    if not parts or relative.is_absolute() or ".." in parts:
+        raise ValueError(f"{name}: source path escapes the repository")
+    path = root
+    for index, part in enumerate(parts):
+        path = path / part
+        try:
+            st = path.lstat()
+        except OSError as exc:
+            raise ValueError(f"{name}: cannot inspect source: {exc}") from exc
+        mode = st.st_mode
+        if stat.S_ISLNK(mode) or (
+            getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        ):
+            raise ValueError(f"{name}: source path traverses a symlink")
+        if index < len(parts) - 1 and not stat.S_ISDIR(mode):
+            raise ValueError(f"{name}: source path component is not a directory")
+
+
+def read_tracked_source(root: Path, name: str) -> bytes:
+    """Read one source file without following a link or blocking on a FIFO."""
+    _reject_linked_source_path(root, name)
+    path = root / name
+    if not hasattr(os, "O_NOFOLLOW"):
+        try:
+            mode = path.lstat().st_mode
+        except OSError as exc:
+            raise ValueError(f"{name}: cannot inspect source: {exc}") from exc
+        if not stat.S_ISREG(mode):
+            raise ValueError(f"{name}: source is not a regular file")
+    try:
+        descriptor = os.open(path, SOURCE_OPEN_FLAGS)
+    except OSError as exc:
+        raise ValueError(f"{name}: refusing to open source: {exc}") from exc
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError(f"{name}: source is not a regular file")
+        with os.fdopen(descriptor, "rb") as source:
+            descriptor = -1
+            return source.read(MAX_SOURCE_BYTES + 1)
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
 class GitDirectoryRemovalScan(unittest.TestCase):
     def test_listing_ignores_an_inherited_git_index(self) -> None:
         """Negative: a foreign Git index and directory cannot redirect the listing."""
@@ -724,9 +775,102 @@ class GitDirectoryRemovalScan(unittest.TestCase):
         """Positive: tracked Python files use read-only-aware cleanup for literal Git paths."""
         findings = []
         for name in tracked_python_files():
-            with (ROOT / name).open("rb") as source:
-                findings.extend(bare_git_rmtree_calls(source.read(MAX_SOURCE_BYTES + 1), name))
+            findings.extend(bare_git_rmtree_calls(read_tracked_source(ROOT, name), name))
         self.assertFalse(findings, "\n".join(findings))
+
+    @unittest.skipUnless(
+        hasattr(os, "mkfifo") and hasattr(os, "O_NOFOLLOW"),
+        "POSIX FIFO and O_NOFOLLOW only",
+    )
+    def test_tracked_symlink_to_fifo_is_refused(self) -> None:
+        """Negative: a tracked symlink to a FIFO fails at the lstat walk."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            os.mkfifo(root / "pipe")
+            (root / "tracked.py").symlink_to(root / "pipe")
+            with self.assertRaisesRegex(ValueError, "source path traverses a symlink$"):
+                read_tracked_source(root, "tracked.py")
+
+    @unittest.skipUnless(
+        hasattr(os, "mkfifo") and hasattr(signal, "setitimer"),
+        "POSIX FIFO and interval timer only",
+    )
+    def test_tracked_fifo_is_refused_without_blocking(self) -> None:
+        """Negative: a tracked FIFO is refused at fstat; open never waits for a writer."""
+
+        def timed_out(signum: int, frame: object) -> None:
+            raise TimeoutError("open blocked on the FIFO")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            os.mkfifo(root / "tracked.py")
+            previous = signal.signal(signal.SIGALRM, timed_out)
+            signal.setitimer(signal.ITIMER_REAL, 2.0)
+            try:
+                with self.assertRaisesRegex(ValueError, "source is not a regular file$"):
+                    read_tracked_source(root, "tracked.py")
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, previous)
+
+    @unittest.skipUnless(
+        hasattr(os, "symlink") and os.name != "nt",
+        "planted directory symlinks need POSIX",
+    )
+    def test_tracked_source_rejects_a_symlinked_parent_directory(self) -> None:
+        """Negative: a link in a parent component cannot redirect the tracked source."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "tracked.py").write_bytes(b"pass\n")
+            (root / "pkg").symlink_to(outside, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "source path traverses a symlink$"):
+                read_tracked_source(root, "pkg/tracked.py")
+
+    def test_tracked_source_rejects_a_junction_component(self) -> None:
+        """Negative: a Windows junction in a parent component cannot redirect the source."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pkg").mkdir()
+            (root / "pkg" / "tracked.py").write_bytes(b"pass\n")
+            real_lstat = Path.lstat
+
+            def lstat_with_junction(path: Path) -> object:
+                if path == root / "pkg":
+                    return mock.Mock(
+                        st_mode=stat.S_IFDIR,
+                        st_file_attributes=getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400),
+                    )
+                return real_lstat(path)
+
+            with mock.patch.object(Path, "lstat", lstat_with_junction):
+                with self.assertRaisesRegex(ValueError, "source path traverses a symlink$"):
+                    read_tracked_source(root, "pkg/tracked.py")
+
+    def test_tracked_source_refuses_paths_outside_the_tree(self) -> None:
+        """Negative: escaping, missing and file-as-directory paths are refused by name."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "f.py").write_bytes(b"pass\n")
+            cases = {
+                "": "source path escapes the repository$",
+                "/etc/passwd": "source path escapes the repository$",
+                "../x.py": "source path escapes the repository$",
+                "missing.py": "cannot inspect source",
+                "f.py/x.py": "source path component is not a directory$",
+            }
+            for name, message in cases.items():
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, message):
+                    read_tracked_source(root, name)
+
+    def test_tracked_source_reads_an_ordinary_nested_path(self) -> None:
+        """Positive: ordinary directories below the root remain readable."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pkg").mkdir()
+            (root / "pkg" / "tracked.py").write_bytes(b"pass\n")
+            self.assertEqual(read_tracked_source(root, "pkg/tracked.py"), b"pass\n")
 
     def test_scan_refuses_oversized_source(self) -> None:
         with self.assertRaisesRegex(ValueError, "bytes"):
