@@ -64,7 +64,7 @@ REMOTE_MANIFEST_STAGES: dict[tuple[str, str, str], tuple[str, ...]] = {
     (PRE_COMMIT_HOOKS, "v6.0.0", "mixed-line-ending"): (),
     (PRE_COMMIT_HOOKS, "v6.0.0", "detect-private-key"): (),
     (PRE_COMMIT_HOOKS, "v6.0.0", "forbid-new-submodules"): (),
-    (CLANG_FORMAT, "v23.1.3", "clang-format"): (),
+    (CLANG_FORMAT, "v23.1.8", "clang-format"): (),
     ("https://github.com/psf/black", "26.12.0", "black"): (),
     ("https://github.com/astral-sh/ruff-pre-commit", "v0.17.8", "ruff-check"): (),
     (SHFMT, "v3.13.1-1", "shfmt-src"): ("pre-commit", "pre-merge-commit", "pre-push", "manual"),
