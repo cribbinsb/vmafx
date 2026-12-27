@@ -54,6 +54,12 @@ missing metadata. Network errors and incomplete inventories never become an
 empty, apparently green queue. `cycle` refuses to act if an ineligible PR already
 has GitHub auto-merge enabled; its owner must disable that server-side state.
 
+The cycle requests up to 1,001 open PRs across pages. It accepts up to 1,000
+unique entries and refuses overflow, duplicate numbers or missing inventory
+fields before any mutation. It lists all ineligible PRs with auto-merge enabled
+together. Forks use the separate admission path below. Every same-repository
+candidate still gets a fresh full guard check.
+
 ## Fork pull requests
 
 `Train.guard` and every merge-train action (`inspect`, `cycle`, `promote`, `rebase`,

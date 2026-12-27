@@ -682,12 +682,114 @@ class TrainContract(unittest.TestCase):
         self.train.cycle(False, 3)
         self.assertEqual(
             self.train.calls,
-            [("pr", "list", "--state", "open", "--limit", "100", "--json", guard.PR_FIELDS)],
+            [
+                (
+                    "pr",
+                    "list",
+                    "--state",
+                    "open",
+                    "--limit",
+                    "1001",
+                    "--json",
+                    guard.INVENTORY_FIELDS,
+                )
+            ],
         )
         self.train.metadata["baseRefName"] = "stacked"
         self.train.metadata["autoMergeRequest"] = {"enabledAt": "fixture"}
         with self.assertRaisesRegex(guard.Refused, "owner must disarm"):
             self.train.cycle(True, 3)
+
+    def test_cycle_reaches_same_repository_pr_after_full_fork_page(self) -> None:
+        """The first 100 forks need no detail requests and cannot starve the next page."""
+        rows = [dict(self.train.metadata, number=i + 1, isCrossRepository=True) for i in range(100)]
+        rows.append(self.train.metadata)
+        with (
+            patch.object(self.train, "gh", return_value=json.dumps(rows)),
+            patch.object(self.train, "guard", wraps=self.train.guard) as check,
+            patch("builtins.print"),
+        ):
+            self.train.cycle(False, 3)
+        check.assert_called_once_with(1421)
+
+    def test_cycle_reports_all_armed_forks_before_mutation(self) -> None:
+        """An armed fork on either page stops promotion without hiding the other one."""
+        rows = [dict(self.train.metadata, number=i + 1, isCrossRepository=True) for i in range(101)]
+        rows[0]["autoMergeRequest"] = {}
+        rows[100]["autoMergeRequest"] = {}
+        rows.insert(0, self.train.metadata)
+        with (
+            patch.object(self.train, "gh", return_value=json.dumps(rows)),
+            patch.object(self.train, "promote") as promote,
+            patch("builtins.print"),
+            self.assertRaisesRegex(guard.Refused, "#1, #101.*owner must disarm"),
+        ):
+            self.train.cycle(True, 3)
+        promote.assert_not_called()
+
+    def test_cycle_lookup_failure_stops_all_actions(self) -> None:
+        """An unreadable candidate makes the pass incomplete even after eligible work."""
+        rows = [self.train.metadata, dict(self.train.metadata, number=1422)]
+        for apply in (False, True):
+            with (
+                self.subTest(apply=apply),
+                patch.object(self.train, "_open_inventory", return_value=rows),
+                patch.object(self.train, "pr", side_effect=[rows[0], guard.Refused("offline")]),
+                patch.object(self.train, "promote") as promote,
+                patch.object(self.train, "merge") as merge,
+                self.assertRaisesRegex(guard.Refused, "1422.*offline"),
+            ):
+                self.train.cycle(apply, 3)
+            promote.assert_not_called()
+            merge.assert_not_called()
+
+    def test_cycle_warns_armed_owner_before_later_read_error(self) -> None:
+        """A later bad response cannot bury the first disarm instruction."""
+        fork = dict(self.train.metadata, number=1, isCrossRepository=True, autoMergeRequest={})
+        with (
+            patch.object(self.train, "_open_inventory", return_value=[fork, self.train.metadata]),
+            patch.object(self.train, "pr", side_effect=ValueError("invalid response")),
+            patch("builtins.print") as output,
+            self.assertRaisesRegex((ValueError, guard.Refused), "invalid response"),
+        ):
+            self.train.cycle(True, 3)
+        self.assertRegex(str(output.call_args_list), "#1.*owner must disarm")
+
+    def test_cycle_refreshes_refused_auto_merge_before_apply(self) -> None:
+        """Catch a fork armed after the first page without a per-fork query."""
+        fork = dict(self.train.metadata, number=1, isCrossRepository=True)
+        before = [self.train.metadata, fork]
+        after = [self.train.metadata, dict(fork, autoMergeRequest={})]
+        with (
+            patch.object(self.train, "_open_inventory", side_effect=[before, after]),
+            patch.object(self.train, "promote") as promote,
+            self.assertRaisesRegex(guard.Refused, "#1.*owner must disarm"),
+        ):
+            self.train.cycle(True, 3)
+        promote.assert_not_called()
+
+    def test_cycle_inventory_bound_and_invalid_rows(self) -> None:
+        """Validate the last row, the overflow sentinel and every field used for exclusion."""
+        rows = [dict(self.train.metadata, number=i + 1) for i in range(guard.OPEN_PR_LIMIT)]
+        with patch.object(self.train, "gh", return_value=json.dumps(rows)):
+            self.assertEqual(len(self.train._open_inventory()), guard.OPEN_PR_LIMIT)
+        missing = dict(self.train.metadata)
+        del missing["autoMergeRequest"]
+        overflow = dict(self.train.metadata, number=guard.OPEN_PR_LIMIT + 1)
+        invalid = [[*rows, overflow], rows[:1] * 2, [None], [missing]]
+        invalid += [
+            [dict(self.train.metadata, number=True)],
+            [dict(self.train.metadata, isCrossRepository=1)],
+        ]
+        for index, batch in enumerate(invalid):
+            with (
+                self.subTest(case=index),
+                patch.object(self.train, "gh", return_value=json.dumps(batch)),
+                patch.object(self.train, "guard") as check,
+                self.assertRaises(guard.Refused),
+            ):
+                self.train.cycle(True, 3)
+            check.assert_not_called()
 
     def test_mutating_cli_requires_explicit_apply(self) -> None:
         with patch.object(guard, "Train", return_value=self.train):
