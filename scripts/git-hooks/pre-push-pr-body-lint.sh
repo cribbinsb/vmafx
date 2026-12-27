@@ -40,30 +40,36 @@ case "${lookup_timeout}" in
 esac
 
 temporary_paths=()
+status=0
 path=""
 trap 'status=$?; trap - EXIT INT TERM; for path in "${temporary_paths[@]}"; do rm -rf -- "${path}"; done; exit "${status}"' EXIT INT TERM
 
 run_gh_lookup() {
   local branch_name="$1"
   local output_path="$2"
-  local command_pid
-  local status=0
-  local watchdog_pid
+  # A background sleep can outlive its shell and keep captured pipes open.
+  # Bound the lookup itself with the shared process-tree cleanup.
+  python3 -IB - "${BASH_SOURCE[0]}" "${branch_name}" "${lookup_timeout}" >"${output_path}" <<'PY'
+import os
+import sys
+from pathlib import Path
 
-  gh pr view "${branch_name}" --json author,body,headRefName,isDraft,state \
-    >"${output_path}" 2>/dev/null &
-  command_pid=$!
-  (
-    sleep "${lookup_timeout}"
-    kill -TERM "${command_pid}" 2>/dev/null || [ "$?" -eq 1 ]
-  ) &
-  watchdog_pid=$!
-  wait "${command_pid}" || status=$?
-  if kill -TERM "${watchdog_pid}" 2>/dev/null; then
-    # 143: the watchdog ended by the TERM sent just above.
-    wait "${watchdog_pid}" 2>/dev/null || [ "$?" -eq 143 ]
-  fi
-  return "${status}"
+sys.path.insert(0, str(Path(sys.argv[1]).resolve().parents[1] / "lib"))
+from safe_subprocess import CommandTimedOut, run
+
+try:
+    with open(os.devnull, "wb") as quiet:
+        result = run(
+            ["gh", "pr", "view", sys.argv[2], "--json", "author,body,headRefName,isDraft,state"],
+            allowed_executables={"gh"},
+            stdout=sys.stdout.buffer,
+            stderr=quiet,
+            timeout_seconds=int(sys.argv[3]),
+        )
+except CommandTimedOut:
+    raise SystemExit(124) from None
+raise SystemExit(result.returncode)
+PY
 }
 
 extract_pull_number() {
