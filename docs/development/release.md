@@ -1180,7 +1180,11 @@ SHA=$(git rev-parse origin/master)
 for wf in windows-tester-bundle.yml macos-tester-bundle.yml docker-publish-tester.yml; do
   gh workflow run "$wf" -R vidiko/vmafx --ref master -f ref="$SHA"
 done
+gh workflow run release-dry-run.yml -R vidiko/vmafx --ref master
 ```
+
+The dry run takes no `ref`: it builds the head of `master` at the moment of the
+dispatch, and only counts when that is `$SHA`.
 
 Then check them (the same script the cut pull request runs, see below):
 
@@ -1196,6 +1200,13 @@ the `autorelease: cut` label, against the pull request's base commit, so the cut
 cannot merge on an unseen or red leg
 ([ADR-2198](../adr/2198-windows-sycl-leg-and-cut-check.md)). When `master` moves
 after the dispatch, dispatch again at the new head.
+
+The merge queue asks once more, because a pull request may enter it behind
+`master` ([ADR-3672](../adr/3672-no-up-to-date-rule-before-queue.md)). When the
+release manifest changes in a queue entry, `Standards & Invariant Verification
+Gate` runs the check for the commit the queue puts the cut on. Queue the cut
+alone: behind another pull request that commit is new and has no legs, so the
+check fails.
 
 #### The one-shot `release-as` of 0.1.0
 

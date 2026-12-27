@@ -9,7 +9,7 @@
 # enough. Renders at the checked-out master tip, commits the rendered paths only
 # as the release-bot App with a matching sign-off, force-pushes RENDER_BRANCH,
 # opens the pull request when none is open and arms auto-merge, so the forge
-# merges it once every required check is green and it is up to date.
+# merges it once every required check is green.
 #
 # An open pull request on RENDER_BRANCH is only considered this workflow's PR
 # when it is same-repository and authored by the App (app/${APP_SLUG} or

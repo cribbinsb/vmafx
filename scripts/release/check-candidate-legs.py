@@ -12,10 +12,18 @@ publish run of 2026-10-07). The cut therefore asks the forge, per workflow of
 ``scripts/release/candidate-legs.json``, for runs of that exact commit and requires each
 listed job to have concluded ``success`` in one of them. A run counts for the candidate
 when it is a push or a schedule run on the candidate commit, or a dispatch whose run title
-carries the candidate's full SHA (``run-name`` of the three workflows: a dispatch titled
+carries the candidate's full SHA (``run-name`` of the tester workflows: a dispatch titled
 for ``master`` or a tag proves nothing about a commit). ``skipped`` is not green.
 
-Exit 0 every leg green, 1 a leg is not, 2 a usage or API error.
+An entry with ``events`` names a workflow that always builds the commit it runs on, such
+as ``release-dry-run.yml``: only a run of one of those events on the candidate counts.
+
+``--cut-head`` is for the merge queue, where a pull request may be behind ``master``
+(ADR-3672): the check runs only when the release manifest differs between ``--sha`` (the
+commit the queue puts the pull request on) and that head, which is what a release cut
+changes. The queue's own base is then the candidate.
+
+Exit 0 every leg green or no cut in the range, 1 a leg is not, 2 a usage, Git or API error.
 """
 
 from __future__ import annotations
@@ -32,9 +40,12 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.ci.ci_tier import TierError, api_request
+from scripts.lib import safe_subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_LEGS = ROOT / "scripts" / "release" / "candidate-legs.json"
+RELEASE_MANIFEST = ".release-please-manifest.json"
+GIT_TIMEOUT_SECONDS = 60
 API = "https://api.github.com"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 RUNS_PER_PAGE = 100
@@ -77,16 +88,44 @@ def _pages(fetch: Fetcher, url: str, key: str, limit: int) -> list[dict[str, Any
     return found
 
 
-def counts_for(run: Mapping[str, Any], sha: str) -> bool:
+def is_cut(root: Path, base: str, head: str) -> bool:
+    """Whether a release is cut between two commits: the release manifest differs."""
+    for sha in (base, head):
+        if not SHA_RE.match(sha):
+            raise LegsError(f"not a full lower-case 40 hex commit id: {sha!r}")
+    # A Git hook exports GIT_DIR; it would point the reads at the caller's repository.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    manifests = []
+    for sha in (base, head):
+        shown = safe_subprocess.run(
+            ["git", "-C", str(root), "show", f"{sha}:{RELEASE_MANIFEST}"],
+            allowed_executables={"git"},
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+            timeout_seconds=GIT_TIMEOUT_SECONDS,
+        )
+        if shown.returncode != 0:
+            raise LegsError(f"cannot read {RELEASE_MANIFEST} at {sha}: {shown.stderr.strip()}")
+        manifests.append(json.loads(shown.stdout))
+    return bool(manifests[0] != manifests[1])
+
+
+def counts_for(run: Mapping[str, Any], sha: str, events: Sequence[str] = ()) -> bool:
     """Whether a run is evidence about the commit ``sha``."""
     if run.get("status") != "completed":
         return False
+    if events:
+        return run.get("event") in events and run.get("head_sha") == sha
     if run.get("event") == "workflow_dispatch":
         return sha in str(run.get("display_title", ""))
     return run.get("event") in SELF_TITLED_EVENTS and run.get("head_sha") == sha
 
 
-def workflow_runs(fetch: Fetcher, repo: str, filename: str, sha: str) -> list[dict[str, Any]]:
+def workflow_runs(
+    fetch: Fetcher, repo: str, filename: str, sha: str, events: Sequence[str] = ()
+) -> list[dict[str, Any]]:
     """Completed runs that count for ``sha``: its own push or schedule runs, newest first,
     and the recent dispatches (their head is the dispatching commit, the title names the source)."""
     base = f"/repos/{repo}/actions/workflows/{filename}/runs"
@@ -94,7 +133,7 @@ def workflow_runs(fetch: Fetcher, repo: str, filename: str, sha: str) -> list[di
     dispatched = _pages(
         fetch, f"{base}?event=workflow_dispatch&status=completed", "workflow_runs", MAX_RUN_PAGES
     )
-    runs = [run for run in own + dispatched if counts_for(run, sha)]
+    runs = [run for run in own + dispatched if counts_for(run, sha, events)]
     runs.sort(key=lambda run: str(run.get("created_at", "")), reverse=True)
     return runs[:MAX_RUNS_READ]
 
@@ -109,11 +148,11 @@ def job_conclusions(fetch: Fetcher, repo: str, run_id: object) -> dict[str, str]
 def check_workflow(fetch: Fetcher, repo: str, entry: Mapping[str, Any], sha: str) -> list[str]:
     """Problems of one workflow's legs on ``sha``; empty when each listed job is green."""
     filename = str(entry["file"])
-    runs = workflow_runs(fetch, repo, filename, sha)
+    events = [str(event) for event in entry.get("events", [])]
+    runs = workflow_runs(fetch, repo, filename, sha, events)
     if not runs:
-        return [
-            f"{filename}: no completed run for {sha[:12]} (push, schedule or a dispatch titled with the full SHA)"
-        ]
+        wanted = " or ".join(events) or "push, schedule or a dispatch titled with the full SHA"
+        return [f"{filename}: no completed run for {sha[:12]} ({wanted})"]
     best: dict[str, str] = {}
     for run in runs:
         for name, conclusion in job_conclusions(fetch, repo, run.get("id")).items():
@@ -139,6 +178,9 @@ def check(fetch: Fetcher, repo: str, legs: Sequence[Mapping[str, Any]], sha: str
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sha", required=True, help="the candidate's full commit id")
+    parser.add_argument(
+        "--cut-head", help="merge queue: check only if a release is cut between --sha and this head"
+    )
     parser.add_argument("--repo", default="vidiko/vmafx")
     parser.add_argument("--legs", type=Path, default=DEFAULT_LEGS)
     args = parser.parse_args(argv)
@@ -147,11 +189,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("check-candidate-legs: set GH_TOKEN (GH_TOKEN=$(gh auth token))", file=sys.stderr)
         return 2
     try:
+        if args.cut_head is not None and not is_cut(ROOT, args.sha, args.cut_head):
+            print(f"check-candidate-legs: no release is cut between {args.sha} and {args.cut_head}")
+            return 0
         legs = load_legs(args.legs)
         problems = check(
             lambda path: api_request("GET", API + path, token), args.repo, legs, args.sha
         )
-    except (LegsError, TierError, OSError, ValueError) as exc:
+    except (LegsError, TierError, OSError, ValueError, RuntimeError) as exc:
         print(f"check-candidate-legs: {exc}", file=sys.stderr)
         return 2
     for problem in problems:
