@@ -214,7 +214,8 @@ docker run --gpus all -e NVIDIA_DRIVER_CAPABILITIES=compute,video \
 !!! note "Pixel formats on the GPU path"
     For 4:2:0 video, convert NV12 to YUV420P with `scale_cuda`, as shown. For
     4:4:4 and 4:2:2 inputs the decoder output can be fed directly, for example
-    `-filter_complex "[0:v][1:v]vmafx=backend=cuda"`.
+    `-filter_complex "[1:v][0:v]vmafx=backend=cuda"`: the distorted video
+    (input 1 here) goes first and the reference (input 0) second.
 
 ## Run with SYCL
 
