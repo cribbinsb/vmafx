@@ -45,6 +45,7 @@ jobs:
       contents: read
     outputs:
       msvc-sycl: ${{ steps.impact.outputs.windows_msvc_sycl }}
+      mingw-clang-cross: ${{ steps.impact.outputs.mingw_clang_cross }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -59,6 +60,49 @@ jobs:
         run: |
           python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
             --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+
+  # Reuse the Builds PR workflow so this lane does not add another Scorecard
+  # check suite. The impact selector preserves the former paths scope; direct
+  # master-push and workflow_dispatch runs remain in the called workflow.
+  mingw-clang-cross-work:
+    name: MinGW clang cross work
+    needs: [tier, impact]
+    if: >-
+      always() && github.event_name == 'pull_request' &&
+      github.event.pull_request.draft == false &&
+      needs.tier.outputs.light == 'true' &&
+      needs.impact.result == 'success' &&
+      needs.impact.outputs.mingw-clang-cross == 'true'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/mingw-clang-cross.yml
+    with:
+      run_on_light: true
+
+  mingw-clang-cross:
+    needs: [tier, impact, mingw-clang-cross-work]
+    if: always() && github.event_name == 'pull_request' && needs.tier.outputs.light == 'true'
+    name: MinGW clang cross
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require selected cross build and Windows smoke
+        env:
+          PLAN_RESULT: ${{ needs.impact.result }}
+          SELECTED: ${{ needs.impact.outputs.mingw-clang-cross }}
+          WORK_RESULT: ${{ needs.mingw-clang-cross-work.result }}
+        run: |
+          if [ "$PLAN_RESULT" != success ]; then
+            echo "::error::impact planning did not succeed ($PLAN_RESULT)"
+            exit 1
+          fi
+          case "$SELECTED:$WORK_RESULT" in
+            true:success|false:skipped) ;;
+            *) echo "::error::invalid MinGW clang cross state selected=$SELECTED work=$WORK_RESULT"; exit 1 ;;
+          esac
 
   libvmaf-build:
     needs: tier
@@ -1056,9 +1100,8 @@ jobs:
       - name: Configure libvmaf (CUDA)
         if: steps.leg.outputs.run == 'true' && matrix.backend == 'cuda'
         shell: cmd
-        env:
-          CFLAGS: /experimental:c11atomics
-          CXXFLAGS: /experimental:c11atomics
+        # /experimental:c11atomics comes from core/meson.build's MSVC project
+        # arguments (audit C2-13, #3072).
         run: |
           meson setup core core\build -Dwerror=true --buildtype release ^
             --prefix %CD%\install ^
@@ -1216,9 +1259,8 @@ jobs:
 
       - name: Configure libvmaf
         shell: cmd
-        env:
-          CFLAGS: /experimental:c11atomics
-          CXXFLAGS: /experimental:c11atomics
+        # /experimental:c11atomics comes from core/meson.build's MSVC project
+        # arguments (audit C2-13, #3072).
         run: |
           meson setup core core\build -Dwerror=true --buildtype release ^
             --prefix %CD%\install ^

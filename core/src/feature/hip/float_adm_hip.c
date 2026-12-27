@@ -27,7 +27,7 @@
  *  CPU, not equal.
  *
  *  When `HAVE_HIPCC` is defined the kernels are built and run; without it
- *  the lifecycle helpers return -ENOSYS (scaffold posture).
+ *  init() can succeed, and submit() and collect() return -ENOSYS.
  */
 
 #include <errno.h>

@@ -10,7 +10,7 @@ hide:
 <!-- markdownlint-disable MD013 MD024 MD025 MD038 -->
 # ADR titles
 
-Every ADR, one heading each (1484), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
+Every ADR, one heading each (1485), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
 
 ## ADR-0001: Treat uncommitted benchmark result JSON as noise
 
@@ -5947,3 +5947,7 @@ Every ADR, one heading each (1484), so the site search finds an ADR by its title
 ## ADR-3666: Remove the bot auto-merge sign-off workflow
 
 [3666-remove-bot-automerge-signoff](3666-remove-bot-automerge-signoff.md)
+
+## ADR-3669: The required aggregator takes one pass on a pull request
+
+[3669-aggregator-one-pass](3669-aggregator-one-pass.md)

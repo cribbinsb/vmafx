@@ -337,3 +337,16 @@ func TestLimitedBuffer(t *testing.T) {
 		t.Fatalf("kept %q, want %q", b.String(), "abcd")
 	}
 }
+
+func TestParseHeader(t *testing.T) {
+	t.Parallel()
+	w, h, err := ParseHeader("YUV4MPEG2 W576 H324 F24:1 Ip A1:1 C420jpeg\n")
+	if err != nil || w != 576 || h != 324 {
+		t.Fatalf("ParseHeader = (%d, %d, %v), want (576, 324, nil)", w, h, err)
+	}
+	for _, bad := range []string{"", "RIFF W576 H324", "YUV4MPEG2 W576", "YUV4MPEG2 Wx H324", "YUV4MPEG2 W0 H1"} {
+		if _, _, err := ParseHeader(bad); err == nil {
+			t.Errorf("ParseHeader(%q) accepted a header without a usable geometry", bad)
+		}
+	}
+}

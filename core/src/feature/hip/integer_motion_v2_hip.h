@@ -4,8 +4,8 @@
  *  SPDX-License-Identifier: BSD-2-Clause-Patent
  *
  *  HIP host glue for the motion_v2 feature extractor -- sixth
- *  kernel-template consumer (T7-10b follow-up / ADR-0267).
- *  Real kernel promotion: T7-10b batch-4 / ADR-0377.
+ *  kernel-template consumer (T7-10b / ADR-0267), promoted to a
+ *  real kernel in T7-10b batch-4 (ADR-0377).
  *
  *  Mirrors core/src/feature/cuda/integer_motion_v2_cuda.h. The HIP
  *  kernel artefact (`motion_v2_score.hip`) is compiled by hipcc to a HSACO
@@ -15,8 +15,8 @@
  *  `cuModuleLoadData` + `cuLaunchKernel`.
  *
  *  When `enable_hipcc=false` (default on non-ROCm CI agents),
- *  the symbol is not available and the feature init() returns -ENOSYS,
- *  identical to the pre-runtime scaffold posture.
+ *  the symbol is not available: the feature init() can still succeed, and
+ *  submit() and collect() return -ENOSYS.
  */
 #ifndef FEATURE_INTEGER_MOTION_V2_HIP_H_
 #define FEATURE_INTEGER_MOTION_V2_HIP_H_

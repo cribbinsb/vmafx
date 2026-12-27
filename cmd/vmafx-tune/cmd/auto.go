@@ -14,6 +14,7 @@ import (
 	"github.com/golusoris/golusoris/core/clikit"
 	"github.com/spf13/cobra"
 
+	"github.com/VMAFx/vmafx/pkg/encodeprofile"
 	"github.com/VMAFx/vmafx/pkg/predictor"
 	"github.com/VMAFx/vmafx/pkg/tune/auto"
 	"github.com/VMAFx/vmafx/pkg/tune/executor"
@@ -90,8 +91,8 @@ Example — plan and realise the winner:
 // registerAutoFlags registers the flags of the auto subcommand.
 func registerAutoFlags(cmd *cobra.Command, flags *autoFlags) {
 	cmd.Flags().StringVar(&flags.src, "src", "",
-		"reference video (raw YUV or any FFmpeg-readable container); "+
-			"required unless --smoke, and with --execute")
+		"reference video (raw YUV or any FFmpeg-readable container; with "+
+			"--execute a container only); required unless --smoke, and with --execute")
 	cmd.Flags().Float64Var(&flags.targetVMAF, "target-vmaf", 93.0,
 		"target pooled-mean VMAF (default 93)")
 	cmd.Flags().Float64Var(&flags.maxBudgetBitrate, "max-budget-bitrate", 8000.0,
@@ -189,11 +190,24 @@ func runAuto(ctx context.Context, d deps, flags *autoFlags) error {
 
 // validateAutoFlags checks the flag combination before anything runs and
 // returns the parsed --allow-codecs list. A smoke plan needs no source; a real
-// plan and every --execute run do. Failures carry the usage status 2.
+// plan and every --execute run do. --execute refuses a raw source: it has no
+// header and no flag gives its geometry, so it would be encoded and scored as
+// 1920x1080 at 25 fps whatever it holds. Failures carry the usage status 2.
 func validateAutoFlags(flags *autoFlags) ([]string, error) {
 	if flags.src == "" && (!flags.smoke || flags.execute) {
 		return nil, asUsageError(errors.New(
 			"--src is required (it may be omitted only with --smoke and without --execute)"))
+	}
+	if flags.execute {
+		isContainer, err := encodeprofile.InferSourceIsContainer(flags.src, "auto")
+		if err != nil {
+			return nil, asUsageError(fmt.Errorf("resolve source kind: %w", err))
+		}
+		if !isContainer {
+			return nil, asUsageError(fmt.Errorf(
+				"--execute cannot read the raw source %s: its size, frame rate and pixel format are unknown; "+
+					"wrap it in a container such as .y4m or .mkv", flags.src))
+		}
 	}
 	allow := parseAllowCodecs(flags.allowCodecs)
 	if len(allow) == 0 {

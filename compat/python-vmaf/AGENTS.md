@@ -30,7 +30,7 @@ python/vmaf/
   `.c` and `.m` sources stay; rebuild via `mex file.c`.
 - **Paths via `config.py` constants** (`WORKSPACE`, `RESOURCE`). Overridable
   via `VMAF_WORKSPACE` / `VMAF_RESOURCE` (ADR-0026, ADR-0029).
-- **Precision**: `result.py` serialises floats at `%.6f` matching CLI ([ADR-0119](../../docs/adr/0119-cli-precision-default-revert.md), supersedes ADR-0006).
+- **Precision** (`core/result.py`): text `str(result)` = `%.6f`, matches CLI ([ADR-0119](../../docs/adr/0119-cli-precision-default-revert.md), supersedes ADR-0006). `to_xml()` = `%.12g` (py2 `str(float)`; `full_precision=True` = repr; `np.float32` = `str()`). `to_dict`/`to_json` = full.
 - **Build directory overrides ([ADR-1317](../../docs/adr/1317-golden-gate-build-isolation.md))**: `__init__.py` respects `VMAF_BUILD_DIR`
   (defaults `core/build`) locating `tools/vmaf`. `config.py` provides `VMAF_PATH`
   and `VMAFEXEC_PATH` overrides. Used by `make test-netflix-golden` for `core/build-golden`.

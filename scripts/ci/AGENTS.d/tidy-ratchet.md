@@ -58,8 +58,8 @@ area: tidy
   2026-10-02) never used.
 - Scoped tightening also in container:
   `scripts/dev/tidy-lane.sh --write --only <tu> <lane>`. Scoped write cannot
-  lower header counts and never extends `measured_sources`; header cleanup
-  or new TU -> full `make tidy-lane-write`.
+  lower header counts; header cleanup -> full `make tidy-lane-write`. New TU
+  named by `--only` joins `measured_sources`.
 - Lane configuration = one definition: `TIDY_RATCHET_COMPILERS_<lane>` +
   `TIDY_RATCHET_SETUP_<lane>` + `TIDY_RATCHET_COMPDB_<lane>` in `Makefile`,
   consumed by `make tidy-ratchet-build` / `make tidy-ratchet`. Hosted cpu

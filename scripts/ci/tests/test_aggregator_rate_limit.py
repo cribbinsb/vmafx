@@ -168,6 +168,7 @@ class RateLimit(unittest.TestCase):
             CHECK,
             None,
             env=ENV,
+            event="merge_group",
             extra_checks=pending("queued"),
             controls=SimulationControls(changing_check="Unrelated job"),
             sleeps=sleeps,
@@ -248,10 +249,12 @@ class RateLimit(unittest.TestCase):
         self.assertFalse(failures[0].startswith("GitHub API rate limit:"))
 
     def poll_sleeps(self, later: bool = False) -> list[int]:
+        # A merge group: a pull request does not poll for a running check (ADR-3669).
         sleeps: list[int] = []
         run_required_aggregator(
             CHECK,
             None,
+            event="merge_group",
             env=ENV,
             extra_checks=pending("queued" if later else "in_progress"),
             later_checks=pending("in_progress") if later else (),

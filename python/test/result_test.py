@@ -11,7 +11,7 @@ import numpy as np
 from vmaf.config import VmafConfig
 from vmaf.core.asset import Asset
 from vmaf.core.quality_runner import VmafQualityRunner
-from vmaf.core.result import Result
+from vmaf.core.result import Result, _format_score_attr
 from vmaf.core.result_store import FileSystemResultStore
 from vmaf.tools.misc import MyTestCase
 from vmaf.tools.stats import ListStats
@@ -53,14 +53,12 @@ class ResultFormattingTest(unittest.TestCase):
         #     self.runner.remove_results()
         pass
 
-    @unittest.skip(
-        "XML attribute order is Python-version-dependent: the test's hardcoded "
-        "string expects 'SSIM_... frameNum=...' but xml.dom.minidom emits "
-        "'frameNum=... SSIM_...' on Python 3.8+. Scores are correct; the "
-        "assertion is fragile. Fix: compare parsed XML nodes instead of raw "
-        "strings, or drop in favour of the to_dict / to_json tests. "
-        "(scaffold-audit ADR-0621 P3-3)"
-    )
+    # Golden convention (issue #2889): Result.to_xml emits attributes in the
+    # recorded order -- score keys first, frameNum/method last, the order the
+    # expected string was written in -- and formats score values with Python
+    # 2's 12-digit str(float) semantics, so this string is byte-stable on
+    # every supported Python instead of depending on minidom's version-bound
+    # attribute handling and repr formatting.
     def test_to_xml(self):
         self.assertEqual(
             self.result.to_xml().strip(),
@@ -77,6 +75,17 @@ class ResultFormattingTest(unittest.TestCase):
 </result>
         """.strip(),
         )
+
+    # Issue #2889 review: a float32 holds about 7 significant digits, so the
+    # 12-digit form would print conversion noise (np.float32(0.1) ->
+    # 0.10000000149).  np.float64 is a float subclass and keeps the 12-digit
+    # recorded form; plain float32 scores stay on str()'s shortest repr.
+    def test_to_xml_float32_scores_keep_str_precision(self):
+        self.assertEqual(_format_score_attr(np.float32(0.1)), "0.1")
+        self.assertEqual(_format_score_attr(np.float32(97.42804)), "97.42804")
+        self.assertEqual(_format_score_attr(np.float64(0.9358023333333333)), "0.935802333333")
+        self.assertEqual(_format_score_attr(100.0), "100.0")
+        self.assertEqual(_format_score_attr(100.0, full_precision=True), "100.0")
 
     def test_to_json(self):
         self.assertEqual(

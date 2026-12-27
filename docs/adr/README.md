@@ -1612,3 +1612,4 @@ public authority; documentation never links into either local root.
 | [ADR-3664](3664-release-tag-at-merge.md) | Create the release tag when the release PR merges; publishing the draft releases the packages | Accepted | release, ci, governance |
 | [ADR-3665](3665-landed-renovate-self-coauthor.md) | Strip Renovate's own co-author line on landed commits | Accepted | ci |
 | [ADR-3666](3666-remove-bot-automerge-signoff.md) | Remove the bot auto-merge sign-off workflow | Accepted | ci |
+| [ADR-3669](3669-aggregator-one-pass.md) | The required aggregator takes one pass on a pull request | Accepted | ci |

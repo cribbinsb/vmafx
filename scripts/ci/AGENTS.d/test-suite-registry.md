@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/ci/suite_registry.py
   - .pre-commit-config.yaml
   - scripts/ci/tests/test_suite_registry.py

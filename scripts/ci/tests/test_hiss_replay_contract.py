@@ -9,12 +9,12 @@ import json
 import re
 import shutil
 import sys
-import textwrap
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from scripts.ci.required_aggregator_harness import _embedded_script
 from scripts.lib.safe_subprocess import run as run_command
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -280,7 +280,7 @@ new AsyncFunction('github', 'context', 'core', 'process', 'Date', 'setTimeout', 
 
 def run_aggregator_scenario(mode: str) -> list[str]:
     workflow = read(".github/workflows/required-aggregator.yml")
-    script = textwrap.dedent(workflow.split("          script: |\n", 1)[1])
+    script = _embedded_script(workflow)
     required = sorted(javascript_array(script, "required"))
     expected_apps = javascript_json_object(script, "expectedAppByCheck")
     node = shutil.which("node")

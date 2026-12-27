@@ -1,5 +1,5 @@
 # VMAFx hash lock; regenerate with: make python-locks-write
-# vmafx-uv-version: 0.13.6
+# vmafx-uv-version: 0.14.0
 # vmafx-input-sha256: e310bfe54ea3fc8617564ffd09770954382ca59e07812bc829cfe0ff77e51cda
 # vmafx-inputs: requirements/locks/mypy.in
 ast-serialize==0.13.1 \

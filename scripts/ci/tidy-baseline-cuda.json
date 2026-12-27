@@ -488,6 +488,7 @@
     "core/test/test_vmafx_abi_layout.c",
     "core/test/test_vmafx_cuda_state_describe.c",
     "core/test/test_vmafx_fence_kinds.c",
+    "core/test/test_vmafx_frame_input_cuda.c",
     "core/test/test_vmafx_import_bitexact.c",
     "core/test/test_vmafx_import_convert.c",
     "core/test/test_vmafx_import_cuda.c",

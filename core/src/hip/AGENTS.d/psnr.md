@@ -27,8 +27,8 @@ do not replace — scaffold invariants already documented above.
 - **`HAVE_HIPCC` dual-path**: all `hipModule_t` / `hipFunction_t`
   state and `psnr_hip_module_load` helpers live under
   `#ifdef HAVE_HIPCC`. Without this flag, host TU compiles without
-  ROCm SDK headers and `init()` returns `-ENOSYS` (scaffold posture
-  preserved). Never move device-state fields outside guard — breaks
+  hipcc output: `init()` can succeed (HIP device present), `submit()` and
+  `collect()` return `-ENOSYS`. Never move device-state fields outside guard — breaks
   CPU-only CI lane.
 - **`integer_psnr_hip` uint64 split-shuffle**: PSNR device kernel
   splits each uint64 warp-reduction into two uint32 `__shfl_down`

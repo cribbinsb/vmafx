@@ -17,9 +17,8 @@
  *  (`float_psnr_hip`).
  *
  *  Without `HAVE_HIPCC` (CPU-only builds, `enable_hip=true` but
- *  `enable_hipcc=false`), the scaffold posture is preserved: every
- *  lifecycle helper returns -ENOSYS, so the feature engine reports
- *  "runtime not ready" rather than crashing.
+ *  `enable_hipcc=false`), init() can succeed, and submit() and collect()
+ *  return -ENOSYS.
  *
  *  Algorithm (mirrors CPU `integer_psnr.c`):
  *      sse_p = sum_{i,j} (ref_p[i,j] - dis_p[i,j])^2;   (per plane p, device)

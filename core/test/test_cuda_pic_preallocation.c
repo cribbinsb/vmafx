@@ -18,6 +18,8 @@
  *
  */
 
+#include <errno.h>
+
 #include "test.h"
 
 #include "libvmaf/libvmaf_cuda.h"
@@ -267,6 +269,136 @@ static char *test_cuda_cli_preallocate_pinned_pool(void)
     return NULL;
 }
 
+#ifdef HAVE_ZIMG
+/* The HDR model needs its conversion target and colorimetry before the 10-bit
+ * frames are uploaded into the 16-bit pool. */
+static char *load_hdr_vmaf_model(VmafContext *vmaf, VmafModel **model)
+{
+    VmafModelConfig model_cfg = {0};
+    int err = vmaf_model_load_from_path(
+        model, &model_cfg, JSON_MODEL_PATH "hdr_vmaf_v1.1.8/hdr_vmaf_v1.1.8_3d0h.json");
+    mu_assert("problem during HDR model load", !err && *model);
+    err = vmaf_use_features_from_model(vmaf, *model);
+    mu_assert("problem during vmaf_use_features_from_model", !err);
+
+    const VmafColor pq = {
+        .range = VMAF_COLOR_RANGE_LIMITED,
+        .primaries = VMAF_COLOR_PRIMARIES_BT2020,
+        .trc = VMAF_COLOR_TRC_SMPTE2084,
+        .matrix = VMAF_COLOR_MATRIX_BT2020_NCL,
+    };
+    err = vmaf_set_input_colorimetry(vmaf, &pq, &pq);
+    mu_assert("problem during vmaf_set_input_colorimetry", !err);
+    return NULL;
+}
+
+/* Feeds two 10-bit pairs, flushes and checks the pooled HDR score. */
+static char *score_ten_bit_pairs(VmafContext *vmaf, VmafModel *model)
+{
+    int err = 0;
+    for (unsigned i = 0; i < 2; i++) {
+        VmafPicture ref;
+        VmafPicture dist;
+        err = vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 10, 320, 180);
+        mu_assert("problem during vmaf_picture_alloc(ref)", !err);
+        err = vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 10, 320, 180);
+        mu_assert("problem during vmaf_picture_alloc(dist)", !err);
+        err = vmaf_read_pictures(vmaf, &ref, &dist, i);
+        mu_assert("10-bit input should convert into the 16-bit pool", !err);
+    }
+
+    err = vmaf_read_pictures(vmaf, NULL, NULL, 0);
+    mu_assert("problem during vmaf_read_pictures flush", !err);
+
+    double score = 0;
+    err = vmaf_score_pooled(vmaf, model, VMAF_POOL_METHOD_MEAN, &score, 0, 1);
+    mu_assert("problem during vmaf_score_pooled", !err);
+    mu_assert("HDR score should be finite and non-negative", score >= 0 && score <= 100);
+    return NULL;
+}
+
+/* A conversion_target model converts a 10-bit host input to a 16-bit target.
+ * The CUDA pool describes the target, not the input: the frames are checked
+ * against it after the conversion. This is the HDR-VMAF host-convert/upload
+ * path. */
+static char *test_cuda_pool_may_match_conversion_target(void)
+{
+    VmafContext *vmaf = NULL;
+    VmafCudaState *cu_state = NULL;
+    mu_assert_msg(init_cuda_context(&vmaf, &cu_state));
+    if (!vmaf)
+        return NULL;
+
+    VmafCudaPictureConfiguration pic_cfg = {
+        .pic_params =
+            {
+                .w = 1920,
+                .h = 1080,
+                .bpc = 16,
+                .pix_fmt = VMAF_PIX_FMT_YUV420P,
+            },
+        .pic_prealloc_method = VMAF_CUDA_PICTURE_PREALLOCATION_METHOD_HOST,
+    };
+    int err = vmaf_cuda_preallocate_pictures(vmaf, pic_cfg);
+    mu_assert("problem during vmaf_cuda_preallocate_pictures", !err);
+
+    VmafModel *model = NULL;
+    mu_assert_msg(load_hdr_vmaf_model(vmaf, &model));
+
+    mu_assert_msg(score_ten_bit_pairs(vmaf, model));
+
+    err = vmaf_close(vmaf);
+    mu_assert("problem during vmaf_close", !err);
+
+    err = vmaf_cuda_state_free(cu_state);
+    mu_assert("problem during vmaf_cuda_state_free", !err);
+    vmaf_model_destroy(model);
+    return NULL;
+}
+#endif
+
+/* Without a conversion target a pair larger than the pool is rejected: the
+ * upload copies the pool's extent, so it would be cropped. */
+static char *test_cuda_pool_rejects_a_larger_pair(void)
+{
+    VmafContext *vmaf = NULL;
+    VmafCudaState *cu_state = NULL;
+    mu_assert_msg(init_cuda_context(&vmaf, &cu_state));
+    if (!vmaf)
+        return NULL;
+
+    VmafCudaPictureConfiguration pic_cfg = {
+        .pic_params = {.w = 320, .h = 180, .bpc = 10, .pix_fmt = VMAF_PIX_FMT_YUV420P},
+        .pic_prealloc_method = VMAF_CUDA_PICTURE_PREALLOCATION_METHOD_HOST,
+    };
+    int err = vmaf_cuda_preallocate_pictures(vmaf, pic_cfg);
+    mu_assert("problem during vmaf_cuda_preallocate_pictures", !err);
+
+    VmafPicture ref;
+    VmafPicture dist;
+    err = vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 10, 640, 360);
+    mu_assert("problem during vmaf_picture_alloc(ref)", !err);
+    err = vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 10, 640, 360);
+    mu_assert("problem during vmaf_picture_alloc(dist)", !err);
+    err = vmaf_read_pictures(vmaf, &ref, &dist, 0);
+    mu_assert("a pair larger than the pool should be rejected", err == -EINVAL);
+
+    err = vmaf_close(vmaf);
+    mu_assert("problem during vmaf_close", !err);
+    err = vmaf_cuda_state_free(cu_state);
+    mu_assert("problem during vmaf_cuda_state_free", !err);
+    return NULL;
+}
+
+static char *run_pool_extent_tests(void)
+{
+    mu_run_test(test_cuda_pool_rejects_a_larger_pair);
+#ifdef HAVE_ZIMG
+    mu_run_test(test_cuda_pool_may_match_conversion_target);
+#endif
+    return NULL;
+}
+
 char *run_tests(void)
 {
     mu_run_test(test_cuda_no_init);
@@ -275,6 +407,7 @@ char *run_tests(void)
     mu_run_test(test_cuda_picture_preallocation_method_host_pinned);
     mu_run_test(test_cuda_picture_preallocation_method_device);
     mu_run_test(test_cuda_cli_preallocate_pinned_pool);
+    mu_assert_msg(run_pool_extent_tests());
     return NULL;
 }
 

@@ -163,6 +163,12 @@ python -m vmaf.script.run_vmaf \
 | `--local-explain` | Add a [LIME](#lime-local-explainer-model-agnostic-explanation-implementation) explanation of the score. |
 | `--save-plot plot_dir` | With `--local-explain`, write the explanation plots to `plot_dir` instead of showing them. |
 
+#### Score precision in XML and JSON
+
+The XML output of `run_vmaf --out-fmt xml` and of `run_psnr` carries scores with 12 significant digits.
+JSON output, and the Python API's `Result.to_json()` and `Result.to_dict()`, keep full precision.
+In the Python API, `Result.to_xml(full_precision=True)` writes full-precision XML; the two scripts have no flag for it.
+
 #### Example
 
 The following command runs VMAF on a pair of `.yuv` inputs

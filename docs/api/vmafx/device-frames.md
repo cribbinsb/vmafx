@@ -353,6 +353,25 @@ slots are occupied. Preallocate reusable frames using `vmafx_frame_pool_create()
 ([frame.md](frame.md)). Pool exhaustion returns `VMAFX_E_BUSY` until in-flight
 frames are released.
 
+## Device frames and a model's conversion target
+
+`vmafx_submit()` scores a device frame in place when its pixel format, bit
+depth, size and colour already equal the model's `conversion_target`. The
+engine does not read the frame on the host and does not copy it there.
+`vmafx_frame_pool_create()` keeps `VmafxFrameDesc.color` on every frame it
+allocates, CPU or device, so a CUDA or SYCL pool created with the target colour
+can be submitted directly.
+
+A device frame that would need a conversion is refused with
+`VMAFX_E_NOTSUP`; convert it before submitting, or submit host frames. The
+library never downloads a device frame to the host for an implicit conversion.
+
+The legacy `vmaf_read_pictures_sycl()` zero-copy entry point is not part of
+this contract. It carries no per-frame colour and refuses every model that
+declares a `conversion_target`, even when the imported luma format would match
+the target. Use the VMAFx frame API when a device frame already at the target
+must be scored without a host copy.
+
 ## The named-refusal rule
 
 The core invariant of the import system is: **imported frames never take a host

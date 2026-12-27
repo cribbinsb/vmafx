@@ -152,7 +152,9 @@
     ".gemini/*",
     ".gemini/**",
     ".github/ci-impact.json",
+    ".github/actions/plan-ci-impact/**",
     ".github/workflows/required-aggregator.yml",
+    ".github/workflows/aggregator-restart.yml",
     ".github/workflows/go-ci.yml",
     ".github/workflows/lint-and-format.yml",
     ".github/workflows/security-scans.yml",
@@ -477,6 +479,20 @@
         "scripts/lib/safe_subprocess.py",
         "core/src/sycl/check_aot_image.py",
         "core/src/sycl/scratch_ratchet.txt"
+      ]
+    },
+    "mingw_clang_cross": {
+      "own_paths_only": true,
+      "patterns": [
+        "core/*",
+        "core/**",
+        "build-aux/*",
+        "build-aux/**",
+        "build-config.env",
+        "scripts/ci/build-mingw-clang-cross.sh",
+        "scripts/ci/check_mingw_import_thunks.py",
+        ".github/workflows/mingw-clang-cross.yml",
+        ".github/workflows/libvmaf-build-matrix.yml"
       ]
     },
     "windows_msvc_sycl": {

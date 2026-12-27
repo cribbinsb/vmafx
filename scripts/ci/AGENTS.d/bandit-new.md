@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/ci/check_bandit_new.py
   - scripts/ci/check_flawfinder_new.py
   - scripts/ci/tests/bandit_new_test_support.py

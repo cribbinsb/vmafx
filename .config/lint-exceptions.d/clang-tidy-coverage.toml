@@ -164,10 +164,3 @@ expires = 2027-03-31
 path = "core/src/feature/metal/ssimulacra2.metal"
 reason = "Metal Shading Language kernel. clang-tidy reads the languages the clang front end accepts; clang has no Metal language mode (`clang -x metal` answers \"language not recognized\" on clang 23.1.1, and the -x language list in https://clang.llvm.org/docs/ClangCommandLineReference.html names none; clang-tidy, https://clang.llvm.org/extra/clang-tidy/, runs on that front end). The kernels are compiled by Apple's `metal` compiler (-std=metal3.1) in the macOS Metal build leg and their arithmetic headers are held against the CPU by the device-free host-replay tests. Revisit when upstream clang gains a Metal mode."
 expires = 2027-03-31
-
-[[exception]]
-path = "core/test/test_pelorus_interop.c"
-category = "A"
-entered = 2026-11-02
-reason = "Category A, interval to the stated expiry. Pelorus interop mirror (pelorus-164-interop-mirror). Byte-identical mirror of vidiko/pelorus (ADR-1113; listed in scripts/ci/pelorus-mirror-paths.txt, which tidy-ratchet.py refuses as a translation unit): tidied in pelorus CI (libpelorus build, test, format, tidy) at the pinned SHA; a fix lands upstream and is re-vendored by scripts/sync-pelorus-interop.sh."
-expires = 2027-03-31

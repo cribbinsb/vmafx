@@ -188,7 +188,7 @@ NON_FLOAT_INIT = re.compile(
     r"|\s*(?:u8|[uUL])?(?:\"[^\"\n]*\"|'[^'\n]*')\s*"
     r"|\s*(?:true|false|nullptr)\s*"
 )
-EXCEPTED = "core/test/test_pelorus_interop.c"  # pelorus mirror, declared exception
+MIRROR = "core/test/test_pelorus_interop.c"  # pelorus mirror, read like any other file
 PARSE_RULE = "vmaf-test-float-identity-parse"  # files with a known parse diagnostic
 UNPARSABLE = "core/test/planted_unparsable.c"
 UNPARSABLE_TEXT = "int broken(void) { return ((1 + ; }\n"
@@ -420,19 +420,16 @@ class SemgrepFloatIdentity(unittest.TestCase):
             f".config/lint-exceptions.d/{RULE}.toml; an expired entry leaves the rule",
         )
 
-    def test_an_expired_exception_no_longer_matches(self) -> None:
-        self.assertIn(EXCEPTED, rule_excludes())
-        expiry = max(e.expires for e in lint_exceptions.load(ROOT)[0] if e.rule == RULE)
-        self.assertNotEqual(rule_excludes(), live_exceptions(expiry + dt.timedelta(days=1)))
-
-    def test_exclusion_covers_the_excepted_file_only(self) -> None:
+    def test_the_pelorus_mirror_is_read(self) -> None:
+        """The mirror had an exception until Pelorus v0.4.2; a finding in it now shows."""
         project = self.planted_project()
-        sibling = "core/test/planted_beside_mirror.c"
-        for relative in (EXCEPTED, sibling):
-            (project / relative).write_text(PLANTED, encoding="utf-8")
-        lines = self.scan(project, [EXCEPTED, sibling])
-        self.assertNotIn(EXCEPTED, lines, "the declared exception was not applied")
-        self.assertEqual(lines.get(sibling), list(PLANTED_HITS))
+        (project / MIRROR).write_text(PLANTED, encoding="utf-8")
+        self.assertEqual(self.scan(project, [MIRROR]).get(MIRROR), list(PLANTED_HITS))
+
+    def test_the_vendored_mirror_has_no_finding(self) -> None:
+        project = self.planted_project()
+        (project / MIRROR).write_bytes((ROOT / MIRROR).read_bytes())
+        self.assertNotIn(MIRROR, self.scan(project, [MIRROR]))
 
     def test_unparsable_file_is_a_diagnostic(self) -> None:
         project = self.planted_project()

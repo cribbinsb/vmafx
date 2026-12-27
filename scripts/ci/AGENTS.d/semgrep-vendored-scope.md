@@ -5,6 +5,7 @@ paths:
   - .semgrepignore
   - scripts/ci/tests/test_semgrep_cleanup_process_control.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
+  - scripts/ci/tests/test_semgrep_float_identity.py
 invariant: banned-call rule must report planted defects in vendored paths; vendored finding is fixed, never excluded.
 area: gates
 ---

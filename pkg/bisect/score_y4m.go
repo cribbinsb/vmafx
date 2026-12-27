@@ -20,7 +20,6 @@
 package bisect
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -28,7 +27,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -146,7 +144,7 @@ func (s *Y4MScorer) referenceUsableAsIs(ref string) bool {
 	if s.params.Width <= 0 || s.params.Height <= 0 {
 		return true
 	}
-	w, h, err := y4mGeometry(ref)
+	w, h, err := y4mdecode.Geometry(ref)
 	return err == nil && w == s.params.Width && h == s.params.Height
 }
 
@@ -223,55 +221,6 @@ func refuseRawYUV(path, leg string) error {
 		return fmt.Errorf("%s %q is raw YUV without geometry; give a .y4m file or a container", leg, path)
 	}
 	return nil
-}
-
-// y4mGeometry reads the W and H tokens of a Y4M stream header.
-func y4mGeometry(path string) (int, int, error) {
-	// #nosec G304 -- path is the caller's reference video.
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, 0, fmt.Errorf("open %q: %w", path, err)
-	}
-	defer func() {
-		if closeErr := f.Close(); closeErr != nil {
-			slog.Warn("bisect: close y4m", "error", closeErr, "path", path)
-		}
-	}()
-	line, err := bufio.NewReaderSize(f, 512).ReadString('\n')
-	if err != nil {
-		return 0, 0, fmt.Errorf("read Y4M header of %q: %w", path, err)
-	}
-	return parseY4MHeader(line)
-}
-
-// parseY4MHeader extracts the frame geometry from a YUV4MPEG2 header line.
-func parseY4MHeader(line string) (int, int, error) {
-	fields := strings.Fields(line)
-	if len(fields) == 0 || fields[0] != "YUV4MPEG2" {
-		return 0, 0, errors.New("not a YUV4MPEG2 header")
-	}
-	w := y4mHeaderInt(fields[1:], 'W')
-	h := y4mHeaderInt(fields[1:], 'H')
-	if w <= 0 || h <= 0 {
-		return 0, 0, fmt.Errorf("Y4M header without geometry: %q", strings.TrimSpace(line))
-	}
-	return w, h, nil
-}
-
-// y4mHeaderInt returns the integer of the first header token tagged tag, or 0
-// when there is none or it does not parse.
-func y4mHeaderInt(tokens []string, tag byte) int {
-	for _, tok := range tokens {
-		if tok[0] != tag {
-			continue
-		}
-		n, err := strconv.Atoi(tok[1:])
-		if err != nil {
-			return 0
-		}
-		return n
-	}
-	return 0
 }
 
 // scoreContext bounds one decode or score subprocess by scoreTimeout().

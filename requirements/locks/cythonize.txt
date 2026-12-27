@@ -1,5 +1,5 @@
 # VMAFx hash lock; regenerate with: make python-locks-write
-# vmafx-uv-version: 0.13.6
+# vmafx-uv-version: 0.14.0
 # vmafx-input-sha256: 3736abc3803eca8688b1632f12ed265613e24d9a62f24895bae01bfbd2587be7
 # vmafx-inputs: requirements/locks/cythonize.in
 cython==3.3.2 \

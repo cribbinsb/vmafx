@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/ci/ci_tier.py
   - scripts/ci/tests/test_ci_tier.py
   - .github/ci-tier.json

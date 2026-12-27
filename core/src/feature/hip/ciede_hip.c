@@ -25,7 +25,7 @@
  *  measured frames, not bit-identical.
  *
  *  When `HAVE_HIPCC` is defined the kernels are built and run; without it
- *  the extractor returns -ENOSYS.
+ *  init() can succeed, and submit() and collect() return -ENOSYS.
  */
 
 #include <errno.h>

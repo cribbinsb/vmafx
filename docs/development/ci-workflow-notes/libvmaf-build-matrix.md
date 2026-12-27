@@ -329,9 +329,9 @@ installer on
 2,402,678,488-byte size and SHA-256
 `e5774d5435835b66b16c4369a6c9704720fe2df9d67cdc48922c93782c152ee0`.
 Builds run `44499808688` passed with zero `STL1000` log lines.
-The CUDA leg additionally injects `/experimental:c11atomics` into
-`CFLAGS` / `CXXFLAGS` because libvmaf uses C11 atomics that
-MSVC's `<stdatomic.h>` refuses without that flag; icx-cl (SYCL leg)
+The CUDA leg needs no C11-atomics flag: `core/meson.build` adds
+`/experimental:c11atomics` to every cl.exe build, because libvmaf uses C11
+atomics that MSVC's `<stdatomic.h>` refuses without it; icx-cl (SYCL leg)
 uses its own `<stdatomic.h>` and does not take it.
 
 The two job names are pinned to required status checks on master
@@ -390,10 +390,12 @@ docs/backends/sycl/aot.md#default-target-list. Builds run `44499808688` passed
 with the 13 accepted targets; runtime fallback on the six refused families
 remains unmeasured.
 ---------- Build ----------
-CFLAGS/CXXFLAGS carry `/experimental:c11atomics` — without
+The configure steps need no flag setup: `core/meson.build` carries
+`/experimental:c11atomics` into every cl.exe build — without
 that flag MSVC's `<stdatomic.h>` errors with "C atomic
 support is not enabled" (libvmaf uses C11 atomics; meson's
-compiler check rejects the toolchain otherwise).
+compiler check rejects the toolchain otherwise). The SYCL leg's
+icx-cl does not recognize the flag and never receives it.
 ---------- Level Zero loader (SYCL leg only) ----------
 core/src/meson.build:492 calls
 `cc.find_library('ze_loader', required : true)` and

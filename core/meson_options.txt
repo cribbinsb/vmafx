@@ -120,7 +120,7 @@ option('enable_hip',
 option('enable_hipcc',
     type: 'boolean',
     value: false,
-    description: 'Compile the HIP device kernels with hipcc and embed the resulting HSACO fat binary (T7-10b, ADR-0254). Requires enable_hip=true and a ROCm 7.0+ toolchain with hipcc in PATH. Default OFF: without it every HIP extractor returns -ENOSYS at init(). Mirrors enable_nvcc for CUDA.')
+    description: 'Compile the HIP device kernels with hipcc and embed the resulting HSACO fat binary (T7-10b, ADR-0254). Requires enable_hip=true and a ROCm 7.0+ toolchain with hipcc in PATH. Default OFF: without it every HIP extractor that needs a kernel returns -ENOSYS, some at init() and the others at submit(); motion_hip and float_motion_hip with motion_force_zero=true need none and write zeros. Mirrors enable_nvcc for CUDA.')
 
 option('enable_float_vif_hip_autodispatch',
     type: 'boolean',

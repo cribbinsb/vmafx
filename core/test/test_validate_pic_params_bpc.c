@@ -154,6 +154,24 @@ static char *test_bpc_change_mid_stream_rejected(void)
     return NULL;
 }
 
+/*
+ * A rejected first pair must not become the context's baseline: the next
+ * consistent pair is accepted, with another depth and the same index.
+ */
+static char *test_rejected_first_pair_sets_no_baseline(void)
+{
+    VmafContext *vmaf = init_context();
+    mu_assert("init failed", vmaf != NULL);
+
+    int err = submit_frame_bpc(vmaf, 8, 10, 0);
+    mu_assert("8bpc ref + 10bpc dist must be rejected", err == -EINVAL);
+    err = submit_frame_bpc(vmaf, 10, 10, 0);
+    mu_assert("a consistent pair after a rejected one must be accepted", err == 0);
+
+    (void)vmaf_close(vmaf);
+    return NULL;
+}
+
 char *run_tests(void)
 {
     mu_run_test(test_matched_bpc_accepted);
@@ -161,6 +179,7 @@ char *run_tests(void)
     mu_run_test(test_mismatched_bpc_reversed_rejected);
     mu_run_test(test_consistent_10bpc_across_frames);
     mu_run_test(test_bpc_change_mid_stream_rejected);
+    mu_run_test(test_rejected_first_pair_sets_no_baseline);
     return NULL;
 }
 

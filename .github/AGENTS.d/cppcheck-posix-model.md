@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_plan_ci_impact_action.py
+  - scripts/ci/tests/test_ci_impact.py
   - .github/workflows/tests-and-quality-gates.yml
   - scripts/ci/write_cppcheck_posix_model.py
   - core/test/test_meson_secret_env_sanitization.py

@@ -1984,7 +1984,12 @@ test('test_vmafx_live_pacing', test_vmafx_live_pacing, suite : ['fast'])
 # threads: Linux only; the 576x324 fixture pair or exit 77.
 #
 # The latency budget (two frame periods, 33 ms) is a wall-clock check: it
-# holds only on an idle host. The `fast` suite runs the harness with
+# holds only on an idle host, and only for the harness's paced cases: an
+# unpaced producer fills the engine's queue up to the in-flight bound the
+# test already asserts — held textures never exceed
+# vmafx_context_max_in_flight() — so its latency follows the CPU share the
+# runner gives the workers, which measures the host's load, not the
+# library (#3839). The `fast` suite runs the harness with
 # VMAFX_TEST_TIMING=0 (every other check, the budget not held); the
 # `timing` suite runs it with the budget held, alone (`make test-timing`,
 # docs/development/test-suites.md; maintainer decision Q-325).
@@ -5759,7 +5764,7 @@ test_cuda_pic_preallocation = executable('test_cuda_pic_preallocation',
     include_directories : [libvmaf_inc, test_inc],
     link_with : vmaf_test_link,
     dependencies: [pthread_dependency, cuda_dependency],
-    c_args: ['-DHAVE_CUDA=1'],
+    c_args: ['-DHAVE_CUDA=1', '-DJSON_MODEL_PATH="'+join_paths(meson.project_source_root(), '../model/')+'"'] + zimg_defines,
     kwargs : test_link_kwargs,
 )
 
@@ -5784,6 +5789,22 @@ test('test_gpu_picture_pool', test_gpu_picture_pool,
 test('test_cuda_pic_preallocation', test_cuda_pic_preallocation,
     suite : ['fast', 'gpu'],
     is_parallel : false)
+
+# ADR-2093/2094: a device pool frame keeps the colour of its VmafxFrameDesc.
+# A pool whose colour is the model's conversion_target is scored in place; a
+# pool that would need a conversion is refused instead of copied to the host.
+test_vmafx_frame_input_cuda = executable('test_vmafx_frame_input_cuda',
+    ['test.c', 'test_vmafx_frame_input_cuda.c'],
+    include_directories : [libvmaf_inc, test_inc, include_directories('../src')],
+    link_with : vmafx_static_link,
+    c_args : vmafx_cuda_test_args,
+    dependencies : [math_lib, pthread_dependency, thread_lib, cuda_dependency],
+    kwargs : test_link_kwargs,
+)
+test('test_vmafx_frame_input_cuda', test_vmafx_frame_input_cuda,
+    suite : ['gpu', 'cuda'],
+    is_parallel : false,
+    timeout : 300)
 test('test_cuda_drain_batch', test_cuda_drain_batch, suite : ['fast'])
 
 # Error-path unwinds of the CUDA runtime (ADR-0982, restored after #504:

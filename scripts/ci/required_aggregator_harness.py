@@ -73,7 +73,7 @@ const defaultNow = Date.now();
 const parsedRunCreated =
   typeof input.runCreatedAt === 'string' ? Date.parse(input.runCreatedAt) : Number.NaN;
 const now = Number.isFinite(parsedRunCreated) ? parsedRunCreated : defaultNow;
-let clock = now;
+let clock = now + (input.startDelayMs || 0);
 let firstClockRead = true;
 let runListings = 0;
 const hasLaterRuns = Array.isArray(input.laterWorkflowRuns) && input.laterWorkflowRuns.length > 0;
@@ -122,6 +122,7 @@ const workflowRuns = (input.workflowRuns || []).map(withCreatedOffset);
 const laterWorkflowRuns = (input.laterWorkflowRuns || []).map(withCreatedOffset);
 let listings = 0;
 const failures = [];
+const outputs = {};
 const infos = [];
 const apiErrors = input.apiErrors || {};
 const apiAlways = input.apiAlways || {};
@@ -193,6 +194,7 @@ const core = {
   info: message => infos.push(String(message)),
   warning: () => {},
   setFailed: message => failures.push(message),
+  setOutput: (name, value) => { outputs[name] = String(value); },
 };
 const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
 new AsyncFunction('github', 'context', 'core', 'process', 'Date', 'setTimeout', input.script)(
@@ -202,7 +204,7 @@ new AsyncFunction('github', 'context', 'core', 'process', 'Date', 'setTimeout', 
   {env: {GITHUB_RUN_ID: '1', ...(input.env || {})}},
   VirtualDate,
   (callback, milliseconds) => { sleeps.push(milliseconds); if (input.advanceSleep) clock += milliseconds; callback(); },
-).then(() => process.stdout.write(JSON.stringify({failures, infos, sleeps}))).catch(error => {
+).then(() => process.stdout.write(JSON.stringify({failures, infos, sleeps, outputs}))).catch(error => {
   console.error(error);
   process.exitCode = 1;
 });
@@ -213,7 +215,12 @@ def _embedded_script(workflow_text: str) -> str:
     marker = "          script: |\n"
     if workflow_text.count(marker) != 1:
         raise AssertionError("required aggregator must contain exactly one embedded script")
-    return textwrap.dedent(workflow_text.split(marker, 1)[1])
+    block: list[str] = []
+    for line in workflow_text.split(marker, 1)[1].splitlines(keepends=True):
+        if line.strip() and not line.startswith(" " * 12):
+            break  # the next step: outside the block scalar
+        block.append(line)
+    return textwrap.dedent("".join(block))
 
 
 def _javascript_string_list(script: str, array_name: str, description: str) -> list[str]:
@@ -391,6 +398,7 @@ def _run_driver(
     driver_input: Mapping[str, object],
     info_logs: list[str] | None = None,
     sleeps: list[int] | None = None,
+    outputs: dict[str, str] | None = None,
 ) -> list[str]:
     node = shutil.which("node")
     if node is None:
@@ -405,6 +413,8 @@ def _run_driver(
         check=True,
         timeout_seconds=SUBPROCESS_TIMEOUT_S,
     )
+    if outputs is not None:
+        outputs.update(json.loads(result.stdout)["outputs"])
     return _decode_driver_output(result.stdout, info_logs, sleeps)
 
 
@@ -415,6 +425,8 @@ class SimulationControls:
     advance_sleep: bool = False
     clock_step_ms: int | None = None
     changing_check: str | None = None
+    # How long after its creation the run starts, as in a re-run.
+    start_delay_ms: int = 0
 
     def as_input(self) -> dict[str, object]:
         """Return the driver input keys for these controls."""
@@ -422,6 +434,7 @@ class SimulationControls:
             "advanceSleep": self.advance_sleep,
             "clockStepMs": self.clock_step_ms,
             "changingCheck": self.changing_check,
+            "startDelayMs": self.start_delay_ms,
         }
 
 
@@ -456,6 +469,7 @@ def run_required_aggregator(
     api_error_detail: Mapping[str, Mapping[str, object]] | None = None,
     sleeps: list[int] | None = None,
     controls: SimulationControls | None = None,
+    outputs: dict[str, str] | None = None,
 ) -> list[str]:
     """Run the real Actions JavaScript; the module docstring lists the inputs."""
     script = _embedded_script(AGGREGATOR_PATH.read_text(encoding="utf-8"))
@@ -468,7 +482,7 @@ def run_required_aggregator(
     history = (timeline_events, later_workflow_runs, later_checks)
     faults = (controls or SimulationControls(), api_errors, api_always, api_error_detail)
     driver_input = _build_driver_input(script, checks, runs, ctx, pr, history, faults)
-    return _run_driver(driver_input, info_logs, sleeps)
+    return _run_driver(driver_input, info_logs, sleeps, outputs)
 
 
 def _build_driver_input(

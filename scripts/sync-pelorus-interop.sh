@@ -45,11 +45,11 @@
 set -euo pipefail
 
 # --- Pinned source of truth ------------------------------------------------
-# The exact released Pelorus commit this mirror was vendored from (tag v0.4.1).
+# The exact released Pelorus commit this mirror was vendored from (tag v0.4.2).
 # Re-pin for a reviewed interop ABI addition or a parser correctness/security
 # fix, even when ABI major/minor stay unchanged. Keep this in lock step with
 # every vendored banner and docs/api/pelorus-interop.md.
-PELORUS_VENDOR_SHA="33b4a625cad64a7e9ca14f6db06eb91ba8f56663"
+PELORUS_VENDOR_SHA="f680a4d19e82c439e9aafcd7850cd3e153706b28"
 # The licence every pinned source declares (Pelorus ADR-0171, VMAFx ADR-1250).
 PELORUS_MIRROR_LICENSE="EUPL-1.2"
 

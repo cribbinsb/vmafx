@@ -30,20 +30,6 @@ func TestY4MDecodeArgv(t *testing.T) {
 		t.Error("a half-set geometry must not scale")
 	}
 }
-
-func TestParseY4MHeader(t *testing.T) {
-	t.Parallel()
-	w, h, err := parseY4MHeader("YUV4MPEG2 W576 H324 F24:1 Ip A1:1 C420jpeg\n")
-	if err != nil || w != 576 || h != 324 {
-		t.Fatalf("parseY4MHeader = (%d, %d, %v), want (576, 324, nil)", w, h, err)
-	}
-	for _, bad := range []string{"", "RIFF W576 H324", "YUV4MPEG2 W576", "YUV4MPEG2 Wx H324", "YUV4MPEG2 W0 H1"} {
-		if _, _, err := parseY4MHeader(bad); err == nil {
-			t.Errorf("parseY4MHeader(%q) accepted a header without a usable geometry", bad)
-		}
-	}
-}
-
 func TestY4MScorer_RefusesRawYUV(t *testing.T) {
 	t.Parallel()
 	s := NewY4MScorer(Y4MScoreParams{VMAFBin: "/no/vmaf", FFmpegBin: "/no/ffmpeg", WorkDir: t.TempDir()})

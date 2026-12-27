@@ -31,8 +31,8 @@
  *  rounds differently from the CPU.
  *
  *  Without `HAVE_HIPCC` (CPU-only builds, `enable_hip=true` but
- *  `enable_hipcc=false`), `init()` returns -ENOSYS so the feature
- *  engine reports "runtime not ready" rather than crashing.
+ *  `enable_hipcc=false`), init() can succeed, and submit() and collect()
+ *  return -ENOSYS.
  */
 
 #include <errno.h>

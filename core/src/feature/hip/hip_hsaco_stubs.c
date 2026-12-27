@@ -2,21 +2,15 @@
  *  Copyright 2026 Lusoris
  *  SPDX-License-Identifier: EUPL-1.2
  *
- *  ADR-0536: weak stubs for HIP HSACO blob symbols whose .hip kernel
- *  sources don't yet build standalone via `hipcc --genco`.
+ *  ADR-0536: place for weak stubs of HIP HSACO blob symbols whose .hip
+ *  kernel source does not build with `hipcc --genco` yet. No stub is
+ *  defined today: ADR-0539 ported the last four kernels (adm_dwt2,
+ *  adm_csf, adm_csf_den, adm_cm).
  *
- *  Background: ADR-0533 (PR #1292) wired several HIP feature extractors
- *  into the dispatch table whose `_hsaco` kernel sources were not yet
- *  portable.  Weak fallback symbols here keep the host link succeeding;
- *  the `hipModuleLoadData` call against an empty blob fails and the
- *  init path returns -ENOSYS, falling through to the CPU implementation.
- *
- *  When a kernel is ported and registered in the `hip_kernel_sources`
- *  meson dict, the xxd-embedded `_hsaco` strong symbol overrides the
- *  weak fallback here and the weak slot can be removed.
- *
- *  ADR-0539 (this commit): adm_dwt2/adm_csf/adm_csf_den/adm_cm ported
- *  and registered — their weak stubs have been removed below.
+ *  A weak stub keeps the host link working while a kernel is being ported.
+ *  Once the kernel is registered in the `hip_kernel_sources` meson dict,
+ *  its xxd-embedded `_hsaco` symbol is strong and overrides the stub, and
+ *  the stub can be removed.
  */
 
 #include <stddef.h>

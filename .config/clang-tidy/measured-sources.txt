@@ -722,6 +722,7 @@ core/test/test_output_open_eintr.c
 core/test/test_path_utf8.c
 core/test/test_pdjson.c
 core/test/test_pdjson_stack_increment.c
+core/test/test_pelorus_interop.c
 core/test/test_pelorus_udu_wrap.c
 core/test/test_perceptual_weight.c
 core/test/test_pic_preallocation.c
@@ -868,6 +869,7 @@ core/test/test_vmafx_exactness.c
 core/test/test_vmafx_fence_kinds.c
 core/test/test_vmafx_frame.c
 core/test/test_vmafx_frame_input.c
+core/test/test_vmafx_frame_input_cuda.c
 core/test/test_vmafx_host_fence_wait.c
 core/test/test_vmafx_import_api.c
 core/test/test_vmafx_import_bitexact.c

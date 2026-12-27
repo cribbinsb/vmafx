@@ -2,6 +2,7 @@
 paths:
   - core/test/test_pelorus_interop.c
   - scripts/sync-pelorus-interop.sh
+  - scripts/ci/tests/test_semgrep_float_identity.py
 invariant: test_pelorus_interop.c is exact Pelorus fixture; never add VMAFx-only NOLINT bands, (void) casts, or warning repairs.
 ---
 <!-- markdownlint-disable MD013 -->
@@ -16,8 +17,9 @@ identical to that source.
 - Never add VMAFx-only `NOLINT` bands, `(void)` casts, formatting changes, or
   warning repairs to this file. Fix real defect in Pelorus, publish/review
   source commit, then re-vendor it.
-- Put VMAFx lint and format policy in `.pre-commit-config.yaml`, Makefile,
-  and `scripts/ci/tidy-ratchet.py`. exact-source fixture is excluded there.
+- Put VMAFx format policy in `.pre-commit-config.yaml` and Makefile; exact-source
+  fixture is excluded there. clang-tidy cpu lane and semgrep float-identity rule
+  read it since v0.4.2: finding is fixed in Pelorus, never excepted here.
 - After any re-pin, run `scripts/sync-pelorus-interop.sh` against Git checkout
   containing exact object, then run `test_pelorus_interop` under normal,
   ASan, and UBSan builds. default guard renders canonical VMAFx prefix

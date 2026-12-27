@@ -16,8 +16,8 @@
  *  shares with motion_hip (integer_motion_sad_hip.h, ADR-1377), and a
  *  host-side advance() and flush() that derive `motion2_v2` and
  *  `motion3_v2` from the stored SAD scores, each frame once its window is
- *  complete (ADR-2090). Without `HAVE_HIPCC` the scaffold posture is
- *  preserved.
+ *  complete (ADR-2090). Without `HAVE_HIPCC` init() can succeed, and
+ *  submit() and collect() return -ENOSYS.
  *
  *  The derivation is the CPU extractor's own, vmaf_motion_window_advance()
  *  and vmaf_motion_window_flush() (motion_window.h, ADR-1478), so the twin's

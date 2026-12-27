@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_master_concurrency_contract.py
   - scripts/ci/setup-zimg-windows.ps1
   - scripts/ci/tests/test_setup_zimg_windows.py
   - docs/development/ci.md

@@ -7,17 +7,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/VMAFx/vmafx/pkg/model"
 	"io"
 	"log/slog"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/VMAFx/vmafx/pkg/tune/auto"
+	"github.com/VMAFx/vmafx/pkg/y4mdecode"
 )
 
 func quietLogger() *slog.Logger {
@@ -493,6 +496,32 @@ func scriptedRunner(t *testing.T, encodeExit, scoreExit int, vmafScore float64) 
 	return encode, score
 }
 
+// decodedStub is a decode target's content: a Y4M stream of the given frame
+// size when dst names one, opaque bytes for a raw target.
+func decodedStub(dst string, width, height int) []byte {
+	if isY4M(dst) {
+		return []byte(fmt.Sprintf("YUV4MPEG2 W%d H%d F25:1\nFRAME\n", width, height))
+	}
+	return []byte("decoded-yuv")
+}
+
+// decodingRunner materialises the output a real ffmpeg decode would
+// produce, so RunPlan's reference / distorted decode steps stay on the
+// subprocess seam instead of spawning ffmpeg.
+func decodingRunner(t *testing.T) Runner {
+	t.Helper()
+	return func(_ context.Context, argv []string) (CommandResult, error) {
+		if len(argv) == 0 {
+			return CommandResult{ExitCode: 1}, nil
+		}
+		out := argv[len(argv)-1]
+		if err := os.WriteFile(out, decodedStub(out, 1280, 720), 0o600); err != nil {
+			t.Fatalf("stub decode write: %v", err)
+		}
+		return CommandResult{}, nil
+	}
+}
+
 func TestRunPlanExecutesOnlyTheSelectedCell(t *testing.T) {
 	t.Parallel()
 
@@ -506,6 +535,7 @@ func TestRunPlanExecutesOnlyTheSelectedCell(t *testing.T) {
 
 	params := DefaultParams(dir)
 	params.EncodeRunner, params.ScoreRunner, params.Log = encode, score, quietLogger()
+	params.DecodeRunner = decodingRunner(t)
 
 	results, err := RunPlan(context.Background(), plan, "src.mkv", params)
 	if err != nil {
@@ -538,6 +568,7 @@ func TestRunPlanExecuteAll(t *testing.T) {
 	params := DefaultParams(dir)
 	params.ExecuteAll = true
 	params.EncodeRunner, params.ScoreRunner, params.Log = encode, score, quietLogger()
+	params.DecodeRunner = decodingRunner(t)
 
 	results, err := RunPlan(context.Background(), plan, "src.mkv", params)
 	if err != nil {
@@ -560,6 +591,7 @@ func TestRunPlanSkipsScoringAfterAFailedEncode(t *testing.T) {
 
 	params := DefaultParams(dir)
 	params.EncodeRunner, params.ScoreRunner, params.Log = encode, score, quietLogger()
+	params.DecodeRunner = decodingRunner(t)
 
 	results, err := RunPlan(context.Background(), plan, "src.mkv", params)
 	if err != nil {
@@ -592,6 +624,7 @@ func TestRunPlanWritesPortableJSONL(t *testing.T) {
 
 	params := DefaultParams(dir)
 	params.EncodeRunner, params.ScoreRunner, params.Log = encode, score, quietLogger()
+	params.DecodeRunner = decodingRunner(t)
 
 	// Two runs to prove the log appends rather than truncates.
 	for i := range 2 {
@@ -635,7 +668,7 @@ func TestRunPlanWritesPortableJSONL(t *testing.T) {
 	}
 }
 
-// TestRunPlanUsesPlanGeometry pins the documented override semantics: the
+// TestRunPlanUsesPlanGeometry pins the raw-source override semantics: the
 // plan's source_meta wins while the caller leaves the Python defaults in
 // place, and loses as soon as the caller sets its own.
 func TestRunPlanUsesPlanGeometry(t *testing.T) {
@@ -665,8 +698,10 @@ func TestRunPlanUsesPlanGeometry(t *testing.T) {
 			params := DefaultParams(dir)
 			params.Width, params.Height = tc.width, tc.height
 			params.EncodeRunner, params.ScoreRunner, params.Log = encode, captureScore, quietLogger()
+			params.DecodeRunner = decodingRunner(t)
+			params.SourceIsContainer = false
 
-			if _, err := RunPlan(context.Background(), plan, "src.mkv", params); err != nil {
+			if _, err := RunPlan(context.Background(), plan, "src.yuv", params); err != nil {
 				t.Fatalf("RunPlan: %v", err)
 			}
 			joined := strings.Join(seenScoreArgv, " ")
@@ -678,6 +713,474 @@ func TestRunPlanUsesPlanGeometry(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRunPlanDecodesReferenceOnceAndEachEncodePerCell pins the decode policy:
+// a container reference is decoded once per run, while every encoded cell is
+// decoded independently.
+func TestRunPlanDecodesReferenceOnceAndEachEncodePerCell(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	plan := planWithCells(
+		cell("libx264", 23, false),
+		cell("libx265", 28, true),
+	)
+	encode, scripted := scriptedRunner(t, 0, 0, 91.5)
+	var scoredInputs []string
+	score := func(ctx context.Context, argv []string) (CommandResult, error) {
+		for i, arg := range argv {
+			if (arg == "--reference" || arg == "--distorted") && i+1 < len(argv) {
+				scoredInputs = append(scoredInputs, argv[i+1])
+			}
+		}
+		return scripted(ctx, argv)
+	}
+
+	var decodedSources []string
+	decodedOutputs := map[string]bool{}
+	decode := func(_ context.Context, argv []string) (CommandResult, error) {
+		var src string
+		for i, arg := range argv {
+			if arg == "-i" && i+1 < len(argv) {
+				src = argv[i+1]
+			}
+		}
+		decodedSources = append(decodedSources, src)
+		out := argv[len(argv)-1]
+		decodedOutputs[out] = true
+		if err := os.WriteFile(out, decodedStub(out, 1280, 720), 0o600); err != nil {
+			t.Fatalf("stub decode write: %v", err)
+		}
+		return CommandResult{}, nil
+	}
+
+	params := DefaultParams(dir)
+	params.ExecuteAll = true
+	params.EncodeRunner, params.ScoreRunner, params.DecodeRunner, params.Log =
+		encode, score, decode, quietLogger()
+
+	results, err := RunPlan(context.Background(), plan, "src.mkv", params)
+	if err != nil {
+		t.Fatalf("RunPlan: %v", err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("executed %d cells, want 2", len(results))
+	}
+	if len(scoredInputs) != 4 {
+		t.Errorf("vmaf inputs = %q, want a reference and a distorted file per cell", scoredInputs)
+	}
+	for _, input := range scoredInputs {
+		if !decodedOutputs[input] {
+			t.Errorf("vmaf got %q, which is not a decoded file", input)
+		}
+	}
+	referenceCalls, distortedCalls := 0, 0
+	for _, src := range decodedSources {
+		if src == "src.mkv" {
+			referenceCalls++
+		} else {
+			distortedCalls++
+		}
+	}
+	if referenceCalls != 1 {
+		t.Errorf("reference decode calls = %d, want 1", referenceCalls)
+	}
+	if distortedCalls != 2 {
+		t.Errorf("distorted decode calls = %d, want 2", distortedCalls)
+	}
+}
+
+// TestRunPlanScoresY4MWithoutGeometryFlags pins that a decoded pair carries
+// its own geometry: the plan's (here synthetic) size never reaches vmaf, and a
+// pair of different sizes is a named score failure instead of a vmaf run.
+func TestRunPlanScoresY4MWithoutGeometryFlags(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		encodeWidth     int
+		wantStderr      string
+		wantScoreInputs int
+	}{
+		{"matching frame sizes", 960, "", 1},
+		{"encode size differs", 640, "frame size mismatch: reference 960x540, encode 640x540", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var scoreArgvs []string
+			score := func(_ context.Context, argv []string) (CommandResult, error) {
+				scoreArgvs = append(scoreArgvs, strings.Join(argv, " "))
+				return CommandResult{ExitCode: 1}, nil
+			}
+			decode := func(_ context.Context, argv []string) (CommandResult, error) {
+				out := argv[len(argv)-1]
+				width := 960
+				if !strings.HasPrefix(filepath.Base(out), "reference.") {
+					width = tc.encodeWidth
+				}
+				return CommandResult{}, os.WriteFile(out, decodedStub(out, width, 540), 0o600)
+			}
+			encode, _ := scriptedRunner(t, 0, 0, 90)
+			params := DefaultParams(t.TempDir())
+			params.EncodeRunner, params.ScoreRunner, params.DecodeRunner, params.Log =
+				encode, score, decode, quietLogger()
+
+			results, err := RunPlan(context.Background(),
+				planWithCells(cell("libx264", 23, true)), "src.mkv", params)
+			if err != nil || len(results) != 1 || results[0].Score == nil {
+				t.Fatalf("RunPlan = %+v, %v", results, err)
+			}
+			if !strings.Contains(results[0].Score.StderrTail, tc.wantStderr) {
+				t.Errorf("stderr = %q, want %q", results[0].Score.StderrTail, tc.wantStderr)
+			}
+			if len(scoreArgvs) != tc.wantScoreInputs {
+				t.Fatalf("vmaf runs = %q, want %d", scoreArgvs, tc.wantScoreInputs)
+			}
+			for _, argv := range scoreArgvs {
+				for _, flag := range []string{"--width", "--height", "--pixel_format", "--bitdepth"} {
+					if strings.Contains(argv, flag) {
+						t.Errorf("score argv %q carries %s", argv, flag)
+					}
+				}
+				if strings.Count(argv, ".decoded.y4m") != 2 {
+					t.Errorf("score argv %q, want two Y4M inputs", argv)
+				}
+			}
+		})
+	}
+}
+
+// TestDefaultParamsSourceIsContainer pins the default the auto command relies
+// on: it refuses raw sources and never sets the source kind itself.
+func TestDefaultParamsSourceIsContainer(t *testing.T) {
+	t.Parallel()
+	if !DefaultParams(t.TempDir()).SourceIsContainer {
+		t.Error("DefaultParams().SourceIsContainer = false, want true")
+	}
+}
+
+// TestDecodeReferenceForScoreUsesExplicitSourceKind pins the reference decode
+// decision to Params.SourceIsContainer, not the filename suffix: raw inputs
+// stay untouched, while container inputs are decoded even when the suffix is
+// absent or looks raw.
+func TestDecodeReferenceForScoreUsesExplicitSourceKind(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name              string
+		src               string
+		sourceIsContainer bool
+		wantDecode        bool
+	}{
+		{"raw reference with another suffix", "reference.raw", false, false},
+		{"extensionless container", "reference", true, true},
+		{"container with a raw suffix", "reference.yuv", true, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var calls int
+			var seen []string
+			decode := func(_ context.Context, argv []string) (CommandResult, error) {
+				calls++
+				seen = append([]string(nil), argv...)
+				out := argv[len(argv)-1]
+				if err := os.WriteFile(out, decodedStub(out, 1280, 720), 0o600); err != nil {
+					t.Fatalf("stub decode write: %v", err)
+				}
+				return CommandResult{}, nil
+			}
+
+			params := DefaultParams(t.TempDir())
+			params.SourceIsContainer = tc.sourceIsContainer
+			params.DecodeRunner = decode
+
+			got, cleanup, err := decodeReferenceForScore(
+				context.Background(), tc.src, params, quietLogger(),
+			)
+			if err != nil {
+				t.Fatalf("decodeReferenceForScore: %v", err)
+			}
+			if !tc.wantDecode {
+				if calls != 0 {
+					t.Errorf("decode calls = %d, want 0", calls)
+				}
+				if got != tc.src {
+					t.Errorf("reference = %q, want the raw source %q", got, tc.src)
+				}
+				if cleanup != nil {
+					t.Error("cleanup != nil for a raw reference")
+				}
+				return
+			}
+
+			if calls != 1 {
+				t.Errorf("decode calls = %d, want 1", calls)
+			}
+			if got == tc.src {
+				t.Errorf("reference = %q, want a decoded path", got)
+			}
+			if cleanup == nil {
+				t.Fatal("cleanup = nil after a successful decode")
+			}
+			inputAt := -1
+			for i, arg := range seen {
+				if arg == "-i" {
+					inputAt = i
+					break
+				}
+			}
+			if inputAt < 0 || inputAt+1 >= len(seen) || seen[inputAt+1] != tc.src {
+				t.Errorf("decode argv = %v, want -i %q", seen, tc.src)
+			}
+			if _, statErr := os.Stat(got); statErr != nil {
+				t.Fatalf("decoded reference is missing: %v", statErr)
+			}
+			cleanup()
+			if _, statErr := os.Stat(got); !os.IsNotExist(statErr) {
+				t.Errorf("cleanup left the decoded reference behind: %v", statErr)
+			}
+		})
+	}
+}
+
+// TestRunPlanRecordsDecodeFailureWithoutScoring pins the failure path: when the
+// encode cannot be decoded to raw YUV, the row records a score failure and the
+// vmaf binary is never invoked on the container.
+func TestRunPlanRecordsDecodeFailureWithoutScoring(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	plan := planWithCells(cell("libx264", 23, true))
+	encode, _ := scriptedRunner(t, 0, 0, 90.0)
+
+	scoreCalled := false
+	score := func(_ context.Context, _ []string) (CommandResult, error) {
+		scoreCalled = true
+		return CommandResult{ExitCode: 0}, nil
+	}
+	decode := func(_ context.Context, argv []string) (CommandResult, error) {
+		return CommandResult{ExitCode: 2, Stderr: "decode failed"}, nil
+	}
+
+	params := DefaultParams(dir)
+	params.SourceIsContainer = false
+	params.EncodeRunner, params.ScoreRunner, params.DecodeRunner, params.Log =
+		encode, score, decode, quietLogger()
+
+	results, err := RunPlan(context.Background(), plan, "reference.yuv", params)
+	if err != nil {
+		t.Fatalf("RunPlan: %v", err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("executed %d cells, want 1", len(results))
+	}
+	if scoreCalled {
+		t.Error("vmaf must not be invoked after a decode failure")
+	}
+	if results[0].Score == nil {
+		t.Fatal("score failure was not recorded")
+	}
+	if results[0].Score.ExitStatus == 0 {
+		t.Errorf("score exit status = 0, want non-zero")
+	}
+	if !strings.Contains(results[0].Score.StderrTail, "decode") {
+		t.Errorf("score stderr tail = %q, want the decode error", results[0].Score.StderrTail)
+	}
+	if got, ok := results[0].Row["vmaf_score"].(float64); !ok || !math.IsNaN(got) {
+		t.Errorf("row vmaf_score = %v, want NaN (rendered as null in JSONL)", results[0].Row["vmaf_score"])
+	}
+}
+
+// TestRunPlanRecordsReferenceDecodeFailureForEveryCell pins the run-level
+// failure path: a container reference that cannot be decoded fails every
+// selected cell before any of their encoded outputs are scored.
+func TestRunPlanRecordsReferenceDecodeFailureForEveryCell(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	plan := planWithCells(
+		cell("libx264", 23, true),
+		cell("libx265", 28, true),
+	)
+	encode, _ := scriptedRunner(t, 0, 0, 90.0)
+
+	scoreCalls := 0
+	score := func(_ context.Context, _ []string) (CommandResult, error) {
+		scoreCalls++
+		return CommandResult{ExitCode: 0}, nil
+	}
+	decodeCalls := 0
+	decode := func(_ context.Context, _ []string) (CommandResult, error) {
+		decodeCalls++
+		return CommandResult{ExitCode: 2, Stderr: "reference decode failed"}, nil
+	}
+
+	params := DefaultParams(dir)
+	params.ExecuteAll = true
+	params.EncodeRunner, params.ScoreRunner, params.DecodeRunner, params.Log =
+		encode, score, decode, quietLogger()
+
+	results, err := RunPlan(context.Background(), plan, "src.mkv", params)
+	if err != nil {
+		t.Fatalf("RunPlan: %v", err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("executed %d cells, want 2", len(results))
+	}
+	if decodeCalls != 1 {
+		t.Errorf("reference decode calls = %d, want 1", decodeCalls)
+	}
+	if scoreCalls != 0 {
+		t.Errorf("score calls = %d, want 0 after a reference decode failure", scoreCalls)
+	}
+	for i, result := range results {
+		if result.Score == nil {
+			t.Errorf("cell %d: score failure was not recorded", i)
+			continue
+		}
+		if result.Score.ExitStatus == 0 {
+			t.Errorf("cell %d: score exit status = 0, want non-zero", i)
+		}
+		if !strings.Contains(result.Score.StderrTail, "reference decode failed") {
+			t.Errorf("cell %d: score stderr tail = %q, want the reference decode error",
+				i, result.Score.StderrTail)
+		}
+	}
+}
+
+// TestRunPlanScoresRealContainerPair runs the real ffmpeg and vmaf binaries.
+// Each plan carries a source_meta that differs from the decoded frames (the
+// smoke plan's synthetic 1920x1080; a probe's coded size for a rotated file), so
+// the score must equal one computed from the decoded files' own headers.
+func TestRunPlanScoresRealContainerPair(t *testing.T) {
+	ffmpegBin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not on PATH; skipping real-runner container decode test")
+	}
+	vmafBin, err := exec.LookPath("vmaf")
+	if err != nil {
+		t.Skip("vmaf not on PATH; skipping real-runner container decode test")
+	}
+	rawRef := filepath.Join("..", "..", "..", "testdata", "ref_576x324_48f.yuv")
+	if _, statErr := os.Stat(rawRef); statErr != nil {
+		t.Fatalf("test reference is missing: %v", statErr)
+	}
+
+	tests := []struct {
+		name   string
+		file   string
+		remux  []string // ffmpeg input options applied by a stream copy
+		filter string
+		meta   map[string]any // the plan's source_meta
+		want   [2]int         // decoded frame size
+	}{
+		{"synthetic plan geometry", "src.mkv", nil, "scale=480:270",
+			map[string]any{"width": 1920, "height": 1080}, [2]int{480, 270}},
+		{"rotated by its display matrix", "src.mp4", []string{"-display_rotation", "90"}, "null",
+			map[string]any{"width": 576, "height": 324}, [2]int{324, 576}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, err := os.MkdirTemp("", "vmafx-3711-")
+			if err != nil {
+				t.Fatalf("create test dir: %v", err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			src := filepath.Join(dir, tc.file)
+			coded := src
+			if tc.remux != nil {
+				coded = filepath.Join(dir, "coded.mp4")
+			}
+			mustFFmpeg(t, ffmpegBin, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "576x324",
+				"-r", "24", "-i", rawRef, "-frames:v", "8", "-vf", tc.filter,
+				"-c:v", "libx264", "-crf", "28", coded)
+			if tc.remux != nil {
+				mustFFmpeg(t, ffmpegBin, append(append([]string{}, tc.remux...),
+					"-i", coded, "-c", "copy", src)...)
+			}
+			plan := planWithCells(cell("libx264", 35, true))
+			plan.Metadata["source_meta"] = tc.meta
+			scoreRealPair(t, dir, plan, src, tc.want, ffmpegBin, vmafBin)
+		})
+	}
+}
+
+func mustFFmpeg(t *testing.T, ffmpegBin string, args ...string) {
+	t.Helper()
+	argv := append([]string{ffmpegBin, "-y", "-hide_banner", "-loglevel", "error"}, args...)
+	res, err := ExecRunner(context.Background(), argv)
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("ffmpeg %q: exit %d, err %v\n%s", args, res.ExitCode, err, res.Stderr)
+	}
+}
+
+// scoreRealPair runs one plan cell on src and compares its score with vmaf run
+// directly on Y4M decodes of src and of the encode RunPlan produced.
+func scoreRealPair(
+	t *testing.T, dir string, plan auto.Plan, src string, size [2]int, ffmpegBin, vmafBin string,
+) {
+	t.Helper()
+	params := DefaultParams(filepath.Join(dir, "runs"))
+	params.Framerate = 24
+	params.FFmpegBin, params.VMAFBin = ffmpegBin, vmafBin
+	// Use the repository model file rather than assuming the CI vmaf binary
+	// embeds the fork's default model. Keep it relative: libvmaf's model
+	// parameter is colon-delimited, so a Windows drive-letter path would be
+	// split at the colon.
+	params.VMAFModel = "path=" + filepath.Join(
+		"..", "..", "..", "model", "vmaf_v1.0.16", "vmaf_v1.0.16_3d0h.json")
+	params.Log = quietLogger()
+
+	results, err := RunPlan(context.Background(), plan, src, params)
+	if err != nil || len(results) != 1 || results[0].Score == nil {
+		t.Fatalf("RunPlan = %+v, %v", results, err)
+	}
+	got := results[0].Score
+	if got.ExitStatus != 0 {
+		t.Fatalf("score exit status = %d, stderr = %s", got.ExitStatus, got.StderrTail)
+	}
+
+	refY4M, disY4M := filepath.Join(dir, "want-ref.y4m"), filepath.Join(dir, "want-dis.y4m")
+	mustFFmpeg(t, ffmpegBin, "-i", src, "-pix_fmt", "yuv420p", "-strict", "-1", refY4M)
+	mustFFmpeg(t, ffmpegBin, "-i", results[0].Encode.Request.Output,
+		"-pix_fmt", "yuv420p", "-strict", "-1", disY4M)
+	width, height, err := y4mdecode.Geometry(refY4M)
+	if err != nil || width != size[0] || height != size[1] {
+		t.Fatalf("decoded source = %dx%d, %v; want %dx%d", width, height, err, size[0], size[1])
+	}
+	want := directScore(t, vmafBin, refY4M, disY4M, params.VMAFModel)
+	if math.Abs(got.VMAFScore-want) > 1e-6 {
+		t.Errorf("score = %v, want %v (vmaf on the decoded files)", got.VMAFScore, want)
+	}
+}
+
+// directScore invokes the vmaf CLI on two Y4M files without the executor's
+// argv builder, as the independent reference value.
+func directScore(t *testing.T, vmafBin, ref, dis, model string) float64 {
+	t.Helper()
+	out := filepath.Join(filepath.Dir(ref), "want.json")
+	res, err := ExecRunner(context.Background(), []string{vmafBin,
+		"--reference", ref, "--distorted", dis, "--model", model, "--json", "--output", out})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("direct vmaf: exit %d, err %v\n%s", res.ExitCode, err, res.Stderr)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("direct vmaf output: %v", err)
+	}
+	var report struct {
+		Pooled map[string]struct {
+			Mean float64 `json:"mean"`
+		} `json:"pooled_metrics"`
+	}
+	if err := json.Unmarshal(raw, &report); err != nil || report.Pooled["vmaf"].Mean <= 0 {
+		t.Fatalf("direct vmaf report: %v\n%s", err, raw)
+	}
+	return report.Pooled["vmaf"].Mean
 }
 
 // TestProbeEncoderVersion covers the configure-summary fallback that recovers

@@ -7,7 +7,7 @@
   `adm_csf.hip` and `adm_cm.hip`. The CUDA twin stays `adm_decouple_inline.cuh`.
 - `excepted_mirrors()` in `scripts/ci/tidy-ratchet.py`: a vendored Pelorus file leaves the
   measurement only while `.config/lint-exceptions.d/clang-tidy-coverage.toml` of the measured
-  checkout (`--repo-root`) names it. Today that is `core/test/test_pelorus_interop.c` alone.
+  checkout (`--repo-root`) names it. No entry names one since the Pelorus `v0.4.2` re-pin.
   `scripts/ci/pelorus-mirror-paths.txt` still exempts the whole mirror from the formatters and
   the changed-file tidy job.
 - `adm_asr()` and the unsigned shift counts in `adm_decouple_inline.h`: the header holds the one

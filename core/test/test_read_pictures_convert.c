@@ -31,6 +31,7 @@
 #include "libvmaf/model.h"
 #include "libvmaf/picture.h"
 #include "compat/path_utf8.h"
+#include "vmafx/engine.h"
 
 /* NOLINTBEGIN(modernize-use-nullptr): C translation unit. The fork builds C as
  * C23, where clang-tidy also proposes the `nullptr` keyword, but MSVC's
@@ -664,8 +665,27 @@ static char *test_target_display_scales_source(void)
     return NULL;
 }
 
-/* score one frame whose distorted picture is dist_w x dist_h */
-static int run_dist_size(const char *target_block, unsigned dist_w, unsigned dist_h)
+/* submit one frame pair: W x H reference, dist_w x dist_h distorted */
+static int submit_dist_size(VmafContext *vmaf, unsigned dist_w, unsigned dist_h)
+{
+    VmafPicture ref;
+    VmafPicture dist;
+    int err = vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, BPC, W, H);
+    if (err)
+        return err;
+    err = vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, BPC, dist_w, dist_h);
+    if (err)
+        return vmaf_picture_unref(&ref) ? -EIO : err;
+    fill_picture(&ref, 0, 0);
+    fill_picture(&dist, 0, 20);
+    /* the context owns both pictures whatever the result (ADR-1431) */
+    return vmaf_read_pictures(vmaf, &ref, &dist, 0);
+}
+
+/* score one frame whose distorted picture is dist_w x dist_h; `info`, when
+ * given, receives the run's provenance view */
+static int run_dist_size(const char *target_block, unsigned dist_w, unsigned dist_h,
+                         VmafEngineRunInfo *info)
 {
     VmafContext *vmaf;
     VmafConfiguration cfg = {.log_level = VMAF_LOG_LEVEL_NONE};
@@ -677,28 +697,25 @@ static int run_dist_size(const char *target_block, unsigned dist_w, unsigned dis
     err = err ? err : vmaf_use_features_from_model(vmaf, model);
     /* Fork adaptation (ADR-1822): the colorimetry goes to the context */
     err = err ? err : vmaf_set_input_colorimetry(vmaf, &pq_ictcp_color, &pq_ictcp_color);
-
-    VmafPicture ref;
-    VmafPicture dist;
-    bool have_pics = false;
-    err = err ? err : vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, BPC, W, H);
-    const bool have_ref = !err;
-    if (have_ref) {
-        err = vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, BPC, dist_w, dist_h);
-        if (err)
-            err = vmaf_picture_unref(&ref) ? -EIO : err;
-        have_pics = !err;
-    }
-    if (have_pics) {
-        fill_picture(&ref, 0, 0);
-        fill_picture(&dist, 0, 20);
-        /* the context owns both pictures whatever the result (ADR-1431) */
-        err = vmaf_read_pictures(vmaf, &ref, &dist, 0);
-    }
+    err = err ? err : submit_dist_size(vmaf, dist_w, dist_h);
+    if (info)
+        err = err ? err : vmaf_engine_run_info(vmaf, info);
     if (model)
         vmaf_model_destroy(model);
     const int close_err = vmaf_close(vmaf);
     return err ? err : close_err;
+}
+
+/* the provenance record names the submitted frames, not the scaled ones */
+static char *test_run_info_names_the_submitted_frames(void)
+{
+    VmafEngineRunInfo info = {0};
+    mu_assert("scaled run failed", !run_dist_size(target_1080, W, H, &info));
+    mu_assert("run info should hold the submitted size", info.w == W && info.h == H);
+    mu_assert("run info should hold the submitted format",
+              info.bpc == BPC && info.pix_fmt == VMAF_PIX_FMT_YUV420P);
+
+    return NULL;
 }
 
 static char *test_target_display_scales_different_sized_inputs(void)
@@ -706,12 +723,12 @@ static char *test_target_display_scales_different_sized_inputs(void)
     /* the reference is 256x144; both are scaled to 1920x1080 */
     mu_assert("a half-size distorted picture of the same aspect ratio should "
               "be scaled to the size the reference scales to",
-              !run_dist_size(target_1080, W / 2, H / 2));
+              !run_dist_size(target_1080, W / 2, H / 2, NULL));
     mu_assert("a distorted picture with a different aspect ratio should be "
               "rejected",
-              run_dist_size(target_1080, W / 2, H) == -EINVAL);
+              run_dist_size(target_1080, W / 2, H, NULL) == -EINVAL);
     mu_assert("different sizes without a display resolution should be rejected",
-              run_dist_size(target_color_only, W / 2, H / 2) == -EINVAL);
+              run_dist_size(target_color_only, W / 2, H / 2, NULL) == -EINVAL);
 
     return NULL;
 }
@@ -785,6 +802,7 @@ static char *run_display_tests(void)
 #ifdef HAVE_ZIMG
     mu_run_test(test_target_display_scales_source);
     mu_run_test(test_target_display_scales_different_sized_inputs);
+    mu_run_test(test_run_info_names_the_submitted_frames);
     mu_run_test(test_models_with_different_displays_cannot_share_a_run);
 #endif
     return NULL;

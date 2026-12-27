@@ -34,14 +34,7 @@ missing:
 
 1. Open an **x64 Native Tools Command Prompt for VS 2022**, so that `cl.exe`
    and the Windows SDK are on `PATH`.
-2. Enable C11 atomics, which MSVC refuses without this flag:
-
-    ```bat
-    set CFLAGS=/experimental:c11atomics
-    set CXXFLAGS=/experimental:c11atomics
-    ```
-
-3. From the repository root, configure and build:
+2. From the repository root, configure and build:
 
     ```bat
     meson setup build core --buildtype=release -Dc_std=none

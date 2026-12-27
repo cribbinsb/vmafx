@@ -1,5 +1,5 @@
 # VMAFx hash lock; regenerate with: make python-locks-write
-# vmafx-uv-version: 0.13.6
+# vmafx-uv-version: 0.14.0
 # vmafx-input-sha256: a8684b97c3b2a23471d88ee88cb721527427893fbedbe3792d3d76290fa57045
 # vmafx-inputs: requirements/locks/tox.in
 cachetools==8.0.5 \

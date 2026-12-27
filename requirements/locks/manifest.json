@@ -1,5 +1,5 @@
 {
-  "uv_version": "0.13.6",
+  "uv_version": "0.14.0",
   "locks": [
     {
       "output": "requirements/locks/build.txt",

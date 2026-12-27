@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_plan_ci_impact_action.py
+  - scripts/ci/tests/test_ci_impact.py
   - .github/workflows/tests-and-quality-gates.yml
   - .github/workflows/lint-and-format.yml
   - scripts/ci/test_self_hosted_runner_workflow_contract.py

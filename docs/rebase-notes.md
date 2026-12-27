@@ -8,6 +8,73 @@ search:
 # Rebase notes
 
 <!-- rebase-notes:fragments:begin (rendered from docs/rebase-notes.d/; do not edit) -->
+## Required aggregator takes one pass on pull requests (2026-12-24)
+
+- `required-aggregator.yml` ends without waiting on `pull_request`;
+  `aggregator-restart.yml` starts it again (ADR-3669). **On sync**: a workflow
+  that gains a `pull_request` trigger goes into the `workflow_run` list of
+  `aggregator-restart.yml` under its `name:`;
+  `scripts/ci/tests/test_aggregator_restart.py` compares the two.
+- The step names `Judged, starts again only after another workflow`,
+  `Wait for sibling workflows + verify required-check outcomes` and
+  `Block draft PRs from satisfying the required check` are read by
+  `scripts/ci/aggregator_restart.py`. Rename them in both files.
+
+## The to_xml formatter and the bootstrap correlation resampler carry golden-stability rules (2026-11-28)
+
+`test/issue-2889-reenable-golden-tests`, [issue #2889](https://github.com/vidiko/vmafx/issues/2889).
+`compat/python-vmaf/core/result.py` `to_xml()` emits attributes in the recorded order (score keys
+first, then `frameNum`/`method`) and formats score floats by default with Python 2's 12-digit
+`str(float)` semantics (`_format_score_attr()`, `full_precision=True` restores shortest-repr), so
+the golden XML in `python/test/result_test.py::test_to_xml` — re-enabled on this branch — is
+byte-stable on every supported interpreter; upstream's `to_xml()` still sets `frameNum`/`method`
+first and prints Python-3 repr, and upstream itself skips that test ("numerical value has changed").
+`compat/python-vmaf/routine.py` `_correlation_stat()` stays **unrounded** (a review finding: rounding
+the prediction column inside a public statistic collapses genuinely distinct predictions on 0..1
+scorers) and returns NaN when a resampled column has fewer than two distinct values, and
+`_bootstrap_correlations()` draws with an explicit legacy `np.random.RandomState(seed_resample)`
+handed to `df.sample(random_state=...)` — the same draw sequence the golden expectations were
+recorded with, without touching global RNG state. `test_compare_two_quality_runners_on_dataset`
+stays skipped: its golden nanmeans need the dataset's two flat assets tied, which only the
+recording build produced (live builds separate the pair by 1.1e-12 to 2.18e-4 with the ordering
+flipping — the skip reason names it; upstream's harness has none of these rules and Netflix
+comments its copy of the bootstrap test out). A rebase must keep the emission order, the
+12-digit-default + `full_precision` contract in `result.py`, and the unrounded/NaN/RandomState
+contract in `routine.py` (coverage: the re-enabled `test_to_xml` golden asserts and
+`test_to_xml_float32_scores_keep_str_precision` in `python/test/result_test.py`;
+`TestToXmlPrecision` in `compat/python-vmaf/tests/test_result.py` for `full_precision`;
+`compat/python-vmaf/tests/test_routine_correlation.py` for the NaN guard and the seeded draws; the
+skip reason and the measured family tables in
+[docs/research/2889-reenable-golden-tests.md](../research/2889-reenable-golden-tests.md)).
+
+## Tune executor container decode (2026-11-30)
+
+`pkg/tune/executor` decodes a container reference once per `RunPlan` and each encoded container in its score workdir before `RunScore`, to Y4M through `y4mdecode.Argv` and the injectable `DecodeRunner`. `BuildVMAFCommand` omits the geometry flags for a Y4M pair; a rebase must not restore them, because they make vmaf read the files as raw YUV. A rebase keeps the reference decode outside the per-cell score workdir and the decode-failure path before vmaf. No upstream Netflix file is touched.
+
+## Lint exceptions dated 2027-01-04 (2026-12-23)
+
+`fix/exceptions-end-20270104`. A rebase or upstream sync keeps:
+
+- `core/src/feature/hip/integer_adm/adm_decouple_inline.h` under that name. It was
+  `adm_decouple_inline.hip`; nothing compiles it alone, and clang-tidy reads it through
+  `adm_csf.hip` and `adm_cm.hip`. The CUDA twin stays `adm_decouple_inline.cuh`.
+- `excepted_mirrors()` in `scripts/ci/tidy-ratchet.py`: a vendored Pelorus file leaves the
+  measurement only while `.config/lint-exceptions.d/clang-tidy-coverage.toml` of the measured
+  checkout (`--repo-root`) names it. Today that is `core/test/test_pelorus_interop.c` alone.
+  `scripts/ci/pelorus-mirror-paths.txt` still exempts the whole mirror from the formatters and
+  the changed-file tidy job.
+- `adm_asr()` and the unsigned shift counts in `adm_decouple_inline.h`: the header holds the one
+  definition, and `adm_cm.hip` uses it from there.
+- the sources `scripts/ci/gen-mex-compile-commands.py` adds to the CPU database, and the
+  packages for them in `.github/apt/tidy-ratchet.txt` and `.github/apt/clang-tidy-full.txt`.
+- `-Dwerror=true` with its two `-Wno-error=` classes on the Netflix parity-pin build of
+  `.github/workflows/ffmpeg-integration.yml`. Drop a class once the pinned commit no longer
+  raises it.
+- the C sources outside `core/` in the `c_core` patterns of `.github/ci-impact.json`: the
+  ratchet measures them, so a change to one of them alone has to start it.
+- `BPF_OBJECT_SHA256` in `build-config.env`: the lint fixes move lines in the eBPF source,
+  and the object's digest moves with them.
+
 ## FFmpeg n9.1 and shared fix series v0.8.0-rc.2 (2026-12-17)
 
 - Keep the five pins in `build-config.env` together. FFmpeg `n9.1` names

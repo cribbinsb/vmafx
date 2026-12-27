@@ -148,6 +148,7 @@ def master_push(sha: str) -> dict[str, str]:
         "github.event_name": "push",
         "github.workflow": "W",
         "github.run_id": f"run-{sha}",
+        "github.run_attempt": "1",
     }
 
 
@@ -166,6 +167,7 @@ def pr_push(sha: str, updated_at: str = STAMP_T1) -> dict[str, str]:
         "github.event.pull_request.updated_at": updated_at,
         "github.event.number": "7",
         "github.run_id": f"run-{sha}",
+        "github.run_attempt": "1",
     }
 
 

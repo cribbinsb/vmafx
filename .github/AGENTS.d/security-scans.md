@@ -6,6 +6,7 @@ paths:
   - requirements/locks/build.txt
   - scripts/ci/tests/test_semgrep_cleanup_process_control.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
+  - scripts/ci/tests/test_semgrep_float_identity.py
 invariant: .semgrep.yml owns Semgrep OSS; CodeQL builds in runner.temp; event in concurrency; every CodeQL language, every event.
 ---
 # Security scans workflow invariants (Semgrep, CodeQL, OSV)

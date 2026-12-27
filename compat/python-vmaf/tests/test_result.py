@@ -17,7 +17,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from vmaf.core.result import BasicResult, RawResult, Result
+from vmaf.core.result import BasicResult, RawResult, Result, _format_score_attr
 
 # ---------------------------------------------------------------------------
 # Minimal helpers
@@ -629,3 +629,23 @@ class TestResultStringHelpers:
         r = _make_result()
         s = r._get_scores_str(unit_name="Chunk")
         assert "Chunk" in s
+
+
+class TestToXmlPrecision:
+    """XML scores carry 12 significant digits unless full_precision=True."""
+
+    _LONG = 0.9358023333333333
+
+    def test_format_score_attr_long_float(self) -> None:
+        assert _format_score_attr(self._LONG) == "0.935802333333"
+        assert _format_score_attr(self._LONG, full_precision=True) == "0.9358023333333333"
+
+    @pytest.mark.parametrize(
+        ("full_precision", "expected"),
+        [(False, "0.935802333333"), (True, "0.9358023333333333")],
+    )
+    def test_to_xml_frame_and_aggregate(self, full_precision: bool, expected: str) -> None:
+        result = _make_result(scores=[self._LONG], feature_scores=[self._LONG])
+        xml = result.to_xml(full_precision=full_precision)
+        # one attribute on the frame, one on the aggregate
+        assert xml.count(f'FAKE_score="{expected}"') == 2

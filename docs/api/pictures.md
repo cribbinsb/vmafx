@@ -394,7 +394,8 @@ int err = vmaf_set_input_colorimetry(vmaf, &pq, &pq);   /* ref, dist; NULL = uns
 | target with `assumed_color_if_untagged` and both inputs unspecified | both are treated as the assumed colour, with one warning in the log |
 | target and an input unspecified or partly specified | `-EINVAL`, the log names the missing attributes |
 | models of one run with different targets (or some with, some without) | `vmaf_use_features_from_model()` returns `-EINVAL` |
-| target but no zimg in the build, a picture in device memory, or the SYCL zero-copy entry point `vmaf_read_pictures_sycl()` | `-ENOTSUP` |
+| target but no zimg in the build, a device picture that needs a conversion, or the legacy SYCL zero-copy entry point `vmaf_read_pictures_sycl()` | `-ENOTSUP` |
+| target and a device frame already at the target, submitted through `vmafx_submit()` | scored in place, with no host copy |
 | `vmaf_set_input_colorimetry()` after a picture was converted | `-EBUSY` |
 
 `vmaf_set_input_colorimetry()` must be called before the first picture that is
@@ -416,4 +417,7 @@ checks both lines and their level.
 On the VMAFx API a frame carries its own colour in `VmafxFrameDesc.color`, and
 `vmafx_context_set_default_color()`, which `vmaf_set_input_colorimetry()` calls,
 gives the colour of the frames that carry none; see
-[Frame colour](vmafx/index.md#frame-colour).
+[Frame colour](vmafx/index.md#frame-colour). A device frame already at the
+target is scored in place by `vmafx_submit()`, while one that needs a conversion
+is refused; see
+[device frames and conversion](vmafx/device-frames.md#device-frames-and-a-models-conversion-target).

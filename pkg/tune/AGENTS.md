@@ -117,6 +117,17 @@ steps.
     index 0, preset `medium`; JSONL records both `null` (Python behaviour).
     Emitting keys changes row shape, requires note in `docs/`.
 
+14. **Container inputs decoded before scoring** (`executor/executor.go`
+    `decodeReferenceForScore`, `scorePlanCell`). `Params.SourceIsContainer`
+    decides whether the reference is decoded; a raw reference is passed
+    through unchanged even when its suffix looks like a container. Each
+    encoded cell is decoded unconditionally because `cellToEncodeRequest`
+    always writes a `.mkv` container. Decode to Y4M (`y4mdecode.Argv`) through
+    `Params.DecodeRunner`; never hand a container path to `RunScore`. A Y4M
+    pair gets no geometry flags (`BuildVMAFCommand`): plan `source_meta` is not
+    decoded size. `checkDecodedGeometry` fails size mismatch before vmaf.
+    `scorecli.DecodeCommand` (raw) serves only raw-source library callers.
+
 ## Regenerating the parity fixtures
 
 Fixtures `testdata/python_*.json` and ADR-1137 moved fixtures

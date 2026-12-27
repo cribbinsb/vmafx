@@ -30,6 +30,12 @@
   [`tools/vmaf-tune/pyproject.toml`](tools/vmaf-tune/pyproject.toml).
 
 
+- Subprocess call sites now share `internal/executil.SubprocessWaitDelay`
+  (two seconds) and `ShortSubprocessWaitDelay` (one second) instead of
+  repeating inline `2 * time.Second` and `time.Second` values
+  ([`waitdelay.go`](internal/executil/waitdelay.go)).
+
+
 - Share the Go cgo environment through `GO_CGO_ENV` in the [Makefile](Makefile); `go-build`,
   `go-test` and `go-ort-runner` no longer repeat the `CGO_LDFLAGS` and
   `LD_LIBRARY_PATH` assignments (#3083).
@@ -40,6 +46,18 @@
   the Linux kernel, so it carries the kernel's licence as a second choice. The
   rest of the node stays EUPL-1.2
   ([ADR-3662](docs/adr/3662-bpf-source-dual-licence.md)).
+
+
+- The Helm chart defaults for operator, server, controller, and node
+  ([`values.yaml`](deploy/helm/vmafx/values.yaml)) now use repositories under
+  `ghcr.io/vidiko/`. Images published before the move keep their original
+  names. To keep using a pre-move image, set both the component's
+  `<component>.image.repository` and `<component>.image.tag` in your Helm
+  values; for the server, set `image.repository` and `image.tag`. An empty tag
+  follows the chart's `appVersion`, so without your previous tag an upgrade
+  asks the old repository for a newer image. The getting-started,
+  operator and gRPC server guides now run the published `v0.1.0` images from
+  `ghcr.io/vidiko/`.
 
 
 - FFmpeg builds now use `n9.1` with shared fix series `v0.8.0-rc.2`.
@@ -57,6 +75,19 @@
   ([docs site design](docs/development/docs-site-design.md)).
 
 
+- End all but one of the clang-tidy and warnings exceptions that were dated
+  4 January 2027 by fixing what they covered. The
+  [tidy ratchet](scripts/ci/tidy-ratchet.py) now measures the vendored Pelorus
+  library files, the node's eBPF program, the MinGW `getopt` shim and the Go
+  test's C client, and the pinned Netflix reference build in the FFmpeg
+  integration workflow compiles with warnings as errors, except for the gcc
+  classes `maybe-uninitialized` and `discarded-qualifiers`, which stay warnings.
+  The vendored Pelorus test keeps its exception: the Praetor entry expires on
+  4 January 2027 and the source entry on 31 March 2027. The fixed file has to
+  arrive with a Pelorus release before the first date, because the audit fails
+  from then on.
+
+
 - **The release tag now exists as soon as the release PR merges.**
   Publishing the draft release still starts the package builds, but no longer
   creates the tag. A release that turns out wrong before publication is replaced
@@ -66,7 +97,24 @@
 
 ### Fixed
 
+- **The stale scaffold/stub comments now describe the shipped code (verified from the #1272 sweep re-check, issue #2468).** [`grpc_server.go`](cmd/vmafx-server/grpc_server.go) no longer calls its ScoreStream surface a Phase-1 stub (the Phase 2 streaming implementation is in the file); `dispatch_strategy.c/.h` describe the live registry-aware selector ADR-1571 wires into every CUDA extractor's init instead of a "stub"; the HIP `kernel_template.h` posture paragraphs describe the landed T7-10b runtime PR (real HIP calls, `uintptr_t` handle ABI converted through `vmaf_hip_stream_of`/`vmaf_hip_event_of`; ADR-0212, with ADR-0241 for the stubs it replaced) instead of pending -ENOSYS bodies; `hip/common.h` lists the actual runtime files (including `kernel_template.c`; no `dispatch_strategy.c` in HIP) and drops "scaffolded"; the HIP feature headers drop the "follow-up" framing for their promoted kernels; `mcp.c`'s history paragraph is past tense with the compute_vmaf binding location; `bootstrap_names.h` cites the contract test that keeps both consumers on the header; `metal/common.h` drops the scaffold wording and names the Objective-C++ runtime files and ARC (ADR-0420). `core/src/hip/meson.build` says that the HIP runtime is required and what `enable_hipcc` gates. The changelog and tracker rows also name `core/src/hip/kernel_template.c`, `core/src/hip/AGENTS.md` and `core/src/hip/AGENTS.d/_index.md`; the two AGENTS pages drop the HIP `dispatch_strategy` entry and are Markdown records, not source changes. The HIP comments, the `enable_hipcc` option text and the HIP overview page no longer say that every extractor fails at `init()` without the device kernels: eight of them (`ciede_hip`, `float_adm_hip`, `float_motion_hip`, `float_vif_hip`, `motion_hip`, `motion_v2_hip`, `psnr_hip`, `psnr_hvs_hip`) fail at `submit()`. `motion_hip` and `float_motion_hip` with `motion_force_zero=true` run no kernel and write zero scores. No code changed: every changed line in the C, Go and Meson files is a comment line, except the description string of `enable_hipcc`; the changelog and `docs/state.md` rows are documentation records, not source changes.
+
+
+- **[`test_to_xml`](python/test/result_test.py) is re-enabled with its golden value unchanged.** `Result.to_xml()` now emits attributes in the recorded order (score keys first, then `frameNum`/`method` — the order xml.dom.minidom produced before Python 3.8, when the golden string was written) and renders score floats by default with Python 2's 12-digit `str(float)` semantics, so the golden XML is byte-stable on every supported interpreter instead of depending on minidom's version-bound attribute handling and repr formatting. Note for callers: XML attribute values are now rounded to 12 significant digits by default (`to_dict()`/`to_json()` keep full precision, and `to_xml(full_precision=True)` restores it, mirroring the CLI's `--precision=max`). The bootstrap comparison (`_bootstrap_correlations`) draws its resamples with an explicit legacy `RandomState(seed_resample)` — the same sequence the golden was recorded with, without mutating global RNG state — and `_correlation_stat` returns NaN for resampled columns without two distinct values, where the old pandas stack returned NaN silently and today's scipy-backed spearman warns (which `filterwarnings = error` in `python/tox.ini` would escalate). `test_compare_two_quality_runners_on_dataset` stays skipped: its golden expectations are only reachable when the dataset's two flat assets are tied in the correlation input, which only the recording build produced (live builds separate the pair by 1.1e-12 to 2.18e-4 with the ordering flipping between builds); the library does not quantize predictions to reproduce one build's ties — rounding inside the public statistic changes PLCC/SROCC for 0..1 scorers — so the skip reason now names the measured separation.
+
+
 - **Windows CUDA OOM test:** the delayed-memory skip path now tolerates only the driver-induced `-ENOMEM` from `vmaf_close()`, logs it, and still exits 77 instead of failing on the pinned-host free that the driver refuses while it holds freed memory; other cleanup failures still fail the test ([test evidence](https://github.com/vidiko/vmafx/pull/3749/files), [VMAFx/vmafx#3277](https://github.com/vidiko/vmafx/issues/3277)) ([`test_cuda_oom_pictures_released.c`](core/test/test_cuda_oom_pictures_released.c)).
+
+
+- **The assertion-density gate scans every non-mirror C source the fork's pathspecs list, whatever name its copyright header carries.**
+  The gate selected scan candidates by a Lusoris copyright line in the first 20 lines, so a C file an outside
+  contributor writes (their own copyright line per ADR-3401) silently dropped out of the check (issue #3347). The
+  header grep is gone; the 82 inherited and third-party sources (upstream Netflix and its NVIDIA co-authored CUDA
+  files, Xiph, Daala, the IQA library, cJSON, libsvm, dav1d) are exempted by exact path through
+  `scripts/ci/assertion-density-exempt-paths.txt`, loaded with the shared `load_manifest()` loader (new
+  `pelorus_mirror.py load-manifest` command) that refuses unsorted or duplicate lists, and the gate fails when a
+  listed path no longer exists so the manifest cannot go stale. Evidence:
+  [`test-assertion-density.sh`](scripts/ci/tests/test-assertion-density.sh).
 
 
 - **Docs:** the [Python library page](docs/usage/python.md) now activates the virtualenv with the
@@ -86,7 +134,25 @@
   text.
 
 
+- **vmafx-tune:** `auto --execute` now decodes a container reference once and
+  each `.mkv` encode to Y4M before scoring, instead of passing both to the vmaf
+  CLI, which reads only Y4M and raw YUV. The frame size comes from the decoded
+  files, not from the plan, and a size mismatch between the two fails the score. Every cell used to fail its score step with exit 2; the executor
+  [records a score failure](pkg/tune/executor/executor_test.go) if either
+  decode fails (issue 3711). `--execute`
+  refuses a raw `--src` with exit 2, because no flag gives its size.
+
+
 - **Docs:** every `AGENTS.md` load path, from the repository root down to any directory, now stays within the 30,720-byte working target under the 32,768-byte chain cap, and [`agents_index.py`](scripts/docs/agents_index.py) `--check` fails when an edit pushes a path past the cap, while `--write` then changes no file ([`test_agents_index.py`](scripts/docs/tests/test_agents_index.py)). Oversized `core/`, `scripts/` and `cmd/` guides are split into `AGENTS.d/` topic pages and area sub-indexes (issue 3191).
+
+
+- **CI** — the Required Checks Aggregator no longer holds a runner on a pull
+  request while the other checks are queued or running. It ends at once and
+  starts again when they have completed
+  ([restart script](scripts/ci/aggregator_restart.py)).
+
+
+- **Keep a device pool frame's colour.** `vmafx_frame_pool_create()` now copies `VmafxFrameDesc.color` onto every CUDA/SYCL pool frame, not only CPU ones. A device frame that already matches a model's `conversion_target` is therefore scored in place without a host copy; a pool frame that would need a conversion is still refused with `VMAFX_E_NOTSUP`. Adds [`test_vmafx_frame_input_cuda`](core/test/test_vmafx_frame_input_cuda.c).
 
 
 - The Homebrew formula declares `zimg`, without which it did not build, and installs next to Homebrew's `ffmpeg` and `libvmaf`: it links `vmafx`, `vmaf-perShot` and `vmaf_roi` and no longer `vmaf`, the library or the headers. Its build always embeds the VMAF models, and its test scores a clip with the default model ([`prove-homebrew-formula.sh`](scripts/release/prove-homebrew-formula.sh)).
@@ -98,6 +164,9 @@
   ([ADR-3642](docs/adr/3642-old-org-exception-renewal.md); checker
   [`check-old-org-refs.py`](scripts/ci/check-old-org-refs.py), tests
   [`test_check_old_org_refs.py`](scripts/ci/tests/test_check_old_org_refs.py)).
+
+
+- The provenance record names the width, height, bit depth and pixel format of the frames the caller submitted, also when a model's conversion target converts or scales them ([`core/src/libvmaf.c`](core/src/libvmaf.c), [`core/test/test_read_pictures_convert.c`](core/test/test_read_pictures_convert.c)). A first pair that is rejected no longer fixes the format of the context ([`core/test/test_validate_pic_params_bpc.c`](core/test/test_validate_pic_params_bpc.c)).
 
 
 - **CI** The automatic Python lock refresh moves only the pins an updated input requires. It used to
@@ -133,6 +202,19 @@
   red on master. A second line, another bot, a coding tool or another author stays refused
   ([ADR-3665](docs/adr/3665-landed-renovate-self-coauthor.md),
   [tests](scripts/ci/tests/test_check_dco_landed.py)).
+
+
+- **The tiny-AI parity gate pins strict fp32 on the CUDA EP and names the `transnet_v2` provider gap** (#2947).
+  `scripts/ci/tiny_ai_cross_device_parity_gate.py` creates every `CUDAExecutionProvider` session with the
+  provider option `use_tf32=0`: onnxruntime-gpu 1.31.1 leaves TF32 enabled by default, which pushed 13/24 fp32
+  tiny models past the documented 1e-4 bound (worst 3.9e-02; with the pin, worst 3.8e-05), and the
+  session-config entry `ep.cuda.use_tf32` is silently ignored by that release. `transnet_v2` runs as an
+  execute probe — the CUDA leg binds but its `ScatterND` node fails at Run time on 1.31.1
+  (`element_type 6 not implemented for ScatterND operator`, ONNX element type 6 being int32) — and that one named failure is
+  recorded as an expected provider gap instead of failing the gate, while any other `transnet_v2`
+  failure still fails. A provider failure during `run()` fails the gate too: ONNX Runtime's retry on the
+  CPU provider, which compared the CPU with itself and passed, is off. The JSON and Markdown summaries name the TF32 mode and the per-model provider gaps
+  ([gate tests](ai/tests/test_tiny_ai_cross_device_parity_gate.py)).
 
 
 - The Netflix#1494 watcher now fills in the merge date and shows code names without stray backslashes in the tracking issue it opens; its issue text was passed through a quoted here-document ([`upstream-netflix-955-watcher.yml`](.github/workflows/upstream-netflix-955-watcher.yml)).

@@ -35,13 +35,9 @@
 #    markers). Any diff touching other files keeps the gates armed.
 #
 # Usage (workflow):
-#   env:
-#     HEAD_REF:        ${{ github.event.pull_request.head.ref }}
-#     PR_AUTHOR:       ${{ github.event.pull_request.user.login }}
-#     PR_AUTHOR_TYPE:  ${{ github.event.pull_request.user.type }}
-#     BASE_SHA:        ${{ github.event.pull_request.base.sha }}
-#     HEAD_SHA:        ${{ github.event.pull_request.head.sha }}
-#   run: bash scripts/ci/release-pr-exempt.sh
+#   - name: Detect a machine-generated release PR
+#     id: release_pr
+#     uses: ./.github/actions/release-pr-exempt
 #
 # Usage (local dry run):
 #   HEAD_REF=release-please--branches--master--components--vmafx \

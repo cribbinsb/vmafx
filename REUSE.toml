@@ -285,6 +285,31 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Bernando Cribbenza"
 SPDX-License-Identifier = "EUPL-1.2"
 
+# The CLI golden transcripts (ADR-3543) are diff targets: no inline SPDX
+# header may precede the pinned bytes, so their terms are annotated here
+# (ADR-3401: outside contributors name themselves as holders). This table
+# must stay after the core/** table: REUSE applies the last matching one.
+# Each transcript is the text of its tool, so it keeps the notice and the terms
+# of the source file that prints it: cli_parse.cpp, vmaf_vpl.c, vmaf_roi.c and
+# vmaf_per_shot.c.
+[[annotations]]
+path = [
+    "core/tools/test/golden/vmaf_help.txt",
+    "core/tools/test/golden/vmaf_vpl_help.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["2016-2026 Netflix, Inc.", "2026 luoye-cpu"]
+SPDX-License-Identifier = "BSD-2-Clause-Patent"
+
+[[annotations]]
+path = [
+    "core/tools/test/golden/vmaf_per_shot_help.txt",
+    "core/tools/test/golden/vmaf_roi_help.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 Lusoris", "2026 luoye-cpu"]
+SPDX-License-Identifier = "EUPL-1.2"
+
 [[annotations]]
 path = ["core/src/mcp/3rdparty/cJSON/**"]
 precedence = "closest"

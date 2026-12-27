@@ -23,11 +23,11 @@
  *   when it saw it complete.
  *
  * Holds: every window equals an offline session on the same frames bit for
- * bit; a window whose frames are final per frame completes within two frame
- * periods of its last frame's submit (a wall-clock check: held unless
- * VMAFX_TEST_TIMING is 0; the `timing` suite holds it and runs alone, the
- * `fast` suite sets 0, and test_vmafx_live_pacing.c checks the pacing and
- * budget arithmetic of vmafx_live_pacing.h exactly); the textures the
+ * bit; a paced producer's window whose frames are final per frame completes
+ * within two frame periods of its last frame's submit (a wall-clock check:
+ * held unless VMAFX_TEST_TIMING is 0; the `timing` suite holds it and runs
+ * alone, the `fast` suite sets 0, and test_vmafx_live_pacing.c checks the
+ * pacing and budget arithmetic of vmafx_live_pacing.h exactly); the textures the
  * library holds never exceed vmafx_context_max_in_flight(), also when the
  * producer is not paced (backpressure); no frame is copied through the
  * host. Run with 0 and 2 worker threads. Windows over motion2 / motion3
@@ -537,10 +537,45 @@ static uint64_t latency_of(const Live *live, const LiveWindow *lw)
     return vl_latency(live->submitted_ns[lw->last], lw->done_ns);
 }
 
+/* Whether the wall-clock budget gates a producer: only a paced one, and
+ * only when the clock is held, as in the `timing` suite (#3839). */
+static bool budget_applies(bool clock_held, bool paced)
+{
+    return clock_held && paced;
+}
+
+/* Whether the latency is within the budget; prints both when it is not. */
+static bool within_budget_or_print(uint64_t latency)
+{
+    if (vl_within_budget(latency)) {
+        return true;
+    }
+    (void)fprintf(stderr,
+                  "  latency %.2f ms over the budget of %.2f ms, two frame periods from the "
+                  "submit of the window's last frame\n",
+                  (double)latency / 1e6, (double)VL_BUDGET_NS / 1e6);
+    return false;
+}
+
+/* The whole latency gate of check_windows(): true when the budget does not
+ * apply to the producer, else whether the latency is within it. */
+static bool latency_gate(bool clock_held, bool paced, uint64_t latency)
+{
+    return !budget_applies(clock_held, paced) || within_budget_or_print(latency);
+}
+
 static char *check_windows(const Live *live, VmafxContext *offline)
 {
     VlLedger ledger = {{0, 0}, 0, 0}; /* clock windows, windows submitted ahead */
-    const bool budget = timed();
+    /* The wall-clock budget measures the library only for a paced producer
+     * (#3839): an unpaced one fills the engine's queue up to the in-flight
+     * bound the test already asserts — the held textures never exceed
+     * vmafx_context_max_in_flight() — so the latency of its windows follows
+     * the CPU share the runner gives the workers. The paced cases held the
+     * budget at 22.76 and 23.95 ms of the 33.33 ms while the unpaced case
+     * failed on the same base. The unpaced case is the backpressure case:
+     * its latencies are recorded and printed below, not held to the clock. */
+    const bool clock_held = timed();
     for (unsigned w = 0; w < live->n_windows; w++) {
         const LiveWindow *const lw = &live->windows[w];
         mu_assert("every window completes", lw->done_ns != 0 && lw->result.status == VMAFX_OK);
@@ -550,7 +585,7 @@ static char *check_windows(const Live *live, VmafxContext *offline)
             const uint64_t latency = latency_of(live, lw);
             vl_record(&ledger, lw->ahead, latency);
             mu_assert("within two frame periods of the submit of its last frame",
-                      !budget || vl_within_budget(latency));
+                      latency_gate(clock_held, live->paced, latency));
         }
     }
     mu_assert("live windows were measured", ledger.measured >= 8u);
@@ -560,8 +595,10 @@ static char *check_windows(const Live *live, VmafxContext *offline)
                   "at most %u of %u\n",
                   live->n_threads, live->paced ? "paced" : "unpaced", live->n_windows,
                   ledger.measured, (double)ledger.worst[1] / 1e6, (double)ledger.worst[0] / 1e6,
-                  budget ? "held" : "not held: timing suite", live->worst_in_flight,
-                  live->max_in_flight);
+                  budget_applies(clock_held, live->paced) ? "held" :
+                  live->paced                             ? "not held: timing suite" :
+                                                            "not held: unpaced producer",
+                  live->worst_in_flight, live->max_in_flight);
     return NULL;
 }
 
@@ -1527,12 +1564,30 @@ static char *test_fence_wait_forever_and_long_timeouts(void)
     return NULL;
 }
 
+/* Regression for #3839: the gate check_windows() applies to every live
+ * window, with planted latencies. An unpaced producer passes over the
+ * budget even with the clock held; a paced one fails there, and only
+ * there. The planted failure prints its latency, so it is announced. */
+static char *test_budget_gates_paced_only(void)
+{
+    const uint64_t within = VL_BUDGET_NS / 2;
+    const uint64_t over = VL_BUDGET_NS * 2;
+    mu_assert("unpaced, clock held: over the budget passes", latency_gate(true, false, over));
+    mu_assert("unpaced, clock not held: over the budget passes", latency_gate(false, false, over));
+    mu_assert("paced, clock not held: over the budget passes", latency_gate(false, true, over));
+    mu_assert("paced, clock held: within the budget passes", latency_gate(true, true, within));
+    (void)fprintf(stderr, "  planted latency, the next line is expected:\n");
+    mu_assert("paced, clock held: over the budget fails", !latency_gate(true, true, over));
+    return NULL;
+}
+
 char *run_tests(void)
 {
     static const MuTest tests[] = {
         MU_TEST(test_live_without_workers),
         MU_TEST(test_live_with_workers),
         MU_TEST(test_unpaced_producer_is_held_back),
+        MU_TEST(test_budget_gates_paced_only),
         MU_TEST(test_release_races_delivery),
         MU_TEST(test_release_of_a_queued_window),
         MU_TEST(test_window_completes_while_the_feeder_stalls),

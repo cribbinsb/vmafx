@@ -235,3 +235,164 @@ jobs:
           touch test_scratch.txt
           git add test_scratch.txt
           lefthook run pre-commit --no-auto-install
+
+  # Issue #3645: the repository asks every turn to run `make verify-all`, but
+  # the forge had no run at the pull-request head for a reviewer or bot to read.
+  # This advisory job publishes that evidence. It is deliberately not added to
+  # Required Checks Aggregator: the required Standards job already runs the
+  # audit, context, HISS and duplicate checks, and this job's value is the
+  # artifact, not a second merge gate.
+  #
+  # Linux-only on purpose: `hiss-replay-platforms` owns the macOS/Windows HISS
+  # replay evidence, while this job's value is the full command log a reviewer
+  # can read, not a second platform-parity matrix.
+  verify-all:
+    needs: tier
+    if: github.event_name == 'pull_request' && (needs.tier.outputs.light == 'true' || needs.tier.outputs.full == 'true')
+    name: Verify All
+    runs-on: ubuntu-26.04
+    # Every step has a limit of its own and their sum stays below the limit of
+    # the job, so a slow step cannot use up the time of the receipt and upload.
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        timeout-minutes: 5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        timeout-minutes: 3
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Node
+        timeout-minutes: 2
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: "26.15.1"
+          cache: npm
+          cache-dependency-path: tools/markdownlint/package-lock.json
+
+      - name: Install the pinned governance engine
+        # Longer than the 300-second limit of the launcher, which names the cause.
+        timeout-minutes: 6
+        run: sh .config/lefthook/engine.sh --print-path
+
+      - name: Classify the diff (HISS-18)
+        id: filter
+        timeout-minutes: 1
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          sh .config/lefthook/engine.sh ci filter \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --env
+
+      - name: No governance gate owed — verify-all skipped
+        if: steps.filter.outputs.run_audit != 'true'
+        timeout-minutes: 1
+        run: |
+          message="make verify-all did not run: ci filter reports run_audit=false, which means only private session state changed; Standards, Docs, and the normal PR gates still report."
+          echo "::notice::$message"
+          {
+            echo "### make verify-all"
+            echo ""
+            echo "$message"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run make verify-all and keep its log
+        id: verify
+        if: steps.filter.outputs.run_audit == 'true'
+        shell: bash
+        timeout-minutes: 25
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -o pipefail
+          if [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]; then
+            echo "::error::checked-out commit $(git rev-parse HEAD) does not match the pull request head $HEAD_SHA"
+            exit 2
+          fi
+          out="$RUNNER_TEMP/verify-all"
+          mkdir -p "$out"
+          log="$out/verify-all.log"
+
+          set +e
+          make verify-all 2>&1 | tee "$log"
+          statuses=("${PIPESTATUS[@]}")
+          status=${statuses[0]}
+          tee_status=${statuses[1]}
+          if [ "$status" -eq 0 ] && [ "$tee_status" -ne 0 ]; then
+            status=$tee_status
+          fi
+          set -e
+          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
+          exit "$status"
+
+      # A step of its own: the runner ends the step above after 25 minutes, and
+      # a receipt written there would be lost while the partial log is uploaded.
+      - name: Write the verify-all receipt
+        if: always() && steps.verify.outcome != 'skipped'
+        shell: bash
+        timeout-minutes: 1
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          OUTCOME: ${{ steps.verify.outcome }}
+          EXIT_CODE: ${{ steps.verify.outputs.exit_code || 'none' }}
+        run: |
+          log="$RUNNER_TEMP/verify-all/verify-all.log"
+          receipt="$RUNNER_TEMP/verify-all/verify-all-receipt.txt"
+          if [ ! -f "$log" ]; then
+            echo "::error::make verify-all did not start, so there is no log to describe."
+            exit 1
+          fi
+
+          sha=$(sha256sum "$log" | awk '{print $1}')
+          lines=$(wc -l < "$log")
+          {
+            printf 'command=%s\n' "make verify-all"
+            printf 'head=%s\n' "$HEAD_SHA"
+            printf 'outcome=%s\n' "$OUTCOME"
+            printf 'exit_code=%s\n' "$EXIT_CODE"
+            printf 'log_sha256=%s\n' "$sha"
+            printf 'log_lines=%s\n' "$lines"
+          } > "$receipt"
+
+          {
+            echo "### make verify-all"
+            echo ""
+            echo "- head: \`$HEAD_SHA\`"
+            echo "- outcome: \`$OUTCOME\`, exit \`$EXIT_CODE\`"
+            echo "- log: \`verify-all.log\` (sha256 \`$sha\`, $lines lines)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$EXIT_CODE" = none ]; then
+            echo "::warning::make verify-all did not end by itself; the log is partial."
+          fi
+
+      - name: Upload verify-all log
+        timeout-minutes: 2
+        if: ${{ (always() && steps.verify.outcome != 'skipped') && env.GITEA_ACTIONS != 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: verify-all-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/verify-all/verify-all.log
+            ${{ runner.temp }}/verify-all/verify-all-receipt.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload verify-all log (Gitea)
+        timeout-minutes: 2
+        if: ${{ (always() && steps.verify.outcome != 'skipped') && env.GITEA_ACTIONS == 'true' }}
+        uses: actions/upload-artifact@c6a366c94c3e0affe28c06c8df20a878f24da3cf  # v3.2.2
+        with:
+          name: verify-all-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/verify-all/verify-all.log
+            ${{ runner.temp }}/verify-all/verify-all-receipt.txt
+          if-no-files-found: error
+          retention-days: 14

@@ -116,6 +116,12 @@ __attribute__((weak)) char __libc_single_threaded = 1;
  * MSVC's documented /std:clatest C23 feature set does not include `nullptr`
  * while the required Windows build compiles this TU with cl.exe. ADR-1138. */
 
+/* Luma size, depth and pixel format of one frame. */
+typedef struct VmafFrameFormat {
+    unsigned w, h, bpc;
+    enum VmafPixelFormat pix_fmt;
+} VmafFrameFormat;
+
 typedef struct VmafContext {
     VmafConfiguration cfg;
     VmafFeatureCollector *feature_collector;
@@ -313,12 +319,12 @@ typedef struct VmafContext {
 } VmafContext;
 
 /* RC4 WP5: count one accepted frame for the provenance record (see `run`). */
-static void run_note_frame(VmafContext *vmaf)
+static void run_note_frame(VmafContext *vmaf, VmafFrameFormat submitted)
 {
     if (atomic_load_explicit(&vmaf->run.frames, memory_order_relaxed) == 0u) {
-        const uint64_t size = ((uint64_t)vmaf->pic_params.w << 32) | vmaf->pic_params.h;
+        const uint64_t size = ((uint64_t)submitted.w << 32) | submitted.h;
         const uint32_t format =
-            ((uint32_t)vmaf->pic_params.bpc << 8) | ((uint32_t)vmaf->pic_params.pix_fmt & 0xffu);
+            ((uint32_t)submitted.bpc << 8) | ((uint32_t)submitted.pix_fmt & 0xffu);
         atomic_store_explicit(&vmaf->run.size, size, memory_order_relaxed);
         atomic_store_explicit(&vmaf->run.format, format, memory_order_relaxed);
         atomic_store_explicit(&vmaf->run.first_ns, vmafx_monotonic_ns(), memory_order_relaxed);
@@ -3166,13 +3172,15 @@ static int threaded_read_pictures_batch(VmafContext *vmaf, VmafPicture *ref, Vma
     return upload_err | vmaf_picture_unref(ref) | vmaf_picture_unref(dist);
 }
 
-/* Pictures reaching the extractors are the same size as each other and as
- * the first frame (Netflix/vmaf cf9a6ec51b): a model's display resolution
- * scales different-sized inputs before this check, so it only fails when no
- * scaling is set or the stream changes size. */
-static int validate_pic_size(const VmafContext *vmaf, const VmafPicture *ref,
-                             const VmafPicture *dist)
+/* The two pictures of a pair agree in size, format, depth and buffer type. A
+ * model's display resolution scales different-sized inputs before this check,
+ * so the size test only fails when no scaling is set (Netflix/vmaf
+ * cf9a6ec51b). */
+static int validate_pic_pair(const VmafPicture *ref, const VmafPicture *dist)
 {
+    const VmafPicturePrivate *ref_priv = ref->priv;
+    const VmafPicturePrivate *dist_priv = dist->priv;
+
     if ((ref->w[0] != dist->w[0]) || (ref->h[0] != dist->h[0])) {
         vmaf_log(VMAF_LOG_LEVEL_ERROR,
                  "when no scaling is set in the models, the reference "
@@ -3181,20 +3189,24 @@ static int validate_pic_size(const VmafContext *vmaf, const VmafPicture *ref,
                  ref->w[0], ref->h[0], dist->w[0], dist->h[0]);
         return -EINVAL;
     }
-    if ((ref->w[0] != vmaf->pic_params.w) || (ref->h[0] != vmaf->pic_params.h)) {
-        vmaf_log(VMAF_LOG_LEVEL_ERROR,
-                 "the picture size changed from %ux%u to %ux%u; every picture "
-                 "must be the size of the first\n",
-                 vmaf->pic_params.w, vmaf->pic_params.h, ref->w[0], ref->h[0]);
+    if ((ref->pix_fmt != dist->pix_fmt) || (ref->bpc != dist->bpc))
         return -EINVAL;
-    }
+    if (ref_priv->buf_type != dist_priv->buf_type)
+        return -EINVAL;
     return 0;
 }
 
+/* `pic_params` is what the extractors and the device pool are built for: the
+ * preallocated pool's format, else that of the first valid pair. Both are
+ * compared after the model's conversion, so a pool may describe the conversion
+ * target. A pair that disagrees with itself sets nothing. */
 static int validate_pic_params(VmafContext *vmaf, const VmafPicture *ref, const VmafPicture *dist)
 {
     const VmafPicturePrivate *ref_priv = ref->priv;
-    const VmafPicturePrivate *dist_priv = dist->priv;
+
+    const int pair_err = validate_pic_pair(ref, dist);
+    if (pair_err)
+        return pair_err;
 
     if (!vmaf->pic_params.w) {
         vmaf->pic_params.w = ref->w[0];
@@ -3204,15 +3216,14 @@ static int validate_pic_params(VmafContext *vmaf, const VmafPicture *ref, const 
     }
     vmaf->pic_params.buf_type = ref_priv->buf_type;
 
-    const int size_err = validate_pic_size(vmaf, ref, dist);
-    if (size_err)
-        return size_err;
-    if ((ref->pix_fmt != dist->pix_fmt) || (ref->pix_fmt != vmaf->pic_params.pix_fmt)) {
+    if ((ref->w[0] != vmaf->pic_params.w) || (ref->h[0] != vmaf->pic_params.h)) {
+        vmaf_log(VMAF_LOG_LEVEL_ERROR,
+                 "the picture size changed from %ux%u to %ux%u; every picture "
+                 "must be the size of the first, or of the preallocated pool\n",
+                 vmaf->pic_params.w, vmaf->pic_params.h, ref->w[0], ref->h[0]);
         return -EINVAL;
     }
-    if ((ref->bpc != dist->bpc) || (ref->bpc != vmaf->pic_params.bpc))
-        return -EINVAL;
-    if (ref_priv->buf_type != dist_priv->buf_type)
+    if ((ref->pix_fmt != vmaf->pic_params.pix_fmt) || (ref->bpc != vmaf->pic_params.bpc))
         return -EINVAL;
 
     return 0;
@@ -4358,6 +4369,9 @@ static int read_pictures_owned(VmafContext *vmaf, VmafPicture *ref, VmafPicture 
     ReadPicturesFrame fr = {.ref = ref, .dist = dist};
     if (vmaf->flushed)
         return read_pictures_frame_cleanup(vmaf, &fr, -EINVAL);
+    /* The provenance record names what the caller submitted: read it before
+     * the conversion replaces the pictures. */
+    const VmafFrameFormat submitted = {ref->w[0], ref->h[0], ref->bpc, ref->pix_fmt};
     /* Before validation and before any device upload: the model's
      * conversion_target (Netflix/vmaf a6c0ba6d5) changes the format the rest
      * of the call sees. */
@@ -4373,7 +4387,7 @@ static int read_pictures_owned(VmafContext *vmaf, VmafPicture *ref, VmafPicture 
     /* Increment only after successful validation so a retry on transient
      * -ENOMEM does not double-count the frame and corrupt FPS / end-index. */
     vmaf->pic_cnt++;
-    run_note_frame(vmaf);
+    run_note_frame(vmaf, submitted);
 
 #ifdef HAVE_CUDA
     err = read_pictures_frame_translate(vmaf, &fr);
@@ -4520,7 +4534,9 @@ int vmaf_read_pictures_sycl(VmafContext *vmaf, unsigned index)
     /* Increment only after queue_wait succeeds so a retry on error does not
      * double-count the frame (mirrors the fix to vmaf_read_pictures, ADR-1008). */
     vmaf->pic_cnt++;
-    run_note_frame(vmaf);
+    /* Zero-copy: no conversion, so the device frame is the submitted one. */
+    run_note_frame(vmaf, (VmafFrameFormat){vmaf->pic_params.w, vmaf->pic_params.h,
+                                           vmaf->pic_params.bpc, vmaf->pic_params.pix_fmt});
 
     // Advance double-buffer slot and frame counter for the zero-copy VA import path.
     // Mirrors shared_frame_upload:597-599: cur_compute = cur_upload; cur_upload = 1-cur_upload.

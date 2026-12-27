@@ -16,13 +16,13 @@ decision is recorded in
 rails are recorded in
 [ADR-1276](../adr/1276-pelorus-v022-parser-safety-repin.md), the v0.3.0
 licence re-pin in [ADR-2817](../adr/2817-pelorus-v030-eupl-repin.md), and
-the current pin, Pelorus v0.4.1 (interop ABI 1.5), in
+the current pin, Pelorus v0.4.2 (interop ABI 1.5), in
 [ADR-3332](../adr/3332-pelorus-v040-abi15-repin.md).
 
 !!! warning "The mirror is read-only"
     Do not edit the vendored files. They are byte-identical to their Pelorus
-    origin (pinned at `VMAFx/pelorus@33b4a625cad64a7e9ca14f6db06eb91ba8f56663`, <!-- old-org-ok -->
-    the `v0.4.1` tag)
+    origin (pinned at `vidiko/pelorus@f680a4d19e82c439e9aafcd7850cd3e153706b28`,
+    the `v0.4.2` tag)
     except for a `VENDORED FROM ... DO NOT EDIT` banner and the include-path
     rewrite described below. Fix any defect upstream in Pelorus, then
     [re-sync](#re-syncing-the-mirror).
@@ -54,7 +54,7 @@ Pelorus's. (`qp_report_csv.c` is required to link: the conformance fixture exerc
 ### The only local edits
 
 1. A `VENDORED FROM
-   VMAFx/pelorus@33b4a625cad64a7e9ca14f6db06eb91ba8f56663 — DO NOT EDIT` <!-- old-org-ok -->
+   vidiko/pelorus@f680a4d19e82c439e9aafcd7850cd3e153706b28 — DO NOT EDIT`
    banner inserted after the (unchanged) Pelorus license header.
 2. Intra-Pelorus `#include "pelorus/<x>.h"` rewritten to
    `#include "libvmaf/pelorus/<x>.h"` so the headers resolve under
@@ -64,9 +64,15 @@ The conformance test additionally carries a vmafx-authored
 (`Copyright 2026 Lusoris`) header instead of cloning Pelorus's. From its first
 vendored `#include` onward, its body is exact Pelorus source apart from the same
 include rewrite. The sync script renders that prefix canonically from the pin
-and ABI version, then appends the transformed body. VMAFx format and tidy
-scopes exclude only the manifest-owned fixture path; lint-policy changes belong
-in VMAFx tooling, never in the fixture.
+and ABI version, then appends the transformed body.
+
+VMAFx never reformats or patches the fixture, but it does measure it:
+
+- The clang-format scope and the changed-file clang-tidy gate leave out every
+  path in `scripts/ci/pelorus-mirror-paths.txt`, the fixture included.
+- The full CPU ratchet (`scripts/ci/tidy-ratchet.py`) measures the fixture like
+  any other source. A new finding there is fixed in Pelorus and arrives with the
+  next re-pin.
 
 ### Licence
 
@@ -178,7 +184,7 @@ The ABI is normative; both repos depend on these rules (verbatim from
   forbid for additive evolution) — in practice it never bumps.
   `PELORUS_ABI_MINOR` bumps when a new section bit or appended field lands.
 
-The current library release is **0.4.1** and the ABI is **1.5**
+The current library release is **0.4.2** and the ABI is **1.5**
 (`PELORUS_ABI_MAJOR=1`, `PELORUS_ABI_MINOR=5`).
 Minor 1.1 added `PEL_SEC_QPREPORT`, 1.2 added `PEL_SEC_MOTION_CONF`, 1.3 added
 `PEL_SEC_COMPLEXITY`, 1.4 added `PEL_SEC_ENC_TELEMETRY`, `PEL_SEC_ENCODE_RECORD`,
@@ -191,11 +197,13 @@ the EUPL-1.2 headers, comments that state the units of `PelorusMotionSection` an
 the coded-value ranges of three `PelorusFilmGrainSection` arrays, and a fixture
 that checks the privacy of the files it creates on the open descriptor and writes
 them in a bounded loop. The 0.4.1 re-pin advances the mirror to ABI 1.5
-(issue #2667).
+(issue #2667). The 0.4.2 re-pin changes no ABI field: the library sources differ
+in the version number only, and the fixture is the one clang-tidy and Semgrep
+read without an exception.
 
 ## What ABI 1.4 and 1.5 bring to callers
 
-Pelorus v0.4.1 evolves the wire ABI additively (R1/R6, append-only):
+Pelorus v0.4.0 evolved the wire ABI additively (R1/R6, append-only):
 
 ### ABI 1.4 additions
 
@@ -274,7 +282,7 @@ python3 scripts/ci/run_meson_test.py -- \
 The pin and the drift guard live in
 [`scripts/sync-pelorus-interop.sh`](../../scripts/sync-pelorus-interop.sh). It
 reads the vendored sources from the **pinned commit's git tree object**
-(`git show 33b4a625cad64a7e9ca14f6db06eb91ba8f56663:libpelorus/…`), so it
+(`git show f680a4d19e82c439e9aafcd7850cd3e153706b28:libpelorus/…`), so it
 stays accurate even when the local Pelorus checkout's `HEAD` has moved past the
 pin. A directory that is not a Git checkout, or a checkout that lacks the exact
 object, fails closed.
@@ -289,7 +297,7 @@ scripts/sync-pelorus-interop.sh /path/to/pelorus
 ```
 
 The output is
-`OK: vendored Pelorus interop ABI matches pelorus@33b4a625cad64a7e9ca14f6db06eb91ba8f56663 (ABI 1.5, minor=5).`,
+`OK: vendored Pelorus interop ABI matches pelorus@f680a4d19e82c439e9aafcd7850cd3e153706b28 (ABI 1.5, minor=5).`,
 or a `DRIFT:` line with a diff per differing file, then
 `FAIL: vendored Pelorus interop ABI has drifted from pelorus@…` and exit
 code 1.
@@ -342,4 +350,5 @@ as a follow-up to [ADR-1113](../adr/1113-vendor-pelorus-interop-abi.md). A
 released parser-only correctness/security fix keeps the ABI number intact and
 is recorded in a new follow-up decision plus research evidence; ADR-1276
 records the v0.2.2 safety re-pin while preserving ADR-1113's immutable body,
-ADR-2817 the v0.3.0 licence re-pin, and issue #2667 the v0.4.1 re-pin to ABI 1.5.
+ADR-2817 the v0.3.0 licence re-pin, issue #2667 the v0.4.1 re-pin to ABI 1.5, and the status update
+in ADR-3332 the v0.4.2 re-pin.

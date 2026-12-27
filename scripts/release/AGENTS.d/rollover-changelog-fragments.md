@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/release/rollover-changelog-fragments.sh
   - scripts/release/tests/test-rollover-changelog-fragments.sh
   - .pre-commit-config.yaml

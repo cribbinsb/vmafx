@@ -99,14 +99,14 @@ available today, and the GPU backends that route ships.
 | conda-forge | — | not offered | — |
 | winget | `winget install VMAFx.VMAFX` | after 0.1.0, pending acceptance | none |
 | APT / RPM | — | not offered | — |
-| Source build | `set CFLAGS=/experimental:c11atomics && set CXXFLAGS=/experimental:c11atomics && meson setup build core && ninja -C build` | available | CPU (CUDA, SYCL opt-in) |
+| Source build | `meson setup build core && ninja -C build` | available | CPU (CUDA, SYCL opt-in) |
 
 - **Container:** Available via Docker Desktop running the Linux multi-arch container image (`ghcr.io/vidiko/vmafx:<tag>`, platform `linux/amd64`). Runs with CPU backend by default; GPU access on Windows is available only for NVIDIA GPUs via Docker Desktop's WSL2 backend with `--gpus all` (see [Docker](../usage/docker.md)).
 - **Tester bundle:** Available via tester bundle artifacts `tester-windows-x64` (CPU), `tester-windows-x64-cuda` (CUDA), and `tester-windows-x64-sycl` (SYCL) in [`packaging/manifest.toml`](https://github.com/vidiko/vmafx/blob/master/packaging/manifest.toml), built by [`.github/workflows/windows-tester-bundle.yml`](https://github.com/vidiko/vmafx/blob/master/.github/workflows/windows-tester-bundle.yml). These are separate tester prereleases (`tester-windows-*` tags) created after manual dispatch with `publish: true`, not product releases. The bundles run tests and produce a report rather than installing the CLI; a maintainer must provide `<TESTER-TAG>` and `<VERSION>` (see [tester guide](../usage/tester-image.md#f-native-windows-zip-x64-or-arm64)). Includes CPU, CUDA, and SYCL variants.
 - **Homebrew / APT / RPM:** Not offered on Windows.
 - **conda-forge:** Not offered on Windows: the generated recipe ([`scripts/release/distribution.py`](https://github.com/vidiko/vmafx/blob/master/scripts/release/distribution.py)) builds with a POSIX shell script.
 - **winget:** Manifests generated for package `VMAFx.VMAFX` carrying artifact `tester-windows-x64` (CPU backend), submitted after the 0.1.0 tag (channel `winget`, tracking [#2319](https://github.com/vidiko/vmafx/issues/2319)).
-- **Source build:** Available via source archive (`artifacts.source`) or Git repository. Default build is CPU-only; MSVC requires `set CFLAGS=/experimental:c11atomics` and `set CXXFLAGS=/experimental:c11atomics` for C11 atomics (see [Windows](install/windows.md)). Configurable for CUDA (`-Denable_cuda=true`) and SYCL (`-Denable_sycl=true`) backends.
+- **Source build:** Available via source archive (`artifacts.source`) or Git repository. Default build is CPU-only; Meson adds `/experimental:c11atomics` to every cl.exe build for C11 atomics (see [Windows](install/windows.md)). Configurable for CUDA (`-Denable_cuda=true`) and SYCL (`-Denable_sycl=true`) backends.
 
 ### Windows arm64
 
@@ -118,12 +118,12 @@ available today, and the GPU backends that route ships.
 | conda-forge | — | not offered | — |
 | winget | — | not offered | — |
 | APT / RPM | — | not offered | — |
-| Source build | `set CFLAGS=/experimental:c11atomics && set CXXFLAGS=/experimental:c11atomics && meson setup build core && ninja -C build` | available | none |
+| Source build | `meson setup build core && ninja -C build` | available | none |
 
 - **Container:** Available via Docker Desktop running multi-arch Linux container image (`ghcr.io/vidiko/vmafx:<tag>`, platform `linux/arm64`). CPU only.
 - **Tester bundle:** Available via tester bundle artifact `tester-windows-arm64` in [`packaging/manifest.toml`](https://github.com/vidiko/vmafx/blob/master/packaging/manifest.toml), built by [`.github/workflows/windows-tester-bundle.yml`](https://github.com/vidiko/vmafx/blob/master/.github/workflows/windows-tester-bundle.yml) (`Build and test the zip (Windows arm64)`). These are separate tester prereleases (`tester-windows-*` tags) created after manual dispatch with `publish: true`, not product releases. The bundle runs tests and produces a report rather than installing the CLI; a maintainer must provide `<TESTER-TAG>` and `<VERSION>` (see [tester guide](../usage/tester-image.md#f-native-windows-zip-x64-or-arm64)). CPU backend only.
 - **Homebrew / conda-forge / winget / APT / RPM:** Not offered on Windows arm64.
-- **Source build:** Available via source archive (`artifacts.source`) or Git repository. MSVC requires `set CFLAGS=/experimental:c11atomics` and `set CXXFLAGS=/experimental:c11atomics` for C11 atomics (see [Native MSVC on Windows ARM64](building-on-windows.md#native-msvc-on-windows-arm64)). CPU backend only (NEON SIMD).
+- **Source build:** Available via source archive (`artifacts.source`) or Git repository. Meson adds `/experimental:c11atomics` to every cl.exe build for C11 atomics (see [Native MSVC on Windows ARM64](building-on-windows.md#native-msvc-on-windows-arm64)). CPU backend only (NEON SIMD).
 
 Each release is listed on the
 [releases page](https://github.com/vidiko/vmafx/releases). Until `v1.0.0`, the
@@ -231,9 +231,9 @@ A source build gives you the GPU backends, the tests and the companion tools.
       -Denable_metal=disabled -Denable_dnn=disabled
     ```
 
-    On Windows with MSVC, set `CFLAGS` and `CXXFLAGS` before configuring so
-    MSVC compiles C11 atomics (`set CFLAGS=/experimental:c11atomics` and
-    `set CXXFLAGS=/experimental:c11atomics`, or follow [Windows](install/windows.md)).
+    On Windows with MSVC no flag setup is needed: Meson adds
+    `/experimental:c11atomics` to every cl.exe build for the C11 atomics
+    libvmaf uses (see [Windows](install/windows.md)).
 
 3. Compile and run the unit tests:
 

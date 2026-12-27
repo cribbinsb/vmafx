@@ -55,8 +55,6 @@ call "C:\Program Files (x86)\Intel\oneAPI\setvars.bat"
 set INCLUDE=%CD%\level-zero-prefix\include;%INCLUDE%
 set LIB=%CD%\level-zero-prefix\lib;%LIB%
 set "PATH=%PATH%;C:\Program Files\Git\usr\bin"
-set CFLAGS=/experimental:c11atomics
-set CXXFLAGS=/experimental:c11atomics
 set CC=icx-cl
 set CXX=icx-cl
 
@@ -70,12 +68,15 @@ Why each setting is there:
 - `--default-library=static`: libvmaf has no `__declspec(dllexport)`, so an
   MSVC DLL build exports nothing
   ([ADR-0121](../../adr/0121-windows-gpu-build-only-legs.md)).
-- `/experimental:c11atomics`: MSVC's `<stdatomic.h>` refuses C11 atomics
-  without it.
 - `-Dcpp_std=c++latest`: the C++ sources need C++23, and `icx-cl` names it
   the Microsoft way.
 - `set "PATH=%PATH%;...Git\usr\bin"` appends Git's tools at the end, so they
   supply `xxd` without shadowing anything else.
+
+No `/experimental:c11atomics` setting appears above: `core/meson.build` adds
+the flag to every `cl.exe` build, because MSVC's `<stdatomic.h>` refuses C11
+atomics without it, while `icx-cl` supports C11 atomics natively and does
+not recognize the flag.
 
 The build needs `ocloc` for the default ahead-of-time targets
 ([AOT targets](overview.md#aot-targets-default-adr-0568)). On Windows it comes

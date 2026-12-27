@@ -62,3 +62,18 @@ ADR-2817 stays as it is: every pinned source still declares `EUPL-1.2`.
 - Controller fact `pelorus-v041-release-path-verified` (2026-10-17, paraphrased): Pelorus v0.4.1 is released; pin v0.4.1, interop ABI 1.5.
 - Issue #2667; VMAFx/pelorus epic #93.
 - [ADR-1113](1113-vendor-pelorus-interop-abi.md), [ADR-1276](1276-pelorus-v022-parser-safety-repin.md), [ADR-2817](2817-pelorus-v030-eupl-repin.md).
+
+### Status update 2026-12-24
+
+The mirror moves to the Pelorus v0.4.2 tag, commit
+`f680a4d19e82c439e9aafcd7850cd3e153706b28`. The interop ABI stays 1.5: in the
+vendored library files only the version number changes. The conformance fixture
+now passes the VMAFx clang-tidy limits and compares floats by their bits.
+
+- The two declared exceptions for `core/test/test_pelorus_interop.c`
+  (clang-tidy coverage and the float-identity Semgrep rule) are removed; the
+  tidy lanes measure the file like any other.
+- The decision above is otherwise unchanged: the mirror pins released commits,
+  and a finding in it is fixed in Pelorus and re-vendored.
+- Ledger id `vmafx-pelorus-v042-release-20261224` (paraphrased): release Pelorus
+  v0.4.2, re-pin VMAFx to it and drop both exceptions in the same change.

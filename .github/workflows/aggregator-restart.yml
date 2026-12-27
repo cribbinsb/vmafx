@@ -1,0 +1,87 @@
+name: Aggregator restart
+
+# ADR-3669 — on a pull request the Required Checks Aggregator takes one pass and
+# ends, so it never holds a runner while its siblings are queued. This workflow
+# starts it again when a pull-request workflow of the head completes, and once
+# an hour for heads whose event was lost. It starts a run, it reports no verdict.
+#
+# `workflow_run` runs the default branch's copy of this file with a token that
+# may re-run workflows, also for a fork. It therefore checks out the default
+# branch only and passes one value of the head to the script, the commit id.
+# scripts/ci/tests/test_aggregator_restart.py keeps the list below equal to the
+# workflows that have a `pull_request` trigger.
+on:
+  workflow_run:
+    workflows:
+      - Build
+      - Builds
+      - CI
+      - Dev Container
+      - Docker Image Build
+      - docs
+      - FFmpeg
+      - FFmpeg Patch Stack
+      - Go
+      - Helm Chart
+      - Lint
+      - PR label lanes
+      - PR type label
+      - Praetor API Compatibility
+      - Praetor Documentation Governance
+      - Publish Tester Image
+      - Publish Windows Tester Bundle
+      - Release Dry Run
+      - REUSE
+      - Rules
+      - Rust
+      - Sanitizers
+      - Security
+      - Standards
+      - SYCL Parity
+      - Tests
+      - Tidy Metal
+    types: [completed]
+  schedule:
+    - cron: "17 * * * *"
+
+# Read-only at the top (scripts/ci/tests/test_workflow_top_level_permissions.py);
+# the one job that starts runs asks for `actions: write` itself.
+permissions:
+  contents: read
+
+# One run per head, one waiting: completions that arrive together collapse into
+# the newest, which sees the state after all of them. The event is part of the
+# group, so that a push run on the same commit cannot replace a waiting restart.
+concurrency:
+  group: aggregator-restart-${{ github.event.workflow_run.event }}-${{ github.event.workflow_run.head_sha || 'sweep' }}
+  cancel-in-progress: false
+
+jobs:
+  restart:
+    name: Start the aggregator again
+    if: github.event_name == 'schedule' || github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/ci-tier.json
+            release-please-config.json
+            scripts/ci/aggregator_restart.py
+            scripts/ci/ci_escalate.py
+            scripts/ci/ci_tier.py
+            scripts/ci/release-pr-exempt.sh
+            scripts/lib
+          sparse-checkout-cone-mode: false
+      - name: Start the aggregator of a complete head again (ADR-3669)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 scripts/ci/aggregator_restart.py

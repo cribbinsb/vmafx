@@ -17,7 +17,7 @@ relative; leading `/` = repo root. New invariant -> `AGENTS.d/` page
 
 | Touching | Read first | Invariant |
 | --- | --- | --- |
-| `conversion_context.c`, `conversion_context.h`, `conversion_policy.c`, `conversion_policy.h`, `read_json_model.c`, `read_json_model.cpp` | [conversion-target](AGENTS.d/conversion-target.md) | Convert to model's conversion_target on host; input colour lives on context. |
+| `conversion_context.c`, `conversion_context.h`, `conversion_policy.c`, `conversion_policy.h`, `read_json_model.c`, `read_json_model.cpp` | [conversion-target](AGENTS.d/conversion-target.md) | Convert on host unless the frame already matches conversion_target; a matching device frame is scored in place. |
 | `picture.h`, `picture_pool.h` | [doxygen-header-invariants](AGENTS.d/doxygen-header-invariants.md) | Internal core/src headers carry Doxygen file briefs and parameter comments. |
 | `framesync.c`, `framesync.h` | [framesync-producer](AGENTS.d/framesync-producer.md) | Framesync buffer error paths invoke vmaf_framesync_abort to prevent consumer cond_wait hang. |
 | `picture.c`, `picture_pool.c`, `picture_pool.cpp`, `gpu_picture_pool.cpp` | [init-and-teardown](AGENTS.d/init-and-teardown.md) | Out-parameter init clears handles on failure; teardown owners replace partial cleanup ladders. |

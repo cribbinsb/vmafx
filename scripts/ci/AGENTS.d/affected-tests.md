@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/ci/run_affected_suites.py
   - scripts/ci/tests/test_run_affected_suites.py
   - scripts/lib/push_head.py

@@ -34,9 +34,9 @@ permissions:
 # (docs/development/ci.md, "Master push runs"). A PR ref keeps one group per
 # ref, and only a `synchronize` (new head) cancels the running run; `edited`,
 # `reopened` and `ready_for_review` runs wait as pending and collapse to the
-# newest (ADR-3557).
+# newest (ADR-3557). A re-run gets its own group, so it displaces no newer run.
 concurrency:
-  group: required-aggregator-${{ github.workflow }}-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}
+  group: required-aggregator-${{ github.workflow }}-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}${{ github.run_attempt != '1' && github.run_id || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
 
 jobs:
@@ -49,7 +49,7 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
         run: |
           echo "::error::Draft PRs must not satisfy Required Checks Aggregator."
-          echo "Mark the PR ready for review so this workflow reruns and waits for the real gates."
+          echo "Mark the PR ready for review so this workflow reruns and judges the real gates."
           exit 1
 
       # ADR-2169 — the tier of this event decides which required contexts it
@@ -84,6 +84,7 @@ jobs:
         run: python3 scripts/ci/ci_tier.py --github-output "$GITHUB_OUTPUT"
 
       - name: Wait for sibling workflows + verify required-check outcomes
+        id: verdict
         if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
@@ -161,20 +162,13 @@ jobs:
               'Tiny AI',
               'Ubuntu HIP',
               'SYCL Parity (Arc A380)',
-              // ADR-1151 — the process gates in rule-enforcement.yml were
-              // reporting but not required, so a red Release Script Contract
-              // (or a missing deliverables checklist / doc-substance /
-              // state.md touch / ffmpeg-patch sync / ADR collision) did not
-              // block a merge and needed no admin bypass. All six trigger on
-              // `pull_request` and carry the same draft gate as the jobs
-              // above, so they genuinely report on every non-draft PR.
-              // The four authoring-discipline gates among them disarm
-              // themselves on a machine-generated release PR via
-              // scripts/ci/release-pr-exempt.sh — release-please writes no
-              // ADR-0108 checklist and its version-marker diff is path-mapped
-              // to docs/ trees a bot never touches, so without that they would
-              // be red on every release PR. `Release Script Contract` and
-              // `ADR Number Collision Guard` stay armed there on purpose.
+              // ADR-1151 — the process gates in rule-enforcement.yml. All trigger
+              // on `pull_request` and carry the same draft gate as the jobs above,
+              // so they report on every non-draft PR. The four authoring gates
+              // among them disarm themselves on a machine-generated release PR via
+              // scripts/ci/release-pr-exempt.sh: release-please writes no ADR-0108
+              // checklist. `Release Script Contract` and `ADR Number Collision
+              // Guard` stay armed there on purpose.
               // ADR-1249 / ADR-1274 — HISS-21 context, debt ratchet and
               // replayed evidence. All four contexts always report.
               'Standards & Invariant Verification Gate',
@@ -197,31 +191,18 @@ jobs:
               'ADR Collision Guard',
               'Release Script Contract',
 
-              // ADR-1297 — everything below was reporting a check on the pull
-              // request and blocking nothing. Branch protection requires a
-              // single context (Required Checks Aggregator, ruleset
-              // 22587111), so this array IS the merge gate in full: a name
-              // missing from it is a leg that can be red while the merge
-              // button stays green. On PR #1518, 44 of the 89 reported checks
-              // were ungated and nine of those were red, including every
-              // macOS leg, the plain (non-DNN) Ubuntu gcc and clang builds,
-              // and Coverage Gate. scripts/ci/check-aggregator-names.sh read
-              // OK throughout, because it checks this array against the
-              // `# required-aggregator` markers and they agreed: the gap was
-              // not drift, it was the declared state.
+              // ADR-1297 — branch protection requires this one context (ruleset
+              // 22587111), so this array IS the merge gate in full: a name missing
+              // from it is a leg that can be red while the merge button stays green.
+              // scripts/ci/check-aggregator-names.sh compares it with the
+              // `# required-aggregator` markers.
               //
               // NOTE: contract tests extract required[] with a single-quote
               // regex, so comments here must contain no apostrophes or single
               // quotes (write "the ADR-0313 rule", no apostrophe).
               //
-              // Platform build legs (libvmaf-build-matrix.yml). The shipped
-              // library must compile on every platform and toolchain the
-              // fork claims to support. Only the `+DNN` siblings were gated
-              // before, so `Ubuntu gcc` itself could fail. `macOS clang` and
-              // `macOS clang+DNN` also lost `experimental: true` in this
-              // change: continue-on-error never neutralised the check-run
-              // conclusion, so the flag only made the workflow claim the legs
-              // were advisory while nothing acted on that claim.
+              // Platform build legs (libvmaf-build-matrix.yml): the shipped library
+              // must compile on every platform and toolchain the fork claims.
               'Ubuntu gcc',
               'Ubuntu gcc no zimg',
               'Ubuntu clang',
@@ -268,13 +249,8 @@ jobs:
               'Python Package Tests (vmaf-roi-score)',
               'Python Package Tests (vmaf-tune)',
               'Sanitizers ASan+UBSan',
-              // Lint gates. ADR-0217 made `Tidy SYCL` advisory until one
-              // green master run confirmed the wrapper; the last six Lint
-              // runs on master all report it `success`, so the condition is
-              // met, `continue-on-error` is gone, and the "(advisory)" suffix
-              // is gone from the job name because it no longer describes the
-              // job. ADR-1142 leaves no tier in which SYCL TUs are exempt
-              // from clang-tidy.
+              // Lint gates. ADR-1142 leaves no tier in which SYCL TUs are exempt
+              // from clang-tidy (ADR-0217 history).
               'Markdown Lint',
               'No Conflict Markers',
               'Tiny-Model Registry Validate',
@@ -291,24 +267,14 @@ jobs:
               'Dev Container Build',
               'vmafx-sys CI',
               'cargo-deny',
-              // `helm lint + template` was missed by the first pass of
-              // ADR-1297: that pass derived the ungated set from a single pull
-              // request statusCheckRollup, and #1518 touches no
-              // `deploy/helm/**` path, so the lane never appeared in it. The
-              // chart is a user-discoverable surface — people run
-              // `helm install` on it — and the header of helm-chart.yml
-              // records that `helm lint` was failing on master for an unknown
-              // length of time before that workflow existed. `E2E — kind +
-              // kuttl` does not cover it: that lane is label-gated, so it does
-              // not run on the pull request that breaks the chart. This does.
+              // ADR-1297: people run `helm install` on the chart, and `E2E — kind +
+              // kuttl` is label-gated, so it does not run on the pull request that
+              // breaks it. This lane does.
               'helm lint + template',
-              // Documentation surfaces. `Docs Site Build` was reported under
-              // the bare job id `build` until this change renamed it; a
-              // required context called `build` would be shared by any future
-              // unnamed `build` job, which is the masking class above. Gating
-              // it is what gives the ADR-1294 ref-scoped concurrency group
-              // teeth, because `cancelled` is not in `accepted` below.
-              // `Doxygen Public API` was likewise the bare job id `doxygen`.
+              // Documentation surfaces. Each needs its own job name: a bare job id
+              // such as `build` is shared by any other unnamed job. Gating them gives
+              // the ADR-1294 ref-scoped concurrency group teeth, because `cancelled`
+              // is not in `accepted` below.
               'Docs Site Build',
               'Doxygen Public API',
               // Code-scanning checks from the github-advanced-security app,
@@ -353,16 +319,11 @@ jobs:
               'HISS Replay Evidence (Linux)',
               'HISS Replay Evidence (macOS)',
               'HISS Replay Evidence (Windows)',
-              // ADR-1297 — same contract, applied to the gates added in that
-              // ADR that have no trigger path filter and no conditional skip,
-              // and that report on `pull_request` AND on `push` to master
-              // (this workflow runs on both). For these, "the check never
-              // appeared" is a broken workflow or a vanished runner, not a
-              // path skip. `Windows ARM64 MSVC` is the sharpest case: it pins
-              // the `windows-11-vs2026-arm` label across the 2026-09-21..30
-              // image migration, and if that label stops resolving the job
-              // never registers — without this list, a vanished platform
-              // would read as a pass.
+              // ADR-1297 — same contract for the gates that have no trigger path
+              // filter and no conditional skip and that report on `pull_request`
+              // AND on `push` to master: an absent check is a broken workflow or a
+              // vanished runner (`Windows ARM64 MSVC` pins an image label), not a
+              // path skip.
               // Deliberately NOT here: `Sanitizers ASan+UBSan`, whose `if:`
               // excludes `push` so it never reports on a master push.
               'Coverage Gate',
@@ -752,6 +713,7 @@ jobs:
             const anchorMs = await windowAnchorMs();
             if (anchorMs === null) return;
             const minCreatedMs = anchorMs - 2 * 60 * 1000;
+            const isPullRequest = context.eventName === 'pull_request';
             const registrationGraceDeadline = Date.now() + 2 * 60 * 1000;
             const registrationPropagationMs = 2 * 60 * 1000;
             const activeStatuses = new Set([
@@ -971,12 +933,37 @@ jobs:
               });
             }
 
-            // Poll up to 240 minutes for sibling workflows; a run absent after the
-            // registration grace is path-filter-not-applicable, an active run at
-            // deadline fails, and older draft-era runs are ignored. 240 minutes with
-            // `timeout-minutes` 250 absorbs queue depth (30m failed 2026-05-09; 90m
-            // failed the 2026-08-30 Renovate wave, #1083/#1087/#1089); polling costs
-            // a runner slot, not compute, and the hosted cap is 360 minutes.
+            // ADR-1177 / ADR-1319 — hardware lanes are admitted by an explicit
+            // operator switch plus a hosted live-runner probe. Disabled means
+            // absence or skip is permitted. Enabled means the hardware job must
+            // report success; absence, skip, neutral or failure is blocking.
+            const hardwareLanes = {
+              'Coverage GPU': {
+                enabled: (process.env.GPU_COVERAGE_ENABLED || '').trim() === 'true',
+                switchName: 'GPU_COVERAGE_ENABLED',
+              },
+              'SYCL Parity (Arc A380)': {
+                enabled: (process.env.SYCL_ARC_RUNNER_ENABLED || '').trim() === 'true',
+                switchName: 'SYCL_ARC_RUNNER_ENABLED',
+              },
+            };
+            for (const [name, lane] of Object.entries(hardwareLanes)) {
+              core.info(`${lane.switchName}=${lane.enabled} (${name})`);
+            }
+            // Absent for good: a pull request does not wait for these to register.
+            const switchedOff = new Set(Object.keys(hardwareLanes)
+              .filter(name => isPullRequest && !hardwareLanes[name].enabled));
+
+            // ADR-3669 — a pull request never holds a runner for its siblings: with
+            // a sibling run active this check ends red with no verdict, and
+            // aggregator-restart.yml starts it again when the last one completes.
+            // With none active it settles (registration, uploads) in few passes.
+            // Merge groups and master pushes poll for up to 240 minutes: an active
+            // run at the deadline fails, a run absent after the grace never came.
+            const ownWorkflowPath = '.github/workflows/required-aggregator.yml';
+            const maxSettlePasses = 15;
+            let settlePasses = 0;
+            let judged = false;
             const deadline = Math.min(Date.now() + 240 * 60 * 1000, budgetEndMs);
             let byName = {};
             let missingEditedWorkflows = [];
@@ -990,6 +977,7 @@ jobs:
               ...Object.values(externalCheckUploadJobs).flat()
             ]);
             while (Date.now() < deadline) {
+              let workflowRuns = null;
               let check_runs = await withApiBackoff('listAllCheckRuns', () => listAllCheckRuns());
               if (!check_runs) return;
               const waitsBeforeLaterListings = rateLimitWaitCount;
@@ -998,12 +986,13 @@ jobs:
               if (isEditedPullRequest) {
                 const editedListingStartMs = Date.now();
                 editedListedAfterGrace = editedListingStartMs > registrationGraceDeadline;
-                const workflowRuns = await withApiBackoff('listWorkflowRunsForRepo', () =>
+                workflowRuns = await withApiBackoff('listWorkflowRunsForRepo', () =>
                   listWorkflowRunsForSha()
                 );
                 if (!workflowRuns) return;
                 const editedState = classifyEditedRerunSuites(workflowRuns);
                 if (editedState.ambiguousWorkflows.length > 0) {
+                  core.setOutput('judged', 'true');
                   core.setFailed(
                     'Ambiguous edited-event workflow runs share edit stamp ' +
                     `${editStampPrefix.trim()}: ${editedState.ambiguousWorkflows.join(', ')}. ` +
@@ -1030,7 +1019,8 @@ jobs:
               pollIntervalSeconds = fingerprint === previousFingerprint
                 ? Math.min(pollIntervalSeconds * 2, 240) : 30;
               previousFingerprint = fingerprint;
-              const missing = required.filter(n => !byName[n] && !notOwed.has(n) && !eventExempt.has(n));
+              const missing = required.filter(n => !byName[n] && !notOwed.has(n) &&
+                !eventExempt.has(n) && !switchedOff.has(n));
               const stillRunning = required.filter(n => {
                 const run = byName[n];
                 return run && activeStatuses.has(run.status);
@@ -1048,11 +1038,13 @@ jobs:
                 delayedRegistrationStillExpected(externalCheckUploadJobs, name, nowMs));
               const tierPending = tierDecisionPending(nowMs);
               const graceExpired = nowMs > registrationGraceDeadline;
-              if (stillRunning.length === 0 && delayedMissing.length === 0 && !tierPending &&
-                  uploadPending.length === 0 &&
+              const settled = stillRunning.length === 0 && delayedMissing.length === 0 &&
+                  !tierPending && uploadPending.length === 0 &&
                   (missing.length === 0 || graceExpired) &&
                   (missingEditedWorkflows.length === 0 || graceExpired) &&
-                  editedListedAfterGrace) {
+                  editedListedAfterGrace;
+              if (settled && (!isPullRequest || missing.length === 0)) {
+                judged = true;
                 break;
               }
               if (tierPending) core.info('Waiting for the CI tier decisions of the workflows');
@@ -1084,6 +1076,33 @@ jobs:
                 core.info(`Waiting for check registration: ${missing.slice(0, 3).join(', ')}` +
                           (missing.length > 3 ? ` (+${missing.length - 3} more)` : ''));
               }
+              if (isPullRequest) {
+                workflowRuns ??= await withApiBackoff('listWorkflowRunsForRepo', () =>
+                  listWorkflowRunsForSha()
+                );
+                if (!workflowRuns) return;
+                const active = workflowRuns.filter(run => run.event === 'pull_request' &&
+                  run.path !== ownWorkflowPath && activeStatuses.has(run.status) &&
+                  (stillRunning.length > 0 ||
+                    !workflowRuns.some(o => o.path === run.path && o.event === run.event && o.id > run.id)) &&
+                  // Waits for a person, not a runner: named below after the grace.
+                  !(run.status === 'waiting' && missingEditedWorkflows.includes(run.path)));
+                if (active.length > 0) {
+                  const red = required.filter(n => !notOwed.has(n) && byName[n] &&
+                    ['failure', 'cancelled', 'timed_out'].includes(byName[n].conclusion));
+                  core.setFailed(
+                    `Not decided yet, ${active.length} workflow(s) of this head still run: ` +
+                    `${active.map(run => run.name || run.path).join(', ')}. ` +
+                    'This check starts again by itself when the last one completes (ADR-3669). ' +
+                    `Failed so far: ${red.join(', ') || 'none'}.`
+                  );
+                  return;
+                }
+                if (settled) break;
+                settlePasses += 1;
+                if (settlePasses > maxSettlePasses) break;
+                pollIntervalSeconds = Math.min(pollIntervalSeconds, 60);
+              }
               pollIntervalSeconds = Math.min(pollIntervalSeconds, Math.max(0, deadline - nowMs) / 1000);
               if (pollIntervalSeconds === 0) break;
               await new Promise(r => setTimeout(r, pollIntervalSeconds * 1000));
@@ -1109,6 +1128,7 @@ jobs:
                   'Edited-event required workflow did not start within registration grace: ' +
                   `${notStarted.join(', ')} (the Rules workflow did not start for this edit).`
                 );
+                if (judged) core.setOutput('judged', 'true');
                 core.setFailed(failureParts.join(' '));
                 return;
               }
@@ -1126,25 +1146,8 @@ jobs:
               );
             }
 
-            // ADR-1177 / ADR-1319 — hardware lanes are admitted by an explicit
-            // operator switch plus a hosted live-runner probe. Disabled means
-            // absence or skip is permitted. Enabled means the hardware job must
-            // report success; absence, skip, neutral or failure is blocking.
-            const hardwareLanes = {
-              'Coverage GPU': {
-                enabled: (process.env.GPU_COVERAGE_ENABLED || '').trim() === 'true',
-                switchName: 'GPU_COVERAGE_ENABLED',
-              },
-              'SYCL Parity (Arc A380)': {
-                enabled: (process.env.SYCL_ARC_RUNNER_ENABLED || '').trim() === 'true',
-                switchName: 'SYCL_ARC_RUNNER_ENABLED',
-              },
-            };
-            for (const [name, lane] of Object.entries(hardwareLanes)) {
-              core.info(`${lane.switchName}=${lane.enabled} (${name})`);
-            }
-
-            const failed = [];
+            const failed = settlePasses > maxSettlePasses
+              ? ['the checks did not settle; the hourly sweep starts this check again (ADR-3669)'] : [];
             const accepted = ['success', 'skipped', 'neutral'];
             for (const name of required) {
               const run = byName[name];
@@ -1228,7 +1231,13 @@ jobs:
             }
 
             if (failed.length > 0) {
+              if (judged) core.setOutput('judged', 'true');
               core.setFailed(`Required checks did not pass:\n  - ${failed.join('\n  - ')}`);
             } else {
               core.info('All owed required checks reported success; tier, event and disabled-lane exemptions are listed above.');
             }
+
+      # aggregator_restart.py reads this step: skipped = no verdict, look again.
+      - name: Judged, starts again only after another workflow
+        if: failure() && steps.verdict.outputs.judged == 'true'
+        run: echo "Restarted by aggregator-restart.yml when a workflow of this head completes."

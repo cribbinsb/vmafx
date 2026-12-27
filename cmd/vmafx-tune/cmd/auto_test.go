@@ -173,6 +173,18 @@ func TestAutoRejectsBadInput(t *testing.T) {
 			wantCode: 2,
 		},
 		{
+			name:     "raw --src with --execute",
+			args:     []string{"auto", "--src", "/tmp/clip.yuv", "--smoke", "--execute"},
+			wantErr:  "raw source /tmp/clip.yuv",
+			wantCode: 2,
+		},
+		{
+			name:     "raw --src with an upper-case suffix and --execute-all",
+			args:     []string{"auto", "--src", "/tmp/clip.RGB", "--execute", "--execute-all"},
+			wantErr:  "raw source /tmp/clip.RGB",
+			wantCode: 2,
+		},
+		{
 			name:     "empty --allow-codecs",
 			args:     []string{"auto", "--src", "/tmp/clip.mkv", "--smoke", "--allow-codecs", ",,"},
 			wantErr:  "allow-codecs",

@@ -1,6 +1,9 @@
 ---
 paths:
+  - scripts/ci/tests/test_ci_aggregator_tier.py
+  - scripts/ci/tests/test_hiss_replay_contract.py
   - .github/workflows/required-aggregator.yml
+  - .github/workflows/aggregator-restart.yml
   - scripts/ci/check-aggregator-names.sh
   - scripts/ci/plan-ci-impact.py
 invariant: Aggregator runs on drafts; gates route in-job without paths filters; display names <=30 chars and match aggregator.
@@ -46,6 +49,17 @@ registration proxies and gives gate bounded propagation window; without
 that mapping its two-minute missing-check grace can fail while legitimate work
 is still running. check-run query must remain paginated: converted
 workflows can put full run above API's 100-item page size.
+
+## One pass on pull requests (ADR-3669)
+
+`pull_request`: sibling workflow active + owed check missing or running ->
+end red, no `judged` output, no sleep. Never poll there while sibling is active:
+waiting jobs held 25 slots with 568 jobs queued (2026-12-24). `merge_group`,
+push, dispatch still poll. `aggregator-restart.yml` (`workflow_run` + hourly)
+starts run again; default branch checkout only, no PR code, head SHA only via
+env. New `pull_request` workflow -> add its `name:` to that list
+(`scripts/ci/tests/test_aggregator_restart.py`). Re-run has own concurrency
+group (`run_attempt`), so restart never cancels run of newer head.
 
 ## A push judges its own check suites
 

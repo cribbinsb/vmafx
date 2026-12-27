@@ -14,11 +14,13 @@
 package y4mdecode
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"os/exec"
@@ -27,7 +29,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
+
+	"github.com/VMAFx/vmafx/internal/executil"
 )
 
 // Window is a validated time window in seconds. The zero value is unset: the
@@ -143,7 +146,7 @@ func Open(ctx context.Context, ffmpeg, src string, w Window) (*Stream, error) {
 	// #nosec G204 -- ffmpeg is the operator-configured binary; argv is fixed
 	// flags, the validated window and the scoped source path.
 	cmd := exec.CommandContext(ctx, ffmpeg, Argv(src, "-", 0, 0, w)...)
-	cmd.WaitDelay = 2 * time.Second
+	cmd.WaitDelay = executil.SubprocessWaitDelay
 	stderr := &limitedBuffer{limit: stderrLimit}
 	cmd.Stderr = stderr
 	out, err := cmd.StdoutPipe()
@@ -239,3 +242,52 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (b *limitedBuffer) String() string { return b.buf.String() }
+
+// Geometry reads the W and H tokens of a Y4M stream header.
+func Geometry(path string) (int, int, error) {
+	// #nosec G304 -- path is the caller's reference video.
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, 0, fmt.Errorf("open %q: %w", path, err)
+	}
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			slog.Warn("y4mdecode: close y4m", "error", closeErr, "path", path)
+		}
+	}()
+	line, err := bufio.NewReaderSize(f, 512).ReadString('\n')
+	if err != nil {
+		return 0, 0, fmt.Errorf("read Y4M header of %q: %w", path, err)
+	}
+	return ParseHeader(line)
+}
+
+// ParseHeader extracts the frame geometry from a YUV4MPEG2 header line.
+func ParseHeader(line string) (int, int, error) {
+	fields := strings.Fields(line)
+	if len(fields) == 0 || fields[0] != "YUV4MPEG2" {
+		return 0, 0, errors.New("not a YUV4MPEG2 header")
+	}
+	w := headerInt(fields[1:], 'W')
+	h := headerInt(fields[1:], 'H')
+	if w <= 0 || h <= 0 {
+		return 0, 0, fmt.Errorf("Y4M header without geometry: %q", strings.TrimSpace(line))
+	}
+	return w, h, nil
+}
+
+// headerInt returns the integer of the first header token tagged tag, or 0
+// when there is none or it does not parse.
+func headerInt(tokens []string, tag byte) int {
+	for _, tok := range tokens {
+		if tok[0] != tag {
+			continue
+		}
+		n, err := strconv.Atoi(tok[1:])
+		if err != nil {
+			return 0
+		}
+		return n
+	}
+	return 0
+}

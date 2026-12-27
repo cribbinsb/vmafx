@@ -19,7 +19,7 @@ fail_fast: false
 # used whatever node the host had. check-workflow-versions.py keeps this equal
 # to NODE_VERSION.
 default_language_version:
-  node: "26.13.1"
+  node: "26.15.1"
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -122,7 +122,7 @@ repos:
         exclude: '^scripts/ci/exact_twins\.d/'
 
   - repo: https://github.com/psf/black
-    rev: 26.10.1
+    rev: 26.12.0
     hooks:
       - id: black
         # Every Python file in the tree (pre-commit's default `types_or`: python, pyi).
@@ -133,7 +133,7 @@ repos:
         exclude: '^(\.config/hiss/testdata/HISS-02/python/positive/spaced-while-true\.py|\.config/agent/hooks/block_evasion\.py|tools/figures/mkdocs_hook\.py)$'
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.8
     hooks:
       - id: ruff-check
         # Same scope rule as black above; list: .config/lint-exceptions.d/ruff.toml.
@@ -163,7 +163,7 @@ repos:
       - id: shellcheck
 
   - repo: https://github.com/DavidAnson/markdownlint-cli2
-    rev: v0.24.2
+    rev: v0.25.0
     hooks:
       # ADR-0866 — wire markdownlint-cli2 into pre-commit. pass_filenames
       # is true (the default) so only staged *.md files are linted; the
@@ -234,7 +234,7 @@ repos:
   # structure and the shellcheck of every `run:` block by check_composite_actions.py
   # below (hook `check-composite-actions`).
   - repo: https://github.com/python-jsonschema/check-jsonschema
-    rev: 0.39.0
+    rev: 0.40.0
     hooks:
       - id: check-github-actions
 
@@ -1317,7 +1317,7 @@ repos:
         # every CI run.
         language: python
         # semgrep 1.183.0 dropped the Intel macOS wheel; that platform stays on 1.182.1 until a later release ships one again.
-        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"']
+        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"']
         require_serial: true
         types_or: [c, c++, cuda, python]
         # Paths this hook skips: (a) upstream vendored subprojects,
@@ -1355,7 +1355,7 @@ repos:
         # Same isolated semgrep environment and serial execution as above.
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_vendored_scope.py
         language: python
-        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"']
+        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"']
         require_serial: true
         files: '^(\.semgrep\.yml|\.semgrepignore|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_vendored_scope\.py|core/src/pdjson\.(c|h)|core/src/mcp/3rdparty/.*)$'
         pass_filenames: false
@@ -1368,7 +1368,7 @@ repos:
         # then scans the real tests (ADR-1502).
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_float_identity.py
         language: python
-        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/(lint_exceptions|tests/test_semgrep_(float_identity|vendored_scope))\.py|\.config/lint-exceptions\.d/vmaf-test-float-identity-[a-z-]+\.toml|core/test/.+\.(c|h|cc|cpp|cxx|hh|hpp|hxx))$'
         pass_filenames: false
@@ -1381,7 +1381,7 @@ repos:
         # out-of-scope file, then scans both safe_subprocess copies.
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_cleanup_process_control.py
         language: python
-        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(cleanup_process_control|vendored_scope)\.py|scripts/lib/safe_subprocess\.py|tools/rc1-tester/src/vmaf_rc1_tester/_safe_subprocess\.py)$'
         pass_filenames: false
@@ -1395,7 +1395,7 @@ repos:
         # cases, then scans the repository.
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_new_session_leader_kill.py
         language: python
-        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.semgrepignore|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(new_session_leader_kill|vendored_scope)\.py|(scripts|tools|\.config|ai|compat|core|dev-llm|mcp-server|python|testdata)/.*\.py)$'
         pass_filenames: false

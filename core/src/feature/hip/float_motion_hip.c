@@ -44,8 +44,10 @@
  *    U and V planes too and adds their scores, as compute_motion() does.
  *
  *  When `HAVE_HIPCC` is defined (enable_hipcc=true at configure time),
- *  the real HIP Module API path is active. Without it the scaffold
- *  posture is preserved: every lifecycle helper returns -ENOSYS.
+ *  the real HIP Module API path is active. Without it init() can succeed,
+ *  and submit() and collect() return -ENOSYS. `motion_force_zero` needs
+ *  no kernel, and init() loads none for it: after a successful init(),
+ *  both succeed, and collect() writes zero scores, in every build.
  *
  *  HIP adaptation notes vs CUDA twin:
  *  - The kernels reduce nothing across a wave: the blur writes one sample per
@@ -754,8 +756,8 @@ static int submit_fex_hip(VmafFeatureExtractor *fex, VmafPicture *ref_pic, VmafP
     return fm_hip_launch(s, fex->hip_frame, ref_pic, compute_sad);
 #else
     (void)ref_pic;
-    /* Scaffold posture: surface -ENOSYS via the pre-launch helper so the
-     * feature engine sees "runtime not ready". */
+    /* No device kernels in this build: return the pre-launch helper's error
+     * if it fails, else -ENOSYS. */
     int err = vmaf_hip_kernel_submit_pre_launch(&s->lc, s->ctx, &s->rb,
                                                 /* picture_stream */ 0,
                                                 /* dist_ready_event */ 0);

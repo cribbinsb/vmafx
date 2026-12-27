@@ -199,9 +199,7 @@ class TierDecisionPending(unittest.TestCase):
     def test_the_wait_is_what_makes_it_pass(self) -> None:
         """Planted defect: an aggregator that ignores a pending tier decision fails the case."""
         text = harness.AGGREGATOR_PATH.read_text(encoding="utf-8")
-        mutated = text.replace(
-            "delayedMissing.length === 0 && !tierPending &&", "delayedMissing.length === 0 &&"
-        )
+        mutated = text.replace("!tierPending && uploadPending", "uploadPending")
         self.assertNotEqual(text, mutated)
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory, True)

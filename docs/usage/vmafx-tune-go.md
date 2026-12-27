@@ -697,6 +697,26 @@ vmafx-tune-go auto \
   --execute --runs-dir runs/
 ```
 
+### What `--execute` scores
+
+`--src` must be a container or a self-describing stream that FFmpeg reads. A
+raw source (`.yuv`) exits `2`, because no flag gives its frame size.
+
+Before scoring, the source and each encode are decoded to Y4M, and `vmaf` takes
+the frame size from the files it reads. The plan's `source_meta` (including the
+synthetic values of `--smoke` and the fallback after a failed probe) is not used
+for scoring, and a rotated source is scored at its displayed size. If an
+encode's frame size differs from the source's, that cell's score fails and names
+both sizes.
+
+The decode is forced to `yuv420p`, so a 10-bit or 4:2:2 source is **scored at
+8-bit 4:2:0**, not at its own precision.
+
+The decoded files are written whole under `TMPDIR` (the OS temp directory when
+unset) and removed after use: the source for the whole run, plus one encode at a
+time. Each takes about `width x height x 1.5` bytes per frame, roughly 5.6 GB
+per minute of 1080p at 30 fps, so point `TMPDIR` at a volume with room.
+
 ### How the plan is built
 
 1. **Probe** the source: geometry and duration via `ffprobe`, HDR signalling

@@ -166,6 +166,7 @@ static VmafxFrame *pool_frame_new(VmafxFramePool *pool, const VmafxFrameDesc *d)
             free(frame);
             return NULL;
         }
+        frame->color = d->color;
         frame->pool = pool;
         return frame;
     }

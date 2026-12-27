@@ -221,11 +221,9 @@ rules:
     paths:
       include:
         - /core/test/**
-      # Declared exceptions only, one file each:
-      # .config/lint-exceptions.d/vmaf-test-float-identity-via-float-bits.toml.
-      # The test requires this list to equal the live entries there.
-      exclude:
-        - /core/test/test_pelorus_interop.c
+      # No file is excepted. An `exclude:` list here must equal the live entries of
+      # .config/lint-exceptions.d/vmaf-test-float-identity-via-float-bits.toml,
+      # one file each; the test compares the two.
     message: >
       Two computed floating-point values are compared with == or !=. Use
       vmaf_test_identical_f64() / _f32() from core/test/float_bits.h (negate it

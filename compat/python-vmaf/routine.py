@@ -358,9 +358,28 @@ def _correlation_stat(
     xcol: str,
     ycol: str,
 ) -> dict:
-    """PLCC and SROCC of `ycol` against `xcol`."""
-    plcc = df[ycol].corr(df[xcol], method="pearson")
-    srocc = df[ycol].corr(df[xcol], method="spearman")
+    """PLCC and SROCC of `ycol` against `xcol`, unrounded.
+
+    Only rows where both columns are present count. A column left with fewer
+    than two distinct values there (groundtruth or predictions) has no defined
+    correlation and reports NaN: the value the
+    pre-warning pandas stack returned silently, where today's stack warns
+    (and ``pytest`` config ``filterwarnings=error`` escalates scipy's
+    ConstantInputWarning to an error). No rounding is applied here on
+    purpose: the recorded golden expectations in ``python/test/routine_test.py``
+    were taken on a scorer build that tied the dataset's two flat assets, a
+    property of that recording build, not of the statistic (across builds the
+    raw separation is 1.1e-12 to 2.18e-4 with the ordering flipping -- see
+    ``docs/research/2889-reenable-golden-tests.md``), so the tie is the test
+    skip's reason, not something the library reproduces.
+    """
+    pairs = df[[xcol, ycol]].dropna()
+    x = pairs[xcol]
+    y = pairs[ycol]
+    if x.nunique() < 2 or y.nunique() < 2:
+        return {"plcc": np.nan, "srocc": np.nan}
+    plcc = y.corr(x, method="pearson")
+    srocc = y.corr(x, method="spearman")
     return {"plcc": plcc, "srocc": srocc}
 
 
@@ -399,17 +418,22 @@ def _paired_prediction_frame(test_dataset, first_runner_class, second_runner_cla
 def _bootstrap_correlations(df, num_resample, seed_resample):
     """Resample `df` with replacement `num_resample` times, collecting both correlations.
 
-    Returns `(plcc_first, plcc_second, srocc_first, srocc_second)`. `df.sample()`
-    draws from the global numpy RNG, so the seed is set here, immediately before
-    the loop, to keep the draw sequence reproducible for a given `seed_resample`.
+    Returns `(plcc_first, plcc_second, srocc_first, srocc_second)`. The draws
+    use an explicit legacy ``np.random.RandomState(seed_resample)`` handed to
+    ``df.sample(random_state=...)``. Legacy ``RandomState`` streams are stable
+    across numpy releases, pandas feeds ``random_state=None`` straight through
+    to the global ``np.random`` singleton, and a seeded singleton draws the
+    same sequence as a freshly seeded instance, so this reproduces the draw
+    sequence the golden expectations were recorded with while no longer
+    mutating (or depending on) process-global RNG state.
     """
-    np.random.seed(seed_resample)
+    random_state = np.random.RandomState(seed_resample)
     xs = list()
     ys = list()
     xs2 = list()
     ys2 = list()
     for _ in range(num_resample):
-        dfb = df.sample(n=df.shape[0], replace=True)
+        dfb = df.sample(n=df.shape[0], replace=True, random_state=random_state)
         d_stat_first = _correlation_stat(dfb, "groundtruth", "first_prediction")
         d_stat_second = _correlation_stat(dfb, "groundtruth", "second_prediction")
         xs.append(d_stat_first["plcc"])

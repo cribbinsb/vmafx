@@ -29,8 +29,8 @@
  *  fvif_sum_rows().
  *
  *  When `HAVE_HIPCC` is defined (enable_hipcc=true at configure time) the
- *  kernels are built and run. Without it every lifecycle helper returns
- *  -ENOSYS.
+ *  kernels are built and run. Without it init() can succeed, and submit()
+ *  and collect() return -ENOSYS.
  *
  *  The raw planes (ref_raw, dis_raw) come from the context's shared frame
  *  (ADR-1408); the other device buffers are plain hipMalloc allocations.

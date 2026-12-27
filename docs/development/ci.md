@@ -78,16 +78,18 @@ required and which ADR owns it, see
 | File | Purpose |
 | --- | --- |
 | [`required-aggregator.yml`](../../.github/workflows/required-aggregator.yml) | Single required-check aggregator (ADR-0313). |
+| [`aggregator-restart.yml`](../../.github/workflows/aggregator-restart.yml) | Starts the aggregator of a pull request again when its other workflows have completed, and once an hour for lost events ([ADR-3669](../adr/3669-aggregator-one-pass.md)). |
 | [`ci-tier.yml`](../../.github/workflows/ci-tier.yml) | Reusable workflow every pull-request workflow calls first: decides the tier ([ADR-2169](../adr/2169-ci-fewer-runs.md)); no trigger of its own. |
 | [`ci-escalate.yml`](../../.github/workflows/ci-escalate.yml) | Re-runs the suite at the full tier when `ci: full` or `autorelease: cut` is applied (called from `pr-label-lanes.yml`); cancels every running run first and awaits them together within one 180-second bound, then re-runs them; names every run it could not re-run and then fails ([ADR-3279](../adr/3279-msvc-sycl-leg-on-light-tier.md)). |
 | [`lint-and-format.yml`](../../.github/workflows/lint-and-format.yml) `Trivy` | Trivy config + fs scans ([ADR-3330](../adr/3330-ci-trivy-config-fs.md)). |
 | [`lint-and-format.yml`](../../.github/workflows/lint-and-format.yml) | Pre-commit, clang-tidy (changed files plus the whole-tree ratchet, ADR-1142), cppcheck, mypy, registry validate, twin-drift gate (ADR-1135), `buf lint` + `buf breaking` on `proto/` ([API generation](api-generation.md)). |
 | [`lint-and-format.yml`](../../.github/workflows/lint-and-format.yml) `Spectral OpenAPI Lint` | Spectral (`spectral:oas`) on `api/openapi/` ([API generation](api-generation.md), [ADR-3331](../adr/3331-ci-spectral-openapi-lint.md)). |
-| [`standards-gate.yml`](../../.github/workflows/standards-gate.yml) | Required HISS and context verification and the fail-closed duplicate-implementation scan. |
+| [`standards-gate.yml`](../../.github/workflows/standards-gate.yml) | Required HISS and context verification and the fail-closed duplicate-implementation scan. The advisory `Verify All` job checks out `github.event.pull_request.head.sha` on `ubuntu-26.04`, runs `make verify-all`, and publishes the log and a sha256 receipt as the `verify-all-<run id>-<run attempt>` artifact (issue #3645); every step has its own time limit and their sum stays below the job limit, so a `make verify-all` cut off after 25 minutes still leaves the partial log and a receipt with `exit_code=none`; macOS/Windows HISS replay remains in the Standards matrix. |
 | [`rule-enforcement.yml`](../../.github/workflows/rule-enforcement.yml) | ADR-0100, 0106, 0108 and 0165 process gates. |
 | [`tests-and-quality-gates.yml`](../../.github/workflows/tests-and-quality-gates.yml) | Netflix golden, sanitizers, tiny-AI, MCP, coverage, assertion density, the test-suite registry and tooling suite (`Tooling Tests`) and the Python package suites (`Python Package Tests (<suite>)`); which job runs which test suite: [test suites](test-suites.md). |
 | [`security-scans.yml`](../../.github/workflows/security-scans.yml) | Semgrep, CodeQL, Gitleaks, Dependency Review and the OpenSSF Scorecard PR policy (`Scorecard PR Gate`, ADR-1247). |
 | [`libvmaf-build-matrix.yml`](../../.github/workflows/libvmaf-build-matrix.yml) | Cross-platform, cross-backend libvmaf build matrix: 17 lanes, six of them required. |
+| [`mingw-clang-cross.yml`](../../.github/workflows/mingw-clang-cross.yml) | Linux clang/lld → Windows MinGW shared CPU-only DLL build, import-thunk checks and Windows `vmafx.exe` smoke test. On PRs, `libvmaf-build-matrix.yml` calls this lane when the `mingw_clang_cross` impact selector matches its source, build-tool or workflow inputs, including on the light tier; the `MinGW clang cross` gate requires the selected work to succeed. Master pushes and manual dispatch still run the cross workflow directly. |
 | [`build.yml`](../../.github/workflows/build.yml) | One all-backend build per OS (`Linux Intel LLVM`, `macOS Clang+Metal`, `Windows MSVC+CUDA (full)`), alongside the matrix; required since ADR-1297. |
 | [`go-ci.yml`](../../.github/workflows/go-ci.yml) | Required Go modernization, vet, security scan, runner smoke and tests (ADRs 1238 and 1338). |
 | [`ffmpeg-integration.yml`](../../.github/workflows/ffmpeg-integration.yml) | FFmpeg plus libvmaf build (Linux GCC, macOS Clang, SYCL). |
@@ -542,12 +544,10 @@ commit ever gets a complete verdict ([ADR-1673](../adr/1673-master-runs-not-canc
 - The Required Checks Aggregator follows the same SHA group rule on master, and
   on a PR ref cancels only on `synchronize`
   ([ADR-3557](../adr/3557-aggregator-same-head-queue.md)). Re-running the
-  aggregator of an old master head no longer cancels the newest one. On a PR
-  ref, re-running an older head's `synchronize` run still cancels the current
-  head's run, while re-running an `edited` twin waits as pending. Every head of
-  a pull request shares that ref group, so re-run a cancelled aggregator only
-  when no aggregator run of the same pull request, on any head, is running or
-  pending.
+  aggregator of an old master head no longer cancels the newest one. A re-run
+  (attempt 2 and later) has a group of its own, so on a PR ref it neither
+  cancels nor replaces another aggregator run
+  ([ADR-3669](../adr/3669-aggregator-one-pass.md)).
 - Blocks that must serialise keep their group and are listed with a reason in
   `scripts/ci/tests/test_master_concurrency_contract.py`: `dev-container-publish.yml`
   (registry publish), `release-please.yml` (one release PR per push),
@@ -753,6 +753,49 @@ absent or skipped, never failed: the names the run's CI tier does not owe, the
 `pullRequestOnly` names on a push or dispatch event, and a hardware lane whose
 operator switch is off. `scripts/ci/tests/test_aggregator_absent_fails.py`
 runs the embedded script against both rules.
+
+### One pass on pull requests
+
+On a pull request the aggregator holds no runner while other workflows are
+queued or running ([ADR-3669](../adr/3669-aggregator-one-pass.md)). It looks once:
+
+| State of the head | Result |
+| --- | --- |
+| A required check is missing or running, and a workflow is still active | Red, "Not decided yet", with the names of the active workflows and of the checks that failed so far |
+| Every required check has reported | The verdict, by the rules above |
+| Every workflow has ended, an owed check is not registered yet | Two minutes for it to appear, in every attempt, then red; the hourly sweep looks again |
+| Every workflow has ended, the checks do not settle | Up to 15 more looks, at most 60 seconds apart, then red |
+
+A workflow counts as active by its newest run on the head; an older `Rules` run
+that an edit has replaced holds nothing up. While a required check still runs,
+the older run counts too, because the check may be its own.
+
+So a red aggregator on a pull request with running checks is normal. You do not
+have to re-run it: `aggregator-restart.yml` does that when the last workflow
+completes. It leaves these alone and prints the reason:
+
+- a commit that is the head of no open pull request, or of drafts only;
+- a run that waits for the approval of a fork's workflows;
+- a verdict that no later workflow result can have changed;
+- a run with 45 attempts or older than 29 days. Push a commit or edit the pull
+  request to get a new run.
+
+The newest aggregator run of a commit decides, by the time it was created. A
+re-run of an older one does not replace its result, so re-run the newest. Two pull
+requests can have the same commit: if a draft created the newest run, its red
+result stands, and an edit of the ready pull request creates a newer run.
+
+In case GitHub lost an event, an hourly sweep reads the open pull requests in
+shares of at most about 40. The number of shares is 1, 2, 4 and so on: with 110
+open pull requests it is 4, and each one is read every fourth hour.
+The sweep also starts a run that broke off before it gave a verdict. It fails,
+rather than leaving some out, when there are more than 3000 open pull requests.
+A new workflow with a `pull_request` trigger must be added to the list in
+`aggregator-restart.yml`; `scripts/ci/tests/test_aggregator_restart.py` fails
+until it is.
+
+Merge-queue entries, master pushes and manual runs wait for their checks as
+before. The next paragraph describes that polling.
 
 The aggregator's GitHub API calls retry HTTP 5xx answers for 15 minutes; an
 exhausted retry fails as `Transient GitHub API failure:` and judges no check.

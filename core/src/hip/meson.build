@@ -2,67 +2,24 @@
 # SPDX-License-Identifier: EUPL-1.2
 
 # Included from core/src/meson.build via `subdir('hip')`. Paths
-# below are relative to core/src/hip/. The feature stubs live
-# under core/src/feature/hip/, so we use a `..` walk to reach
-# them — same shape ADR-0175 uses for the Vulkan scaffold.
+# below are relative to core/src/hip/. The feature extractors live
+# under core/src/feature/hip/, so we use a `..` walk to reach them.
 #
-# Scaffold-only (ADR-0209 / T7-10): every entry point returns -ENOSYS
-# until the kernels land, so the build has no HIP / ROCm SDK
-# requirement yet. The dependency() probe below stays optional and
-# is only consulted if the toolchain happens to expose pkg-config
-# metadata for `hip-lang`; the scaffold compiles cleanly on a stock
-# Ubuntu runner without any AMD packages installed.
-# Kernel-template helpers (T7-10 first-consumer / ADR-0241):
+# The HIP runtime is required: configuration fails when neither the
+# `hip-lang` dependency nor `amdhip64` with `hip/hip_runtime_api.h`
+# is found (see the runtime linkage block below).
+#
 # `kernel_template.c` carries the per-frame async lifecycle helpers
 # (stream + event pair + readback alloc/free) that mirror
-# `cuda/kernel_template.h`. Bodies return -ENOSYS while the runtime
-# is absent; the runtime PR (T7-10b) replaces them with real HIP
-# calls without touching consumer TUs.
+# `cuda/kernel_template.h`. Not every extractor below calls them:
+# integer_adm_hip.c, integer_vif_hip.c and ssimulacra2_hip.c, for
+# example, manage their own streams and buffers.
 #
-# `feature/hip/integer_psnr_hip.c` is the first kernel-template
-# consumer — registers `vmaf_fex_psnr_hip` and exercises every
-# template helper in init/submit/collect/close. -ENOSYS at the
-# template layer surfaces verbatim through the consumer.
-#
-# `feature/hip/ciede_hip.c` is the third kernel-template consumer
-# (ADR-0257) — registers `vmaf_fex_ciede_hip` and mirrors the CUDA
-# twin (`feature/cuda/integer_ciede_cuda.c`). Same scaffold posture:
-# the consumer compiles host-only and `init()` surfaces -ENOSYS
-# through the kernel-template helpers until T7-10b lands real
-# `hipStreamCreate` / `hipMemcpyAsync` bodies.
-#
-# `feature/hip/float_moment_hip.c` is the fourth kernel-template
-# consumer (ADR-0258) — registers `vmaf_fex_float_moment_hip` and
-# mirrors the CUDA twin (`feature/cuda/integer_moment_cuda.c`).
-# Same scaffold posture as the third consumer; emits four features
-# (`float_moment_ref{1st,2nd}`, `float_moment_dis{1st,2nd}`) once
-# the runtime kernel arrives.
-# `feature/hip/integer_motion_v2_hip.c` is the sixth kernel-template
-# consumer (ADR-0267) — registers `vmaf_fex_integer_motion_v2_hip`
-# and mirrors the CUDA twin
-# (`feature/cuda/integer_motion_v2_cuda.c`). Pins the **temporal**
-# extractor shape (`VMAF_FEATURE_EXTRACTOR_TEMPORAL` flag,
-# `flush()` callback) and the ping-pong buffer carry-over needed
-# for motion-class metrics. Same scaffold posture: `init()`
-# returns -ENOSYS until T7-10b.
-#
-# `feature/hip/float_motion_hip.c` is the seventh kernel-template
-# consumer (ADR-0270) — registers `vmaf_fex_float_motion_hip` and
-# mirrors the CUDA twin (`feature/cuda/float_motion_cuda.c`). Pins
-# the temporal-extractor shape with a raw-pixel cache + blurred-frame
-# ping-pong (`uintptr_t ref_in` + `uintptr_t blur[2]` slots tracked
-# outside the kernel-template's readback bundle); emits two features
-# (`VMAF_feature_motion_score`, `VMAF_feature_motion2_score`) once
-# the runtime kernel arrives.
-#
-# `feature/hip/float_ssim_hip.c` is the eighth kernel-template
-# consumer (ADR-0271) — registers `vmaf_fex_float_ssim_hip` and
-# mirrors the CUDA twin (`feature/cuda/integer_ssim_cuda.c`, despite
-# its filename emits `float_ssim`). Pins the two-dispatch + five
-# intermediate float buffers shape; emits one feature
-# (`float_ssim`) once the runtime kernel arrives. v1: scale=1 only,
-# auto-decimation rejected at init with -EINVAL (mirrors the CUDA
-# twin's validation).
+# The device kernels are built only with `enable_hipcc=true`. Without
+# it the extractors still compile and register, but every path that
+# needs a kernel returns -ENOSYS: some extractors report it from
+# `init()`, others only from `submit()`. A successful `init()` does not
+# prove that the device kernels are present.
 hip_sources += files(
     'common.c',
     'picture_hip.c',
@@ -93,18 +50,18 @@ hip_sources += files(
     # T7-10b first real kernel: float_psnr_hip (ADR-0254). Registered under
     # `#if HAVE_HIP` in feature_extractor.c. With `enable_hipcc=true` the
     # HSACO blob is embedded and the kernel runs on device; without it
-    # init() returns -ENOSYS (same scaffold-posture as the other consumers).
+    # init() fails.
     '../feature/hip/float_psnr_hip.c',
     # integer_vif_hip: real HIP port of the integer VIF extractor.
     # Eight kernels in integer_vif/vif_statistics.hip (four vertical +
     # four horizontal, one per scale); compiled to HSACO when
-    # enable_hipcc=true. Without it init() returns -ENOSYS.
+    # enable_hipcc=true. Without it init() fails.
     '../feature/hip/integer_vif_hip.c',
     # T7-10b batch-2 twelfth consumer: float_adm_hip (ADR-0468). Mirrors the
     # CUDA twin `feature/cuda/float_adm_cuda.c` — 4-stage DWT+CSF+CM
     # pipeline, 16 launches per frame, host double-precision reduction.
     # With `enable_hipcc=true` the HSACO blob runs on device; without it
-    # init() returns -ENOSYS.
+    # submit() returns -ENOSYS.
     '../feature/hip/float_adm_hip.c',
     # integer_cambi_hip: HIP port of CAMBI extractor.
     # Registered as #if HAVE_HIP entry in feature_extractor.c.
@@ -116,10 +73,9 @@ hip_sources += files(
     # `core/src/feature/feature_extractor.cpp` adds the extern + registry
     # entry for each so `vmaf_get_feature_extractor_by_name` resolves.
     #
-    # Scaffold posture: without `enable_hipcc=true` each init() returns
-    # -ENOSYS (same contract as the prior consumers); with hipcc the
-    # HSACO blob runs where the kernel is real, otherwise the extractor
-    # surfaces "found but runtime not ready" through dispatch.
+    # Without `enable_hipcc=true` init() fails, except in
+    # float_vif_hip.c and integer_psnr_hvs_hip.c: their init() can succeed
+    # and submit() returns -ENOSYS. With it the HSACO blobs run on device.
     '../feature/hip/float_vif_hip.c',
     '../feature/hip/integer_adm_hip.c',
     '../feature/hip/integer_ms_ssim_hip.c',
@@ -130,21 +86,17 @@ hip_sources += files(
     # twins, device-resident since ADR-1384: both run the one SpEED chain of
     # speed_hip_pipeline.c (kernels: feature/hip/speed/speed_pipeline.hip),
     # with no host stage and one wait per frame. Without enable_hipcc=true
-    # init() returns -ENOSYS (scaffold posture).
+    # init() fails.
     '../feature/hip/speed_chroma_hip.c',
     '../feature/hip/speed_temporal_hip.c',
     '../feature/hip/speed_hip_pipeline.c',
-    # ADR-0537: weak fallback definitions for HSACO blob symbols whose
-    # .hip kernel sources don't yet build standalone via `hipcc --genco`
-    # (currently the four integer_adm kernels). Keeps the link succeed
-    # under `enable_hipcc=true`; xxd-embedded real blobs override these
-    # weak symbols at link time once the corresponding kernel is added
-    # to `hip_kernel_sources` in src/meson.build. The file is now
-    # committed alongside this reference (PR #1297 removed a dangling
-    # version of this entry; this PR adds the actual file).
+    # ADR-0537: place for weak fallback definitions of HSACO blob symbols
+    # whose .hip kernel source does not build with `hipcc --genco` yet. It
+    # defines none today: all kernels, the four integer_adm ones included
+    # (ADR-0539), are in `hip_kernel_sources` in src/meson.build.
     '../feature/hip/hip_hsaco_stubs.c',
     # Note: speed_chroma_hip.c and speed_temporal_hip.c are already included
-    # above (ADR-0964 block, lines ~120-126). The ADR-0852 duplicate wiring
+    # above (ADR-0964 / ADR-1384 block). The ADR-0852 duplicate wiring
     # has been removed to prevent duplicate-symbol link errors.
 )
 

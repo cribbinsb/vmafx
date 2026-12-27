@@ -312,8 +312,13 @@ vmaf_flush_sycl(vmaf);
 ```
 
 The path holds the **luma plane only**, and the extractors get no host picture
-([ADR-1688](../adr/1688-sycl-zero-copy-luma-only-admission.md)). Each call to
-`vmaf_read_pictures_sycl()` first checks every registered feature extractor.
+([ADR-1688](../adr/1688-sycl-zero-copy-luma-only-admission.md)). A model that
+declares a `conversion_target` is refused here before any frame is counted,
+even when the imported luma format matches the target; submit a target-coloured
+device frame through the VMAFx frame API instead
+([device frames](vmafx/device-frames.md#device-frames-and-a-models-conversion-target)).
+Each call to `vmaf_read_pictures_sycl()` first checks every registered feature
+extractor.
 It returns `-ENOTSUP` before counting the frame, with one libvmaf error line
 naming each extractor that cannot run on luma alone:
 

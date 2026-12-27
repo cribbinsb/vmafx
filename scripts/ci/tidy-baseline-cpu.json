@@ -4,7 +4,7 @@
   "generator": "scripts/ci/tidy-ratchet.py",
   "clang_tidy_version": "22.1.8",
   "cc_version": "gcc-15 (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
-  "tus": 560,
+  "tus": 561,
   "measured_sources": [
     "cmd/vmafx-node/bpf/rclone_bypass.bpf.c",
     "compat/python-vmaf/matlab/STMAD_2011_MatlabCode/ical_stat.c",
@@ -430,6 +430,7 @@
     "core/test/test_path_utf8.c",
     "core/test/test_pdjson.c",
     "core/test/test_pdjson_stack_increment.c",
+    "core/test/test_pelorus_interop.c",
     "core/test/test_pelorus_udu_wrap.c",
     "core/test/test_perceptual_weight.c",
     "core/test/test_pic_preallocation.c",
@@ -577,5 +578,21 @@
     "compat/python-vmaf/matlab/strred/matlabPyrTools/MEX/edges.c": 6,
     "compat/python-vmaf/matlab/strred/matlabPyrTools/MEX/pointOp.c": 1
   },
-  "nolint_uncited": {}
+  "nolint_uncited": {},
+  "scoped_updates": [
+    {
+      "sources": [
+        "core/test/test_pelorus_interop.c"
+      ],
+      "clang_tidy_version": "22.1.8",
+      "changes": {
+        "measured_sources": {
+          "added": [
+            "core/test/test_pelorus_interop.c"
+          ]
+        }
+      },
+      "previous_baseline_sha256": "5dd284d3f556709a4db48f906505a71ecc7ce8f1f6bd6975c5fb44b6985561b8"
+    }
+  ]
 }
