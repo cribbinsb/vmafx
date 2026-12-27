@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from scripts.docs.check_doc_links import (
     EXIT_FINDINGS,
     EXIT_SUCCESS,
     EXIT_UNREADABLE,
+    extract_anchors,
     iter_link_target_spans,
     main,
     mask_fenced_code_blocks,
@@ -39,7 +41,7 @@ def test_positive(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     target_page.write_text(
         "# Target Page\n\n"
         "## Sub Section\n\n"
-        "Explicit target {#explicit-id}\n\n"
+        "## Explicit target {#explicit-id}\n\n"
         '<a id="html-id"></a>\n',
         encoding="utf-8",
     )
@@ -125,6 +127,76 @@ def test_boundary(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert rc == EXIT_SUCCESS
     out, _ = capsys.readouterr()
     assert "4 links checked in 1 files" in out
+
+
+def test_spaced_attribute_list_anchors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify spaced and mixed attribute-list IDs anchor like the unspaced form."""
+    docs_api = tmp_path / "docs" / "api"
+    docs_api.mkdir(parents=True)
+
+    target_page = docs_api / "target.md"
+    target_page.write_text(
+        "# Target Page\n\n"
+        "## Unspaced heading {#plain-id}\n\n"
+        "## Spaced heading { #spaced-id }\n\n"
+        "## Mixed heading { .class #mixed-id }\n\n"
+        "## Trailing attrs { #trailing-id .class }\n\n",
+        encoding="utf-8",
+    )
+
+    doc = docs_api / "spaced.md"
+    doc.write_text(
+        "# Spaced Attribute Lists\n\n"
+        "[Unspaced](target.md#plain-id)\n"
+        "[Spaced](target.md#spaced-id)\n"
+        "[Mixed](target.md#mixed-id)\n"
+        "[Trailing](target.md#trailing-id)\n",
+        encoding="utf-8",
+    )
+
+    rc = main(["--root", str(tmp_path), str(doc)])
+    assert rc == EXIT_SUCCESS
+    out, _ = capsys.readouterr()
+    assert "4 links checked in 1 files" in out
+
+
+def test_spaced_attribute_list_missing_anchor_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify a planted missing spaced-form ID is still reported and the slug never leaks."""
+    docs_api = tmp_path / "docs" / "api"
+    docs_api.mkdir(parents=True)
+
+    target_page = docs_api / "target.md"
+    target_page.write_text(
+        "# Target Page\n\n"
+        "## Spaced heading { #spaced-id }\n\n"
+        "## Mixed heading { .class #mixed-id }\n\n",
+        encoding="utf-8",
+    )
+
+    doc = docs_api / "spaced.md"
+    doc.write_text(
+        "# Spaced Attribute Lists\n\n"
+        "[Bad spaced](target.md#no-such-spaced-id)\n"
+        "[Bad mixed](target.md#no-such-mixed-id)\n"
+        "[Natural slug](target.md#spaced-heading)\n"
+        "[Leaked slug](target.md#spaced-heading-spaced-id)\n",
+        encoding="utf-8",
+    )
+
+    rc = main(["--root", str(tmp_path), str(doc)])
+    assert rc == EXIT_FINDINGS
+    out, _ = capsys.readouterr()
+    assert "missing anchor target.md#no-such-spaced-id" in out
+    assert "missing anchor target.md#no-such-mixed-id" in out
+    assert any(
+        line.endswith("missing anchor target.md#spaced-heading") for line in out.splitlines()
+    )
+    assert any(
+        line.endswith("missing anchor target.md#spaced-heading-spaced-id")
+        for line in out.splitlines()
+    )
 
 
 def test_duplicate_heading_hyphen_suffix_refused(
@@ -372,3 +444,53 @@ def test_parse_links_f3_escaped_brackets() -> None:
     assert parse_links("[outer \\[x](docs/i.md) more](docs/o.md)\n") == [(1, "docs/i.md")]
     assert parse_links("\\[x]: docs/x.md\n\nSee [x].\n") == []
     assert parse_links("\\\\[x]: docs/x.md\n\nSee [x].\n") == []
+
+
+# Markdown source and the IDs Python-Markdown (attr_list, toc) renders for it.
+ANCHOR_CASES = {
+    "boundary": ("## H { #bad!id }\n", {"bad!id"}),
+    "prose": ("See { see #3504 }.\n\nSee { see #3504 }\n\n- item { #li }\n", set()),
+    "lone-list": ("{ #alone }\n\n## H\n{ #after-heading }\n", {"h"}),
+    "split-list": ("## Heading\n\n{\n.x #ghost}\n", {"heading"}),
+    "trailing-text": ("## H { #id } trailing text\n", {"h-id-trailing-text"}),
+    "glued": ("## H{#glued}\n", {"hglued"}),
+    "inner-brace": ("## a {x} b { #y }\n", {"a-x-b-y"}),
+    "code-span": ("## `x {#no}`\n\n`y`{ .c #code }\n", {"x-no", "code"}),
+    "code-block": ("para\n\n    **b**{ #block }\n", set()),
+    "code-span-inline": ("`**b**{ #span } x`\n", set()),
+    "own-line-inner-brace": ("para\n{ #a } b }\n", set()),
+    "indented-hash": ("para\n    ## No heading\n", set()),
+    "no-id": ("## H { .class }\n", {"h"}),
+    "last-id": ("## H {: #a id=b }\n", {"b"}),
+    "reserved": ("## Same {#same}\n\n## Same\n\n## Same\n", {"same", "same_1", "same_2"}),
+    "reserved-later": ("## Late\n\n## Z { #late }\n", {"late", "late_1"}),
+    "numbered": ("## Same\n\n## Same_1\n\n## Same\n", {"same", "same_1", "same_2"}),
+    "empty-slug": ("## !!!\n\n## ???\n", {"_1", "_2"}),
+    "own-line": ("para\n{ #own }\n\n!!! note\n    body\n    { #adm }\n", {"own", "adm"}),
+    "inline": ("**b**{ #bold } x\n\n[l](u){ #link }\n", {"bold", "link"}),
+    "cell-and-term": (
+        "| a |\n|---|\n| x { #cell } |\n\nTerm { #term }\n:   def\n",
+        {"cell", "term"},
+    ),
+}
+
+
+@pytest.mark.parametrize(  # type: ignore[untyped-decorator]  # pytest is untyped for the mypy gate (--no-site-packages)
+    ("source", "expected"), ANCHOR_CASES.values(), ids=ANCHOR_CASES.keys()
+)
+def test_anchors_fixed_expectations(tmp_path: Path, source: str, expected: set[str]) -> None:
+    """Verify the collected anchors without needing the renderer."""
+    page = tmp_path / "page.md"
+    page.write_text(source, encoding="utf-8")
+    assert extract_anchors(page) == expected
+
+
+@pytest.mark.parametrize(  # type: ignore[untyped-decorator]  # pytest is untyped for the mypy gate (--no-site-packages)
+    ("source", "expected"), ANCHOR_CASES.values(), ids=ANCHOR_CASES.keys()
+)
+def test_anchors_match_renderer(source: str, expected: set[str]) -> None:
+    """Verify the expectations are what Python-Markdown renders."""
+    markdown = pytest.importorskip("markdown")
+    extensions = ["admonition", "attr_list", "def_list", "tables", "toc"]
+    html = markdown.markdown(source, extensions=extensions)
+    assert set(re.findall(r'\bid="([^"]*)"', html)) == expected

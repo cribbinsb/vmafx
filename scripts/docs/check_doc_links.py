@@ -179,34 +179,107 @@ def mask_indented_code_blocks(text: str) -> str:
     return "".join(out)
 
 
+# Attribute lists as Python-Markdown's attr_list extension reads them: a heading
+# (or definition term, or table cell) wants whitespace before a list that ends
+# it, another block wants the list on a last line of its own, and an inline
+# element wants the list directly behind it. A list anywhere else is text.
+_ATTR_LIST_PAT = r"\{:?[ ]*([^}\n ][^\n]*)[ ]*\}"
+_HEADER_LIST_RE = re.compile(rf"[ ]+{_ATTR_LIST_PAT}[ ]*$")
+_BLOCK_LIST_RE = re.compile(rf"^[ \t]*{_ATTR_LIST_PAT}[ ]*$")
+_INLINE_LIST_RE = re.compile(r"(?<=[)\]*_`])\{:?[ ]*([^}\n ][^\n]*?)[ ]*\}")
+_CELL_LIST_RE = re.compile(r"[ ]+\{:?[ ]*([^}\n |][^\n|]*?)[ ]*\}(?=[ ]*\|)")
+_ATTR_TOKEN_RE = re.compile(
+    r"""(?P<quoted>[^ =}]+=(?:".*?"|'.*?'))|(?P<pair>[^ =}]+=[^ =}]+)|(?P<word>[^ =}]+)|[ ]"""
+)
+_HEADING_RE = re.compile(r"^([ \t]*)#{1,6}\s+(.*?)(?:\s+#+)?$")
+# A following setext underline or ":" definition makes a line a heading or term.
+_HEADERLIKE_NEXT_RE = re.compile(r"^[ ]{0,3}(?:=+|-+)[ ]*$|^[ \t]*:[ \t]")
+
+
+def _attr_list_id(content: str) -> str | None:
+    """Return the ID an attribute list assigns; None without one or if rejected."""
+    anchor: str | None = None
+    pos = 0
+    # HISS-02: bounded by len(content); every token consumes at least one character.
+    while match := _ATTR_TOKEN_RE.match(content, pos):
+        pos = match.end()
+        word = match.group("word")
+        pair = match.group("quoted") or match.group("pair")
+        if word and word.startswith("#"):
+            anchor = word[1:]
+        elif pair and pair.startswith("id="):
+            anchor = pair[3:].strip("\"'")
+    # attr_list leaves a block list with an inner closing brace as plain text.
+    return None if "}" in content[pos:] else anchor
+
+
+def _text_line_ids(line: str, masked: str, previous: str, following: str) -> Iterator[str | None]:
+    """Yield the IDs of attribute lists on a line that is not an ATX heading."""
+    inline = [m for m in _INLINE_LIST_RE.finditer(line) if masked[m.start()] == "{"]
+    # HISS-02: bounded by the number of attribute lists on the line.
+    for match in inline:
+        # An inline list is read up to its first closing brace.
+        yield _attr_list_id(match.group(1))
+    if masked.lstrip().startswith("|"):
+        # HISS-02: bounded by the number of table cells on the line.
+        for match in _CELL_LIST_RE.finditer(masked):
+            yield _attr_list_id(match.group(1))
+    last: re.Match[str] | None = None
+    if _HEADERLIKE_NEXT_RE.match(following):
+        last = _HEADER_LIST_RE.search(masked)
+    elif previous.strip() and not _HEADING_RE.match(previous):
+        last = _BLOCK_LIST_RE.match(masked)
+    if last:
+        yield _attr_list_id(last.group(1))
+
+
+def _unique_id(slug: str, used: set[str]) -> str:
+    """Number a heading ID the way Python-Markdown's toc extension does."""
+    # HISS-02: each pass tries a new suffix, so at most len(used) + 1 passes.
+    while slug in used or not slug:
+        match = re.match(r"^(.*)_([0-9]+)$", slug)
+        slug = f"{match.group(1)}_{int(match.group(2)) + 1}" if match else f"{slug}_1"
+    used.add(slug)
+    return slug
+
+
 def extract_anchors(path: Path) -> set[str]:
     """Extract heading slugs, explicit IDs, and HTML IDs from a Markdown file."""
     text = path.read_text(encoding="utf-8")
-    masked = mask_fenced_code_blocks(text)
+    masked = mask_indented_code_blocks(mask_fenced_code_blocks(text))
     anchors: set[str] = set()
+    slugged: list[str] = []
+    lines = masked.splitlines()
 
-    for match in re.finditer(r"\{#([A-Za-z0-9_\-]+)\}", masked):
-        anchors.add(match.group(1))
+    # HISS-02: bounded by line count of the file.
+    for index, line in enumerate(lines):
+        plain = mask_inline_code_spans(line)
+        heading = _HEADING_RE.match(line)
+        if not heading:
+            previous = lines[index - 1] if index else ""
+            following = lines[index + 1] if index + 1 < len(lines) else ""
+            anchors.update(filter(None, _text_line_ids(line, plain, previous, following)))
+            continue
+        title = heading.group(2)
+        found = _HEADER_LIST_RE.search(plain[: heading.end(2)], heading.start(2))
+        if found and "}" not in found.group(1):
+            explicit = _attr_list_id(found.group(1))
+            if explicit:
+                anchors.add(explicit)
+                continue
+            title = line[heading.start(2) : found.start()]
+        if len(heading.group(1)) < _TOP_CODE_COLUMNS:
+            slugged.append(title.strip())
+
+    # toc reserves every explicit ID before it numbers the first heading slug.
+    used = set(anchors)
+    anchors.update(_unique_id(slugify(title), used) for title in slugged)
+
     for match in re.finditer(
         r"""<[a-zA-Z0-9_\-]+(?:\s+[^>]*)?\b(?:id|name)=["']([A-Za-z0-9_\-]+)["']""",
         masked,
     ):
         anchors.add(match.group(1))
-
-    slug_counts: dict[str, int] = {}
-    for line in masked.splitlines():
-        heading_match = re.match(r"^[ ]{0,3}#{1,6}\s+(.*?)(?:\s+#+)?$", line)
-        if not heading_match:
-            continue
-        heading = re.sub(r"\{#[^}]+\}", "", heading_match.group(1)).strip()
-        slug = slugify(heading)
-        if not slug:
-            continue
-        count = slug_counts.get(slug, 0)
-        slug_counts[slug] = count + 1
-        # python-markdown's toc extension numbers a repeated id with "_N".
-        unique_slug = slug if count == 0 else f"{slug}_{count}"
-        anchors.add(unique_slug)
     return anchors
 
 
