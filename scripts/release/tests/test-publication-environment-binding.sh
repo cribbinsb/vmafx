@@ -23,7 +23,14 @@ workflow_paths = (
     ".github/workflows/supply-chain.yml",
     ".github/workflows/docker-publish-production.yml",
     ".github/workflows/docker-publish-operator-node.yml",
+    ".github/workflows/release-image.yml",
 )
+# The reusable workflow that builds, signs and attests the multi-platform images
+# (SLSA Build Level 3). A job that calls it cannot carry `environment:`; the
+# called jobs do, and they hold the credentials.
+IMAGE_WORKFLOW = workflow_paths[3]
+IMAGE_WORKFLOW_CALL = f"./{IMAGE_WORKFLOW}"
+CALLER_GUARD = "github.repository == 'vidiko/vmafx'"
 # ADR-1356: GitHub-native build provenance. Job -> (the job whose `hashes`
 # output names the subjects, the workflow artifact carrying the bundle).
 PROVENANCE_JOBS = {
@@ -38,6 +45,22 @@ ATTEST_USES = re.compile(
 # tag, so it can never run there (v1.0.0-rc.2).
 USES_LINE = re.compile(r"(?m)^\s*(?:- )?uses:\s+(\S+)\s*$")
 PINNED_REF = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
+# Actions a workflow that signs images may use. None restores a shared cache:
+# setup-buildx-action has one, which `cache-binary: false` turns off, and
+# build-push-action uses one only with the cache inputs refused below.
+CACHE_FREE_ACTIONS = {
+    "actions/attest",
+    "actions/attest-build-provenance",
+    "actions/checkout",
+    "actions/download-artifact",
+    "actions/upload-artifact",
+    "anchore/sbom-action/download-syft",
+    "docker/build-push-action",
+    "docker/login-action",
+    "docker/metadata-action",
+    "docker/setup-buildx-action",
+    "sigstore/cosign-installer",
+}
 VERIFY_TARGETS = {
     "docker-publish-production.yml": (
         '"${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@'
@@ -329,16 +352,130 @@ def validate_attachment(block: str) -> None:
             raise AssertionError(f"supply-chain.yml does not attach {artifact_path}")
 
 
+def called_workflow(block: str) -> str | None:
+    match = re.search(r"(?m)^    uses:\s+(\S+)$", block)
+    return match.group(1) if match else None
+
+
+def validate_no_shared_cache(relative_path: str, texts: dict[str, str]) -> None:
+    """No image signed here takes layers or tools that another build left.
+
+    SLSA Build Level 3 ("Isolated") asks that one build cannot feed a cache
+    that another build uses. The local actions a workflow calls count too.
+    """
+    text = active_text(texts[relative_path])
+    if re.search(r"\bcache-(?:from|to)\b|\btype=gha\b", text):
+        raise AssertionError(f"{relative_path}: a signing job uses a shared cache")
+    if re.search(r"\bdocker\s+(?:buildx\s+)?(?:build|bake)\b", text):
+        raise AssertionError(f"{relative_path}: an image is built outside build-push-action")
+    for used in re.findall(r"(?m)^\s*(?:- )?uses:\s+(\S+)", text):
+        if used == IMAGE_WORKFLOW_CALL:
+            continue
+        if used.startswith("./"):
+            action = f"{used[2:]}/action.yml"
+            if action not in texts:
+                raise AssertionError(f"{relative_path}: {used} is not checked for a cache")
+            validate_no_shared_cache(action, {**texts, relative_path: ""})
+        elif used.partition("@")[0] not in CACHE_FREE_ACTIONS:
+            raise AssertionError(f"{relative_path}: {used} may restore a shared cache")
+    if text.count("docker/setup-buildx-action@") != text.count("cache-binary: false"):
+        raise AssertionError(f"{relative_path}: buildx may come from a shared cache")
+
+
+def validate_image_workflow(texts: dict[str, str]) -> None:
+    """The called workflow signs what it built; only its caller can start it."""
+    text = active_text(texts[IMAGE_WORKFLOW])
+    triggers = re.search(r"(?ms)^on:\n(.*?)(?=^\S)", text)
+    if triggers is None or re.findall(r"(?m)^  (\S+):", triggers.group(1)) != ["workflow_call"]:
+        raise AssertionError(f"{IMAGE_WORKFLOW}: must be started by workflow_call only")
+    blocks = jobs(text)
+    if set(blocks) != {"build", "publish"}:
+        raise AssertionError(f"{IMAGE_WORKFLOW}: unexpected jobs {sorted(blocks)}")
+    build = blocks["build"]
+    if "download-artifact" in build:
+        raise AssertionError(f"{IMAGE_WORKFLOW}: the build job imports an artifact")
+    validate_no_shared_cache(IMAGE_WORKFLOW, texts)
+    # Built, signed and attested in one job, in this order, all on one digest.
+    position = -1
+    for snippet in (
+        "        id: push\n",
+        "        uses: docker/build-push-action@",
+        "DIGEST: ${{ steps.push.outputs.digest }}\n",
+        'cosign sign --yes "${IMAGE}@${DIGEST}"\n',
+        "        uses: actions/attest-build-provenance@",
+        "subject-digest: ${{ steps.push.outputs.digest }}\n",
+    ):
+        found = build.find(snippet, position + 1)
+        if found < 0:
+            raise AssertionError(f"{IMAGE_WORKFLOW}: build lacks {snippet.strip()!r} in order")
+        position = found
+    if "continue-on-error" in text:
+        raise AssertionError(f"{IMAGE_WORKFLOW}: a failed step must fail the image")
+    for job, block in blocks.items():
+        if not re.search(r"(?m)^    environment:\s+release-publish$", block):
+            raise AssertionError(f"{IMAGE_WORKFLOW}: {job} is not bound to release-publish")
+        # Any repository can call a public reusable workflow, and the run then
+        # signs as this file. Only a call from this repository may start a job.
+        if re.findall(r"(?m)^    if:.*$", block) != [f"    if: {CALLER_GUARD}"]:
+            raise AssertionError(f"{IMAGE_WORKFLOW}: {job} runs for a call from any repository")
+        validate_signing_steps(job, block)
+
+
+def validate_signing_steps(job: str, block: str) -> None:
+    """A step that signs or attests carries no condition that could skip it."""
+    steps = re.split(r"(?m)^(?=      - )", block)[1:]
+    for step in steps:
+        signs = "cosign sign" in step or "cosign attest" in step or "actions/attest" in step
+        if signs and re.search(r"(?m)^(?:      - |        )if:", step):
+            raise AssertionError(f"{IMAGE_WORKFLOW}: {job} can skip a signing step")
+
+
+def validate_images_gate(relative_path: str, text: str) -> None:
+    """The closing job of the operator workflow requires every need to succeed.
+
+    The job may hold its one check step and nothing else: a condition, a
+    tolerated failure, another shell or an early exit would all let a failed
+    image pass.
+    """
+    block = jobs(text)["all-images"]
+    needs = re.search(r"(?m)^    needs:\n((?:      - \S+\n)+)", block)
+    if needs is None:
+        raise AssertionError(f"{relative_path}: all-images names no needs")
+    head, steps = block.split("    steps:\n", 1)
+    if re.findall(r"(?m)^    ([\w-]+):", head) != ["name", "if", "needs", "runs-on", "timeout-minutes"]:
+        raise AssertionError(f"{relative_path}: all-images has another job setting")
+    if re.search(r"(?m)^    if: always\(\) && \([^|]*(?:\|\|[^|]*)?\)$", head) is None:
+        raise AssertionError(f"{relative_path}: all-images can skip after a failed image")
+    checks = "".join(
+        f'          if [[ "${{{{ needs.{need}.result }}}}" != "success" ]]; then\n'
+        f'            echo "{need} failed"\n'
+        "            exit 1\n"
+        "          fi\n"
+        for need in re.findall(r"- (\S+)", needs.group(1))
+    )
+    expected = (
+        "      - name: Check results\n        run: |\n"
+        f'{checks}          echo "All images published and smoke-tested."\n'
+    )
+    if steps.rstrip("\n") != expected.rstrip("\n"):
+        raise AssertionError(f"{relative_path}: all-images must only check every needed result")
+
+
 def validate_docker_identities(relative_path: str, text: str) -> None:
     if "--certificate-identity-regexp" in text or "@.*" in text:
         raise AssertionError(f"{relative_path}: broad certificate identity remains")
     # The signer is this run's own workflow at GITHUB_REF: the release tag, or
     # the default branch for an ADR-1347 recovery dispatch. validate-release
     # admits no other ref, so the identity stays exact without a regexp.
-    expected_identity = (
-        "https://github.com/vidiko/vmafx/.github/workflows/"
-        f"{Path(relative_path).name}@${{GITHUB_REF}}"
-    )
+    # An image the reusable workflow builds carries that workflow's identity.
+    blocks = jobs(text)
+
+    def expected_identity(target: str) -> str:
+        producer = re.search(r"needs\.([a-z0-9-]+)\.outputs\.digest", target)
+        called = called_workflow(blocks[producer.group(1)]) if producer else None
+        signer = Path(called or relative_path).name
+        return f"https://github.com/vidiko/vmafx/.github/workflows/{signer}@${{GITHUB_REF}}"
+
     lines = text.splitlines()
     commands: list[list[str]] = []
     index = 0
@@ -380,10 +517,18 @@ def validate_docker_identities(relative_path: str, text: str) -> None:
         zip(commands, expected_targets, strict=True), start=1
     ):
         normalized = [line.strip() for line in command]
+        identity = expected_identity(expected_target)
+        # The identity of a reusable workflow does not say who called it.
+        caller = (
+            ["--certificate-github-workflow-repository vidiko/vmafx \\"]
+            if Path(IMAGE_WORKFLOW).name in identity
+            else []
+        )
         expected_command = [
             "cosign verify \\",
             "--certificate-identity \\",
-            f'"{expected_identity}" \\',
+            f'"{identity}" \\',
+            *caller,
             expected_issuer,
             expected_target,
         ]
@@ -398,9 +543,10 @@ def validate(texts: dict[str, str]) -> None:
     parsed = {
         relative_path: jobs(active_text(text))
         for relative_path, text in texts.items()
+        if relative_path in workflow_paths
     }
     for relative_path, blocks in parsed.items():
-        if "    environment:" in blocks["validate-release"]:
+        if relative_path != IMAGE_WORKFLOW and "    environment:" in blocks["validate-release"]:
             raise AssertionError(f"{relative_path}: read-only validation is environment-gated")
         workflow = active_text(texts[relative_path])
         validate_workflow_permissions(relative_path, workflow)
@@ -421,6 +567,14 @@ def validate(texts: dict[str, str]) -> None:
                     raise AssertionError(f"{relative_path}: unexpected job {job}")
                 validate_provenance_job(relative_path, job, block)
             if not write_scopes:
+                continue
+            called = called_workflow(block)
+            if called is not None:
+                if called != IMAGE_WORKFLOW_CALL:
+                    raise AssertionError(
+                        f"{relative_path}: {job} hands write scopes to {called}, "
+                        f"not {IMAGE_WORKFLOW_CALL}"
+                    )
                 continue
             expected = "pypi-publish" if job in PYPI_JOBS else "release-publish"
             require_environment(relative_path, job, block, expected)
@@ -446,7 +600,10 @@ def validate(texts: dict[str, str]) -> None:
     if missing_jobs:
         raise AssertionError(f"supply-chain.yml lost provenance jobs {sorted(missing_jobs)}")
     validate_attachment(supply_blocks["attach-to-release"])
-    for relative_path in workflow_paths[1:]:
+    validate_image_workflow(texts)
+    validate_images_gate(workflow_paths[2], active_text(texts[workflow_paths[2]]))
+    validate_no_shared_cache(workflow_paths[2], texts)
+    for relative_path in workflow_paths[1:3]:
         validate_docker_identities(relative_path, active_text(texts[relative_path]))
 
 
@@ -520,6 +677,9 @@ texts = {
     relative_path: (root / relative_path).read_text(encoding="utf-8")
     for relative_path in workflow_paths
 }
+for used in re.findall(r"uses:\s+\./(\.github/actions/\S+)", "".join(texts.values())):
+    action_path = f"{used}/action.yml"
+    texts[action_path] = (root / action_path).read_text(encoding="utf-8")
 validate(texts)
 
 supply_path = workflow_paths[0]
@@ -787,6 +947,134 @@ expect_rejected(
 expect_rejected(
     "provenance bundle not checked with the consumer recipe",
     mutate_native_provenance('--source-ref "refs/tags/$RELEASE_TAG"', ""),
+)
+
+operator_path = workflow_paths[2]
+
+
+def mutate(path: str, old: str, new: str) -> dict[str, str]:
+    """Replace the first `old` in one workflow."""
+    if old not in texts[path]:
+        raise AssertionError(f"image-workflow fixture anchor is absent: {old!r}")
+    return {**texts, path: texts[path].replace(old, new, 1)}
+
+
+expect_rejected(
+    "write scopes handed to another workflow",
+    mutate(operator_path, f"uses: {IMAGE_WORKFLOW_CALL}", "uses: ./.github/workflows/other.yml"),
+)
+expect_rejected(
+    "a called image job outside release-publish",
+    mutate(IMAGE_WORKFLOW, "    environment: release-publish\n", ""),
+)
+expect_rejected(
+    "a reusable image verified against its caller's identity",
+    mutate(operator_path, "release-image.yml@${GITHUB_REF}", f"{Path(operator_path).name}@${{GITHUB_REF}}"),
+)
+expect_rejected(
+    "a second trigger on the image workflow",
+    mutate(IMAGE_WORKFLOW, "on:\n  workflow_call:\n", "on:\n  workflow_dispatch:\n  workflow_call:\n"),
+)
+expect_rejected(
+    "a platform image built without provenance",
+    mutate(IMAGE_WORKFLOW, "        uses: actions/attest-build-provenance@", "        uses: actions/other@"),
+)
+expect_rejected(
+    "provenance for a digest the build job did not produce",
+    mutate(
+        IMAGE_WORKFLOW,
+        "subject-digest: ${{ steps.push.outputs.digest }}",
+        "subject-digest: ${{ inputs.tag }}",
+    ),
+)
+GUARD_LINE = f"    if: {CALLER_GUARD}\n"
+IMAGE_JOBS = {"build": "    name: Build (", "publish": "    name: Publish index\n"}
+for image_job, job_anchor in IMAGE_JOBS.items():
+    guarded = texts[IMAGE_WORKFLOW].index(GUARD_LINE, texts[IMAGE_WORKFLOW].index(job_anchor))
+    for label, guard in (("no", ""), ("a status-only", "    if: always()\n")):
+        opened = texts[IMAGE_WORKFLOW]
+        opened = opened[:guarded] + guard + opened[guarded + len(GUARD_LINE) :]
+        expect_rejected(
+            f"the image job {image_job} with {label} caller check",
+            {**texts, IMAGE_WORKFLOW: opened},
+        )
+expect_rejected(
+    "a reusable image verified without its calling repository",
+    mutate(operator_path, "--certificate-github-workflow-repository vidiko/vmafx", "--output text"),
+)
+for step_name in (
+    "Sign the platform image (keyless OIDC via Sigstore)",
+    "Attest the platform image's build provenance (GitHub native)",
+    "Sign image (keyless OIDC via Sigstore)",
+    "Attest build provenance (GitHub native)",
+    "Attach SBOM via cosign attest",
+):
+    for condition in ("if: false", "continue-on-error: true"):
+        expect_rejected(
+            f"{condition} on {step_name}",
+            mutate(
+                IMAGE_WORKFLOW,
+                f"      - name: {step_name}\n",
+                f"      - name: {step_name}\n        {condition}\n",
+            ),
+        )
+expect_rejected(
+    "a closing job that ignores a failed image",
+    mutate(operator_path, "needs.publish-operator.result }}", "needs.publish-server.result }}"),
+)
+expect_rejected(
+    "a closing job that reports a failed image and passes",
+    mutate(operator_path, "            exit 1\n          fi\n          if [[ \"${{ needs.publish-server", "          fi\n          if [[ \"${{ needs.publish-server"),
+)
+for label, planted in (
+    ("a restored cache", "      - uses: actions/cache@0123456789012345678901234567890123456789\n"),
+    ("a restore-only cache", "      - uses: actions/cache/restore@0123456789012345678901234567890123456789\n"),
+):
+    expect_rejected(
+        f"{label} before the image build",
+        mutate(IMAGE_WORKFLOW, "      - name: Extract Docker metadata\n", planted + "      - name: Extract Docker metadata\n"),
+    )
+for line in ("cache-from: type=gha,scope=x", "cache-to: type=registry,ref=x", "cache-from: |"):
+    expect_rejected(
+        f"{line} in the image build",
+        mutate(IMAGE_WORKFLOW, "          target: ${{ inputs.target }}\n", f"          target: ${{{{ inputs.target }}}}\n          {line}\n"),
+    )
+expect_rejected(
+    "a shared cache in the SYCL node build",
+    mutate(operator_path, "          target: node-sycl\n", "          target: node-sycl\n          cache-from: type=gha\n"),
+)
+expect_rejected(
+    "a buildx binary from a shared cache",
+    mutate(IMAGE_WORKFLOW, "cache-binary: false", "cache-binary: true"),
+)
+
+for path, anchor in (
+    (IMAGE_WORKFLOW, "      - name: Extract Docker metadata\n"),
+    (operator_path, "      - name: Attach SBOM via cosign attest\n"),
+):
+    for label, planted in (
+        ("setup-go with its default cache", f"      - uses: actions/setup-go@{'0' * 40}\n"),
+        ("a Rust cache", f"      - uses: Swatinem/rust-cache@{'0' * 40}\n"),
+        ("an unread local action", "      - uses: ./.github/actions/unread\n"),
+        ("a build in a shell step", "      - run: docker buildx build --push .\n"),
+        ("a registry cache in a shell step", "      - run: tool --cache-from type=registry,ref=x\n"),
+    ):
+        expect_rejected(f"{label} in {path}", mutate(path, anchor, planted + anchor))
+CHECK_STEP = "      - name: Check results\n"
+CHECK_JOB = "    name: Images published\n"
+for label, anchor, replacement in (
+    ("a skipped result check", CHECK_STEP, CHECK_STEP + "        if: false\n"),
+    ("a tolerated result check", CHECK_STEP, CHECK_STEP + "        continue-on-error: true\n"),
+    ("a result check in a tolerant shell", CHECK_STEP, CHECK_STEP + "        shell: 'true {0}'\n"),
+    ("a result job that tolerates failure", CHECK_JOB, CHECK_JOB + "    continue-on-error: true\n"),
+    ("a result job skipped after a failure", CHECK_JOB + "    if: always() && ", CHECK_JOB + "    if: "),
+):
+    expect_rejected(label, mutate(operator_path, anchor, replacement))
+LICENCE_ACTION = ".github/actions/image-licence-artifacts/action.yml"
+SOURCE_TARGET = "        target: ${{ inputs.source-target }}\n"
+expect_rejected(
+    "a shared cache in the action that builds the source image",
+    mutate(LICENCE_ACTION, SOURCE_TARGET, SOURCE_TARGET + "        cache-from: type=gha\n"),
 )
 
 print("PASS: every publication write is environment-bound")

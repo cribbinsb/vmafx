@@ -1,0 +1,1 @@
+| [ADR-3672](3672-no-up-to-date-rule-before-queue.md) | A pull request may enter the merge queue without being up to date with `master`; the queue still tests the merged result with the unchanged required check. Amends ADR-1252 and ADR-3313. | Accepted | security, governance, ci |

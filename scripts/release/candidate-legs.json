@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "The tester legs that must be green on the exact head of a release candidate before it is cut (ADR-2198). scripts/release/check-candidate-legs.py reads it; scripts/release/tests/test_check_candidate_legs.py pins every job name to the workflow that defines it. A leg that is skipped, missing or red is not green: a master push or a pull request skips a leg whose inputs did not change.",
+  "description": "The tester legs that must be green on the exact head of a release candidate before it is cut (ADR-2198). scripts/release/check-candidate-legs.py reads it; scripts/release/tests/test_check_candidate_legs.py pins every job name to the workflow that defines it. An entry with events names a workflow that builds the commit it runs on; only runs of those events on the candidate count (ADR-3672). A leg that is skipped, missing or red is not green: a master push or a pull request skips a leg whose inputs did not change.",
   "workflows": [
     {
       "file": "windows-tester-bundle.yml",
@@ -30,6 +30,13 @@
         "Build and test the Intel GPU image (amd64)",
         "Build and test the NVIDIA GPU image (amd64)",
         "Build and test the AMD GPU image (amd64)"
+      ]
+    },
+    {
+      "file": "release-dry-run.yml",
+      "events": ["schedule", "workflow_dispatch"],
+      "jobs": [
+        "Release Dry Run"
       ]
     }
   ]

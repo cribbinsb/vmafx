@@ -39,7 +39,7 @@ MAX_INSTALL_CALLS = 64
 
 # Measured 55 workflows + 7 composite actions, 0 .yaml files. Allow twice that total.
 MAX_YAML_FILES = 124
-# Largest tracked tree: docker-publish-operator-node.yml, 2,310 nodes; allow fourfold.
+# Largest tracked tree: tests-and-quality-gates.yml, 1,947 nodes; allow more than fourfold.
 MAX_YAML_NODES = 9_240
 
 APT_QUALIFIER_RE = re.compile(r"[:=/]")

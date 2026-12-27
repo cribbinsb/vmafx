@@ -40,6 +40,10 @@ fails on another mode without unexpired entry of rule
 and on stale entry while every mode is `pull_request`. Never drop the call
 from `main()`, never widen the rule to a second file.
 
+Up-to-date rule = off (`strict_required_status_checks_policy` false,
+ADR-3672): merge queue tests merged result. Queue removed -> rule back on,
+same change.
+
 `hw_encoder_corpus.py` is long-running, append-only corpus producer. It may
 retain rows from successful quality points for diagnosis, but any encode,
 decode, score, or canonical-row failure must make process return non-zero.

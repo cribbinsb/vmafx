@@ -63,6 +63,17 @@ class RepositorySecurityTests(unittest.TestCase):
         self.assertIs(review["require_code_owner_review"], False)
         self.assertNotIn("required_signatures", {r["type"] for r in rules})
 
+    def test_the_merge_queue_tests_the_merged_result(self) -> None:
+        """No up-to-date rule is declared, so the queue and the check must be (ADR-3672)."""
+        rules = {rule["type"]: rule for rule in self.policy["ruleset"]["rules"]}
+        checks = rules["required_status_checks"]["parameters"]
+        self.assertIs(checks["strict_required_status_checks_policy"], False)
+        self.assertEqual(
+            checks["required_status_checks"],
+            [{"context": "Required Checks Aggregator", "integration_id": 15368}],
+        )
+        self.assertEqual(rules["merge_queue"]["parameters"]["grouping_strategy"], "ALLGREEN")
+
     def test_a_declared_value_stricter_than_live_is_detected(self) -> None:
         self.rule["rules"] = copy.deepcopy(self.policy["ruleset"]["rules"])
         review = next(r for r in self.rule["rules"] if r["type"] == "pull_request")
@@ -151,7 +162,7 @@ class RepositorySecurityTests(unittest.TestCase):
             ("pull_request", "required_approving_review_count", 1),
             ("pull_request", "require_last_push_approval", True),
             ("pull_request", "dismiss_stale_reviews_on_push", False),
-            ("required_status_checks", "strict_required_status_checks_policy", False),
+            ("required_status_checks", "strict_required_status_checks_policy", True),
             (
                 "required_status_checks",
                 "required_status_checks",

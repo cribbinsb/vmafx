@@ -169,6 +169,18 @@ class HookFixture(unittest.TestCase):
 
 
 class PullRequestLookup(HookFixture):
+    def test_fast_gh_releases_captured_pipes_before_lookup_deadline(self) -> None:
+        # The parent can exit while a watchdog still owns its output pipes.
+        # Let the existing hook deadline detect that without tight timing.
+        self.environment["VMAFX_PR_LOOKUP_TIMEOUT_SECONDS"] = str(HOOK_DEADLINE_SECONDS + 10)
+        self.write_tool("gh", """echo '{"state":"OPEN","isDraft":true,"body":""}'\n""")
+        self.write_tool("curl", "exit 22\n")
+
+        result = self.run_hook()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("is a draft", result.stderr)
+
     def test_hung_gh_falls_back_to_public_page_for_draft(self) -> None:
         self.write_tool("gh", "exec sleep 30\n")
         self.write_public_page_stub()

@@ -252,8 +252,11 @@ it cannot resolve a link that leaves `docs/`, such as a pointer to a header in
 pages: for every Markdown file under the paths it is given (default
 `docs/api`), it checks that each relative link names a file or directory inside
 the repository and that each anchor into a page under `docs/` matches a heading
-slug, an `{#id}` attribute or an HTML `id`. Links inside code blocks and code
-spans are skipped, and `http`, `https` and `mailto` links are not fetched.
+slug, an attribute-list ID or an HTML `id`. It reads attribute lists where
+Python-Markdown does (at the end of a heading after a space, on the last line of
+a block, or directly behind an inline element), so braces in running text define
+no anchor. Links inside code blocks and code spans are skipped, and `http`,
+`https` and `mailto` links are not fetched.
 
 ```bash
 python3 scripts/docs/check_doc_links.py docs/api

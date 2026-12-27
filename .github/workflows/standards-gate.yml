@@ -56,12 +56,29 @@ jobs:
     name: Standards & Invariant Verification Gate
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read  # the cut check reads the runs of the release legs (ADR-3672)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
           # `audit -base` diffs against the merge base, so the gate needs history.
           fetch-depth: 0
+
+      # ADR-3672: a pull request may enter the queue behind master, so the leg
+      # check of `Release Script Contract` can be about an older commit than the
+      # one the release is cut on. The queue asks again, for its own base. The
+      # step lives in this job because every queue run owes it.
+      - name: A release cut in the queue has green legs on the commit it is cut on
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          python3 scripts/release/check-candidate-legs.py \
+            --repo "$GITHUB_REPOSITORY" --sha "$BASE_SHA" --cut-head "$HEAD_SHA"
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7

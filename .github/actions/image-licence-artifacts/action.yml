@@ -45,7 +45,7 @@ inputs:
     description: Platforms of the image and of its source image
     required: true
   build-args:
-    description: Build arguments of the image build (the source stage shares its cache)
+    description: Build arguments of the image build (the source stage reuses the layers of the job)
     required: false
     default: ""
   compression:
@@ -103,7 +103,8 @@ runs:
         if-no-files-found: error
         retention-days: 90
     # ADR-1503 rule 5: the corresponding source of the copyleft parts, published
-    # at the same place as the image for as long as the image is.
+    # at the same place as the image for as long as the image is. No cache-from:
+    # the image is signed below, so its layers come from the builder of this job.
     - name: Build and push the source image
       id: source
       if: inputs.source-digests == ''
@@ -115,7 +116,6 @@ runs:
         platforms: ${{ inputs.platforms }}
         outputs: type=image,push=true,${{ inputs.compression }}
         tags: ${{ inputs.image }}:${{ inputs.source-tag }}
-        cache-from: type=gha
         build-args: ${{ inputs.build-args }}
     - name: Merge the platform source images into one index
       id: merge

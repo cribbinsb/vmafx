@@ -11,7 +11,7 @@ declared exceptions (``.config/lint-exceptions.d/clang-tidy-coverage.toml``, che
 is one list and two renderings (HISS-19), and ``--check`` fails when a rendering is stale.
 
 The same block carries the repository list's entries for the praetor rules in ``PRAETOR_RULES``
-(``.config/lint-exceptions.d/HISS-11.toml``: a supply-chain gap the audit measures;
+(``.config/lint-exceptions.d/HISS-11.toml``: a supply-chain gap the audit measures, none now;
 ``HISS-10.toml``: CI lanes the build-warnings gate reads as compiling without warnings as errors),
 with the same expiry cap, because praetor reads one ``exceptions`` key.
 

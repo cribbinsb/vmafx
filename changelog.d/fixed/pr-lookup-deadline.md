@@ -1,0 +1,1 @@
+- The [pre-push PR check](scripts/git-hooks/pre-push-pr-body-lint.sh) now releases captured output as soon as GitHub CLI returns. A [regression test](scripts/git-hooks/test-pre-push-pr-body-lint.py) covers fast responses and stalled lookups.

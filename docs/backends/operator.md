@@ -25,11 +25,20 @@ or later ([what can pull them](../usage/docker.md#what-can-pull-the-images)).
 docker pull ghcr.io/vidiko/vmafx-operator@sha256:<digest>
 ```
 
-Verify the Sigstore signature:
+Verify the Sigstore signature. Releases after `v0.1.2` are signed by the
+workflow that builds the image, `release-image.yml`; for `v0.1.2` and earlier,
+write `docker-publish-operator-node.yml` in its place. Name the release tag and
+keep the repository flag: other repositories can call this workflow file, and
+the flag refuses a signature from their runs. An image that a recovery run
+rebuilt is signed at `refs/heads/master` instead of the tag; the
+[release guide](../development/release.md#consumer-verification-recipes) shows
+how to recognise and verify one.
 
 ```bash
+tag=<release tag>
 cosign verify \
-  --certificate-identity-regexp="^https://github.com/vidiko/vmafx/.github/workflows/docker-publish-operator-node.yml@" \
+  --certificate-identity="https://github.com/vidiko/vmafx/.github/workflows/release-image.yml@refs/tags/${tag}" \
+  --certificate-github-workflow-repository=vidiko/vmafx \
   --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
   ghcr.io/vidiko/vmafx-operator@sha256:<digest>
 ```
@@ -97,7 +106,9 @@ switch; runtime configuration is supplied through the environment.
 ## CI release pipeline
 
 The workflow `.github/workflows/docker-publish-operator-node.yml` fires when a
-GitHub release is published and on `workflow_dispatch`. It:
+GitHub release is published and on `workflow_dispatch`. Steps 1 to 6 run in
+`.github/workflows/release-image.yml`, which it calls for each image
+([why](../development/ci-workflow-notes/release-image.md)). It:
 
 1. Builds `ghcr.io/vidiko/vmafx-operator` for `linux/amd64` and `linux/arm64`
    in one job per architecture (`CGO_ENABLED=0` pure-Go binary), then merges

@@ -57,3 +57,9 @@ Move `PRAETOR_REF` in `.github/workflows/standards-gate.yml` to `afb739ed81f3f1c
 - Q-084: the pin bump waits for praetor #815 (orchestrator ledger, 2026-10-06; superseded by Q-108).
 - req (paraphrased): fix every finding of the new engine in the repository without waivers, declare the measured SLSA level rather than claim one that cannot be proven, and return real choices as questions (coordinator brief, 2026-10-07).
 - [ADR-1351](1351-praetor-engine-pin-move.md), [ADR-2153](2153-praetor-pin-04cc813.md): earlier pin moves. [ADR-1454](1454-agents-index-and-topic-pages.md): the `AGENTS.d/` pages.
+
+### Status update 2026-12-23: The release images reach Level 3
+
+The declared HISS-11 gap is closed before its expiry, not renewed. `.github/workflows/release-image.yml` is a reusable workflow (`on: workflow_call` only) whose build job pushes one platform image and signs and attests that digest itself; `docker-publish-operator-node.yml` calls it for the operator, server, controller and CPU node images. The entry in `.config/lint-exceptions.d/HISS-11.toml` is deleted, and `praetorctl audit` measures the declared Level 3.
+
+The signing identity of these four images changes with it: releases after `v0.1.2` name `release-image.yml`, `v0.1.2` and earlier name `docker-publish-operator-node.yml`. Existing signatures stay valid, and the [verification recipe](../development/release.md#consumer-verification-recipes) states both.

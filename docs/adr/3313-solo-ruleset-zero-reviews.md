@@ -41,3 +41,7 @@ This supersedes ADR-3273 and amends ADR-1252 and ADR-1504 in one point: the mast
 - Controller order `vmafx-red-main-20261013-scorecard` (2026-10-13; paraphrased): align the policy file to the live ruleset, every field including the bypass mode, and show the checker refusing a copy with one required approval.
 - Fleet rule for single-maintainer repositories (paraphrased): zero approvals, signed commits, the maintainer's bypass at pull-request mode.
 - [ADR-3273](3273-solo-bypass-mode-dated-exception.md) (superseded), [ADR-1252](1252-solo-maintainer-declared-bypass.md), [ADR-1504](1504-decline-praetor-branch-ruleset.md), [ADR-3295](3295-render-only-pull-request.md).
+
+### Status update 2026-12-26: no up-to-date rule before the merge queue
+
+[ADR-3672](3672-no-up-to-date-rule-before-queue.md) turns off `strict_required_status_checks_policy`. Every other value of this ADR stays.

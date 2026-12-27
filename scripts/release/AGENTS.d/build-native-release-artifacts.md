@@ -4,6 +4,7 @@ paths:
   - scripts/release/tests/test-build-native-release-artifacts.sh
   - dev/Containerfile
   - .github/workflows/supply-chain.yml
+  - scripts/release/tests/test-publication-environment-binding.sh
   - scripts/release/tests/test_distribution.py
 invariant: Compile inside Debian 13 release-build stage only; patchelf $ORIGIN on staged CLI copy.
 ---

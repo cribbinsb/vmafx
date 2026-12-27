@@ -3,6 +3,7 @@ paths:
   - scripts/release/pep440-version.sh
   - scripts/release/tests/test-pep440-version.sh
   - .github/workflows/supply-chain.yml
+  - scripts/release/tests/test-publication-environment-binding.sh
   - scripts/release/tests/test_distribution.py
 invariant: Exact X.Y.Z / X.Y.Z-rc.N -> PEP 440 filenames without packaging; SBOM keeps SemVer.
 ---

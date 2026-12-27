@@ -3,8 +3,8 @@
 #
 # Merge the per-platform images a release build pushed by digest into one
 # multi-architecture index, tag it with the metadata-action tags and return
-# the index digest. One implementation for the four publish jobs of
-# docker-publish-operator-node.yml (HISS-19). The calling job has downloaded
+# the index digest. One implementation, called by the publish job of
+# release-image.yml (HISS-19). The calling job has downloaded
 # one empty file per platform digest into `digests-dir`, set up Buildx and
 # logged in to the registry.
 name: Merge platform index

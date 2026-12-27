@@ -49,6 +49,9 @@ RELEASE_PR = 1213
 LANDING_IDENTITY = "lusoris <lusoris@proton.me>"
 KEY_BYTES = 32
 INVENTORY_LIMIT = 100
+# gh pr list follows pages. Request one extra row to detect truncation.
+OPEN_PR_LIMIT = 1000
+INVENTORY_FIELDS = "number,autoMergeRequest,isCrossRepository"
 MERGE_GROUP_STARVED_MINUTES = 30
 HOLD_LABEL = "hold"
 PR_FIELDS = (
@@ -69,6 +72,10 @@ QUEUE_QUERY = (
 
 class Refused(RuntimeError):
     """The action has no safe, current authorization."""
+
+
+class InspectionFailed(Refused):
+    """The train cannot decide eligibility without a successful PR lookup."""
 
 
 def _is_sha(value: Any) -> TypeGuard[str]:
@@ -571,7 +578,10 @@ class Train:
             raise Refused("train is paused")
         if number in self.held():
             raise Refused(f"PR #{number} is held")
-        pr = self.pr(number)
+        try:
+            pr = self.pr(number)
+        except (Refused, OSError, ValueError) as exc:
+            raise InspectionFailed(f"PR #{number}: inspection failed: {exc}") from exc
         if _hold_labelled(pr):
             raise Refused(f"PR #{number} carries the label {HOLD_LABEL}")
         if pr.get("state") != "OPEN" or pr.get("baseRefName") != "master":
@@ -766,8 +776,7 @@ class Train:
             raise Refused(f"PR merge state is {merge_state!r}, expected CLEAN")
         if pr.get("autoMergeRequest") is not None:
             raise Refused(
-                "fork PR has GitHub auto-merge enabled; "
-                "its owner must disable it before admission"
+                "fork PR has GitHub auto-merge enabled; its owner must disable it before admission"
             )
         enabled = self.hardware_switches()
         if enabled:
@@ -1013,8 +1022,8 @@ class Train:
         self.gh("pr", "ready", str(number))
         # Arming is deliberately separate: the new head requires full local gates.
 
-    def cycle(self, apply: bool, window: int) -> None:
-        """Bound one train pass; every action repeats the shared fresh guard."""
+    def _open_inventory(self) -> list[dict[str, Any]]:
+        """Validate all pages before considering a single mutation."""
         prs = json.loads(
             self.gh(
                 "pr",
@@ -1022,27 +1031,64 @@ class Train:
                 "--state",
                 "open",
                 "--limit",
-                str(INVENTORY_LIMIT),
+                str(OPEN_PR_LIMIT + 1),
                 "--json",
-                PR_FIELDS,
+                INVENTORY_FIELDS,
             )
         )
-        if not isinstance(prs, list) or len(prs) >= INVENTORY_LIMIT:
+        if not isinstance(prs, list) or len(prs) > OPEN_PR_LIMIT:
             raise Refused("PR inventory is incomplete; inspect the queue manually")
+        seen: set[int] = set()
+        for pr in prs[:OPEN_PR_LIMIT]:
+            if not isinstance(pr, dict) or type(pr.get("isCrossRepository")) is not bool:
+                raise Refused("PR inventory lacks repository metadata")
+            number = pr.get("number")
+            if type(number) is not int or number < 1 or number in seen:
+                raise Refused("PR inventory has an invalid or repeated PR number")
+            if "autoMergeRequest" not in pr:
+                raise Refused(f"PR #{number} lacks auto-merge metadata")
+            seen.add(number)
+        return prs
+
+    def _inspect_cycle(self) -> list[dict[str, Any]]:
+        """Complete the whole inspection and report armed exclusions before any action."""
         eligible = []
-        for pr in prs:
+        armed = []
+        refused = set()
+        for pr in self._open_inventory()[:OPEN_PR_LIMIT]:
             number = pr["number"]
             try:
+                # The inventory can exclude a fork but can never authorize a PR.
+                if pr["isCrossRepository"]:
+                    raise Refused("cross-repository PRs require an explicit owner")
                 current = self.guard(number)
+            except InspectionFailed:
+                raise
             except Refused as exc:
                 print(f"PR #{number}: refused: {exc}")
-                if pr.get("autoMergeRequest") is not None:
-                    raise Refused(
-                        f"ineligible PR #{number} already has server auto-merge; owner must disarm it"
-                    ) from exc
+                refused.add(number)
+                if pr["autoMergeRequest"] is not None:
+                    print(f"PR #{number}: server auto-merge enabled, owner must disarm", flush=True)
+                    armed.append(f"#{number}")
                 continue
             eligible.append(current)
             print(f"PR #{number}: eligible {'draft' if current['isDraft'] else 'ready'}")
+        if refused and not armed:
+            # One batched refresh covers both rejected candidates and excluded forks.
+            armed = [
+                f"#{row['number']}"
+                for row in self._open_inventory()
+                if row["number"] in refused and row["autoMergeRequest"] is not None
+            ]
+        if armed:
+            raise Refused(
+                f"ineligible PRs with server auto-merge: {', '.join(armed)}; owner must disarm"
+            )
+        return eligible
+
+    def cycle(self, apply: bool, window: int) -> None:
+        """Bound one train pass; every action repeats the shared fresh guard."""
+        eligible = self._inspect_cycle()
         if not apply:
             return
         ready = [pr for pr in eligible if not pr["isDraft"]]

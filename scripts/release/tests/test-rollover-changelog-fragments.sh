@@ -238,7 +238,7 @@ fi
 # T12: A body longer than --archive-over moves to docs/changelog-archive/ and
 # CHANGELOG.md keeps a per-section index. The first release renders ~27,500
 # lines from ~1,660 fragments; pasting that inline makes CHANGELOG.md unusable.
-link_fragment="- link check {#anchor}: [root](docs/target.md), [up](../docs/target.md), [ext](https://example.org/x), [self](#anchor), and \`[code](docs/target.md)\`."
+link_fragment="- **link check**{#anchor}: [root](docs/target.md), [up](../docs/target.md), [ext](https://example.org/x), [self](#anchor), and \`[code](docs/target.md)\`."
 
 big="$scratch/archived"
 fixture "$big"

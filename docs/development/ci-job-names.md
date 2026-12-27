@@ -190,12 +190,14 @@ column mirrors that array.
 | `supply-chain.yml` | `Publish vmaf-mcp to PyPI (Trusted Publishing)` | `Publish vmaf-mcp PyPI` | 21 | No |
 | `supply-chain.yml` | `Attach SBOM + signatures to GitHub Release` | `Attach release assets` | 21 | No |
 | `docker-publish-operator-node.yml` | `Validate published ordinary tag` | `Validate tag` | 12 | No |
-| `docker-publish-operator-node.yml` | `Build + push vmafx-operator (amd64 + arm64)` | `Build vmafx-operator (${{ matrix.arch }})` | <=28 | No |
-| `docker-publish-operator-node.yml` | (new, ADR-1349) | `Publish vmafx-operator` | 22 | No |
-| `docker-publish-operator-node.yml` | `Build + push vmafx-server (amd64 + arm64)` | `Build vmafx-server (${{ matrix.arch }})` | <=26 | No |
-| `docker-publish-operator-node.yml` | (new, ADR-1349) | `Publish vmafx-server` | 20 | No |
-| `docker-publish-operator-node.yml` | `Build + push vmafx-node CPU (amd64 + arm64)` | `Build vmafx-node (${{ matrix.arch }})` | <=24 | No |
-| `docker-publish-operator-node.yml` | (new, ADR-1349) | `Publish vmafx-node CPU` | 22 | No |
+| `docker-publish-operator-node.yml` calling `release-image.yml` | (reusable workflow, [notes](ci-workflow-notes/release-image.md)) | `Publish vmafx-operator / Build (${{ matrix.arch }})` | <=38 | No |
+| `docker-publish-operator-node.yml` calling `release-image.yml` | (reusable workflow, [notes](ci-workflow-notes/release-image.md)) | `Publish vmafx-operator / Publish index` | 38 | No |
+| `docker-publish-operator-node.yml` calling `release-image.yml` | (reusable workflow, [notes](ci-workflow-notes/release-image.md)) | `Publish vmafx-server / Build (${{ matrix.arch }})` | <=36 | No |
+| `docker-publish-operator-node.yml` calling `release-image.yml` | (reusable workflow, [notes](ci-workflow-notes/release-image.md)) | `Publish vmafx-server / Publish index` | 36 | No |
+| `docker-publish-operator-node.yml` calling `release-image.yml` | (reusable workflow, [notes](ci-workflow-notes/release-image.md)) | `Publish vmafx-controller / Build (${{ matrix.arch }})` | <=40 | No |
+| `docker-publish-operator-node.yml` calling `release-image.yml` | (reusable workflow, [notes](ci-workflow-notes/release-image.md)) | `Publish vmafx-controller / Publish index` | 40 | No |
+| `docker-publish-operator-node.yml` calling `release-image.yml` | (reusable workflow, [notes](ci-workflow-notes/release-image.md)) | `Publish vmafx-node CPU / Build (${{ matrix.arch }})` | <=38 | No |
+| `docker-publish-operator-node.yml` calling `release-image.yml` | (reusable workflow, [notes](ci-workflow-notes/release-image.md)) | `Publish vmafx-node CPU / Publish index` | 38 | No |
 | `docker-publish-operator-node.yml` | `Smoke-test operator + server + node images` | `Smoke-test images` | 17 | No |
 | `docker-publish-operator-node.yml` | `All Go service images published` | `Images published` | 16 | No |
 | `docker-publish-production.yml` | `Validate published ordinary tag` | `Validate tag` | 12 | No |

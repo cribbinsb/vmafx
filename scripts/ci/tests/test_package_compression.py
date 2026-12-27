@@ -33,6 +33,7 @@ PUBLISHING = (
     "docker-publish-tester.yml",
     "docker-publish-production.yml",
     "docker-publish-operator-node.yml",
+    "release-image.yml",
     "dev-container-publish.yml",
     "published-rc-licence-companions.yml",
 )

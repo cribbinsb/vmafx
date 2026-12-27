@@ -3,7 +3,9 @@
 These notes were moved out of
 `.github/workflows/docker-publish-operator-node.yml` so the workflow stays under
 the 64 KiB input bound of the praetor engine. They are the workflow's original
-comments, grouped by job, unchanged.
+comments, grouped by job, unchanged. The notes of the operator, server,
+controller and CPU node images are on the page of the workflow that builds
+them, [`release-image.yml`](release-image.md).
 
 ## general
 
@@ -63,92 +65,6 @@ newest published release instead, which makes the guard identical
 on both trigger paths.
 A repository without a non-prerelease release answers 404: no
 `latest` yet. Any other failure stops the publish.
-```
-
-## build-operator
-
-```text
-ADR-1349: each architecture builds on its own native runner, as
-vmafx-node does; under QEMU the arm64 Go build took 30-35 minutes.
-publish-operator merges the two digests into the published index.
-ADR-1347: a recovery dispatch builds the tag's source with the build
-recipe of the default-branch commit it runs from (ADR-1350: including
-the patches to the bundled FFmpeg); nothing else moves.
-ADR-1503 rule 5 / ADR-1513: the corresponding source of this platform
-image, built from the same stages and pushed by digest; the publish job
-merges both platforms into <tag>-source.
-```
-
-## publish-operator
-
-```text
-ADR-1503 / ADR-1513: SPDX SBOM per platform attested on its digest, and
-the platform source images merged into <tag>-source.
-```
-
-## build-server
-
-```text
-ADR-1349: each architecture builds on its own native runner, as
-vmafx-node does; under QEMU the arm64 libvmaf + CGO build took 46 minutes of its 60.
-publish-server merges the two digests into the published index.
-ADR-1347: a recovery dispatch builds the tag's source with the build
-recipe of the default-branch commit it runs from (ADR-1350: including
-the patches to the bundled FFmpeg); nothing else moves.
-ADR-1503 rule 5 / ADR-1513: the corresponding source of this platform
-image, built from the same stages and pushed by digest; the publish job
-merges both platforms into <tag>-source.
-```
-
-## publish-server
-
-```text
-ADR-1503 / ADR-1513: SPDX SBOM per platform attested on its digest, and
-the platform source images merged into <tag>-source.
-```
-
-## build-controller
-
-```text
-ADR-1589: the controller image, built like vmafx-server (its Dockerfile
-mirrors Dockerfile.go-server's licence-gated stages); ADR-1349: each
-architecture on its own native runner. publish-controller merges the two
-digests into the published index.
-ADR-1347: a recovery dispatch builds the tag's source with the build
-recipe of the default-branch commit it runs from (ADR-1350: including
-the patches to the bundled FFmpeg); nothing else moves.
-ADR-1503 rule 5 / ADR-1513: the corresponding source of this platform
-image, built from the same stages and pushed by digest; the publish job
-merges both platforms into <tag>-source.
-```
-
-## publish-controller
-
-```text
-ADR-1503 / ADR-1513: SPDX SBOM per platform attested on its digest, and
-the platform source images merged into <tag>-source.
-```
-
-## build-node
-
-```text
-ADR-1349: each architecture builds on its own native runner. Under QEMU
-the arm64 FFmpeg + libvmaf + CGO build ran past the 120-minute limit on
-every v1.0.0-rc.1 attempt, and a timed-out job never exports its cache.
-publish-node merges the two digests into the published multi-arch index.
-ADR-1347: a recovery dispatch builds the tag's source with the build
-recipe of the default-branch commit it runs from (ADR-1350: including
-the patches to the bundled FFmpeg); nothing else moves.
-ADR-1503 rule 5 / ADR-1513: the corresponding source of this platform
-image, built from the same stages and pushed by digest; the publish job
-merges both platforms into <tag>-source.
-```
-
-## publish-node
-
-```text
-ADR-1503 / ADR-1513: SPDX SBOM per platform attested on its digest, and
-the platform source images merged into <tag>-source.
 ```
 
 ## publish-node-sycl

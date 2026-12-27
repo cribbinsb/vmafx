@@ -102,3 +102,14 @@ follows. Any future reuse of these slots requires an explicit ABI-bump ADR.
   compatibility shims because downstream patches reference Vulkan-conditional
   context lines. The Vulkan runtime stays removed; the shims contribute zero
   linked code at FFmpeg configure time.
+
+### Status update 2026-11-17: third blocker misattributed
+
+Issue #3312. The `T-VK-VIF-1.4-RESIDUAL-ARC` residual named in the Context
+section was not an Intel Arc defect. Research-0090's hardware-mapping correction
+(PR #512, 2026-05-09) re-attributed it to NVIDIA (RTX 4090, driver 595.71.05;
+Arc measured 0/48), and PR #787's `subgroupShuffleXor` butterfly in `vif.comp`
+closed it on 2026-05-14, with NVIDIA, Arc and RADV each at 0/48 at `places=4`.
+That was before this ADR was written, so the attribution and the open status
+above are wrong. The decision to drop the backend and the other two blockers
+stand.

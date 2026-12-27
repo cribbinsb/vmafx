@@ -4,6 +4,7 @@ paths:
   - scripts/release/prove-homebrew-formula.sh
   - scripts/release/tests/test_publish_homebrew_tap.py
   - .github/workflows/supply-chain.yml
+  - scripts/release/tests/test-publication-environment-binding.sh
   - scripts/release/tests/test_distribution.py
 invariant: Open signed-off tap PR from distribution.py output on final versions only; never push main.
 ---
