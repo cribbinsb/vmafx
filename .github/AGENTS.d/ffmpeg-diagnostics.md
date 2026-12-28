@@ -3,6 +3,7 @@ paths:
   - .github/workflows/ffmpeg-integration.yml
   - .github/workflows/ffmpeg-patch-stack.yml
   - ffmpeg-patches/series.txt
+  - scripts/ci/tests/test_ci_impact.py
 invariant: FFmpeg builds configure with --fatal-warnings and fail on diagnostics; exact git apply without fuzzy patch.
 ---
 # FFmpeg diagnostics are fail-closed

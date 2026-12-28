@@ -1,0 +1,1 @@
+- **Windows CI zimg cache.** Windows CI build jobs now cache vcpkg binary packages and downloaded assets across runs through `.github/actions/zimg-windows/action.yml` and `setup-zimg-windows.ps1 -CacheRoot`, while the distributed Windows tester bundle stays uncached ([test_setup_zimg_windows.py](scripts/ci/tests/test_setup_zimg_windows.py)).

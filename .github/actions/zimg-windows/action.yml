@@ -1,0 +1,48 @@
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+name: Windows zimg
+description: Restore and save the vcpkg binary and asset cache around scripts/ci/setup-zimg-windows.ps1.
+
+inputs:
+  triplet:
+    description: "vcpkg triplet matching the build's C runtime (for example x64-windows-static-md)."
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Compute the vcpkg cache key
+      id: key
+      shell: pwsh
+      env:
+        TRIPLET: ${{ inputs.triplet }}
+      run: |
+        $lines = @(pwsh -File scripts/ci/setup-zimg-windows.ps1 -Triplet $env:TRIPLET -PrintCacheKey)
+        if ($LASTEXITCODE -ne 0 -or $lines.Count -ne 1 -or [string]::IsNullOrWhiteSpace($lines[0])) {
+          throw "setup-zimg-windows.ps1 -PrintCacheKey failed (exit $LASTEXITCODE)"
+        }
+        Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "key=$($lines[0].Trim())"
+
+    - name: Restore the vcpkg cache
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: ${{ runner.temp }}/vcpkg-cache
+        key: ${{ steps.key.outputs.key }}
+
+    - name: Install zimg and pkgconf via vcpkg
+      id: install
+      shell: pwsh
+      env:
+        TRIPLET: ${{ inputs.triplet }}
+        CACHE_ROOT: ${{ runner.temp }}/vcpkg-cache
+      run: |
+        pwsh -File scripts/ci/setup-zimg-windows.ps1 -Triplet $env:TRIPLET -CacheRoot $env:CACHE_ROOT
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Save the vcpkg cache
+      if: steps.install.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: ${{ runner.temp }}/vcpkg-cache
+        key: ${{ steps.key.outputs.key }}

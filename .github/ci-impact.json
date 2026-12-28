@@ -151,6 +151,7 @@
     ".fleet/**",
     ".gemini/*",
     ".gemini/**",
+    ".github/actions/zimg-windows/action.yml",
     ".github/ci-impact.json",
     ".github/actions/plan-ci-impact/**",
     ".github/workflows/required-aggregator.yml",

@@ -346,8 +346,9 @@ jobs:
           Write-Host "ccache binary disabled"
 
       - name: Install zimg via vcpkg (windows)
-        shell: pwsh
-        run: pwsh -File scripts/ci/setup-zimg-windows.ps1 -Triplet x64-windows-static-md
+        uses: ./.github/actions/zimg-windows
+        with:
+          triplet: x64-windows-static-md
 
       # ADR-2170: the libvmaf build prints no warnings, so they are errors.
       - name: Warnings-as-errors arguments

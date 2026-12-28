@@ -438,8 +438,9 @@ jobs:
 
       - name: Install zimg via vcpkg (Windows)
         if: matrix.windows
-        shell: pwsh
-        run: pwsh -File scripts/ci/setup-zimg-windows.ps1 -Triplet x64-windows-static-md
+        uses: ./.github/actions/zimg-windows
+        with:
+          triplet: x64-windows-static-md
 
       # ── ccache configure ─────────────────────────────────────────────
       - name: Configure ccache

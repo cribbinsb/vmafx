@@ -1,10 +1,13 @@
 ---
 paths:
+  - .github/actions/zimg-windows/action.yml
   - scripts/ci/tests/test_master_concurrency_contract.py
   - scripts/ci/setup-zimg-windows.ps1
   - scripts/ci/tests/test_setup_zimg_windows.py
+  - scripts/ci/tests/test_zimg_in_ci_jobs.py
+  - scripts/ci/tests/test_ci_impact.py
   - docs/development/ci.md
-invariant: vcpkg attempt bounded; kill errors final; settle on exit on Windows.
+invariant: vcpkg attempt bounded; kill errors final; settle on exit on Windows; CI action caches binary+assets, bundle uncached.
 area: gates
 ---
 # Windows zimg vcpkg attempt limit
@@ -33,8 +36,14 @@ Script: `setup-zimg-windows.ps1`. Hang record: job 143457007517 (2026-12-02),
 - Linux: one `/proc/<pid>/stat` record -> PPID (4), start tick (22).
   Parse after last `)`. Use start tick at seed, walk and stop.
 - Bounds: `-AttemptSeconds` 1..3600 (default 900 = 1.66 x slowest healthy
-  install, 541 s); `-Attempts` 1..3 (default 2, first included);
+  install, 541 s); `-Attempts` 1..5 (default 4, first included);
+  `-RetryPauseSeconds` 0..300 (default 30, x3 per retry);
   `-StopSeconds` 1..600 (default 60).
+- Retry (`Get-RetryPause`): hung first attempt -> one retry, no pause; hung
+  later attempt -> no retry. Error exit -> pause 30, 90, 270 s; retry 2+ only
+  if started within `-AttemptSeconds` + `-StopSeconds`. Worst case stays two
+  hung attempts. Reason: 503 outage failed two instant attempts (run
+  51758540137, 2026-12-25).
 - Stop order: final read, fresh identity check before held descendant kill.
   Same path after timeout, nonzero exit and failed poll.
 - Post-kill: up to 64 scans. Windows children retain PPID after parent exit.
@@ -69,15 +78,17 @@ Script: `setup-zimg-windows.ps1`. Hang record: job 143457007517 (2026-12-02),
   stopped process reports nonzero (-1 Windows `TerminateProcess`, 137 Linux).
 - No step `timeout-minutes`: step limit stops without retry and counts against
   job limit (ADR-3367). Defaults change -> recheck job-limit table in `ci.md`.
+- Cache (`zimg-windows`): `-CacheRoot` binary+assets, `-PrintCacheKey`, no
+  `x-block-origin`; tester bundle uncached.
 - Tests: `scripts/ci/tests/test_setup_zimg_windows.py`, pwsh + bash stand-in
   vcpkg (`hang` / `hang3` / `orphan` / `fail` / `failchild` / `ok` per call;
   wrong arguments exit 8; process of earlier call still running exit 10).
   Mutants pinned: untimed wait, poll dropped, one wait per member, kill of
-  vcpkg alone (step fails naming children; retry meets live child), stop
+  vcpkg alone (step fails naming children; retry meets live child). Stop
   skipped after failed attempt, stop error leaving child running, exit-code
-  check dropped, `pkgconf` without triplet, PID-only ancestry, missing pre-kill
+  check dropped, `pkgconf` without triplet. PID-only ancestry, missing pre-kill
   identity check, split candidate read, lost parent lookup error, skipped
-  early or post-exit scan, kill error demoted to warning, acceptance after
+  early or post-exit scan. Kill error demoted to warning, acceptance after
   scan deadline, missing start time blocking root cleanup, version status
   ignored, read error aborting cleanup, missing terminal reason.
   Bounds checked, including `-AttemptSeconds 1`. Stand-in needs Linux

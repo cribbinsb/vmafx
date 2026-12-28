@@ -1399,12 +1399,36 @@ nothing more until GitHub cancelled it at its 120-minute limit (job
 The script runs each `vcpkg install` attempt as a child process. An attempt
 that runs past `-AttemptSeconds` (default 900) or exits with an error or
 unreadable status goes through the same cleanup before the next attempt, up
-to `-Attempts` in all (default 2). The error for the last attempt gives its
-reason and any available
-exit code. With the defaults, a hung attempt takes about 16 minutes before the
-retry, and two hung attempts take about 32 minutes, plus time to read the
-process table and issue the stops. The step can fail within seconds if both
-attempts exit promptly and cleanup finishes promptly.
+to `-Attempts` in all (default 4). The error for the last attempt gives its
+reason and any available exit code.
+
+A first attempt that hung is tried again once, at once; a later one that hung
+is not tried again. An attempt that exited with an error is tried again after a
+pause of `-RetryPauseSeconds` (default 30), and each further pause is three
+times as long: 30, 90 and 270 seconds. On 2026-12-25 a download server answered
+503 and both attempts of that time failed within seconds (workflow run
+51758540137); four attempts now cover an outage of about six and a half
+minutes. An error that no retry can cure therefore fails the job that much
+later. A third or fourth attempt starts only inside the time that one hung
+attempt and its stop may take (`-AttemptSeconds` plus `-StopSeconds`). The
+longest failure is therefore still two hung attempts: about 32 minutes, plus
+time to read the process table and issue the stops.
+
+The CI build legs (`build.yml`, `ffmpeg-integration.yml` and both MSVC jobs of
+`libvmaf-build-matrix.yml`) wrap the script in
+`.github/actions/zimg-windows/action.yml`. It restores and, after a cache miss
+whose install succeeded, saves `${{ runner.temp }}/vcpkg-cache` under the exact
+key `vmaf-zimg-vcpkg-v1-<triplet>-<vcpkg commit>-<zimg>-<pkgconf>` from
+`-PrintCacheKey` (no `restore-keys`). Passing `-CacheRoot` gives `vcpkg` a
+local binary cache (`binary`, `VCPKG_BINARY_SOURCES`) and asset cache
+(`assets`, `X_VCPKG_ASSET_SOURCES`, without `x-block-origin`), so a cache hit
+serves the stored downloads and packages, and a miss still fetches from upstream
+with the same retry limits. The key does not name the compiler: when the runner
+image brings a new one, vcpkg builds the packages again from the stored
+downloads. `windows-tester-bundle.yml` calls the script directly without a
+cache: it builds a bundle that is handed out, and such builds do not restore
+layers another workflow wrote
+([ADR-1346](../adr/1346-hosted-slim-container-release-build.md)).
 
 While an attempt runs, the script waits up to 2 seconds between reads of the
 process table. The time between observations also includes the time to read

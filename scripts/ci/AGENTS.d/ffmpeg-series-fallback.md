@@ -5,6 +5,7 @@ paths:
   - scripts/ci/test_ffmpeg_shared_series_fallback.py
   - .github/workflows/ffmpeg-patch-stack.yml
   - .github/workflows/ffmpeg-integration.yml
+  - scripts/ci/tests/test_ci_impact.py
 invariant: Release fallback exact github.com host only; 64 MiB cap; total deadline bound; GH_TOKEN on calling steps.
 area: release
 ---
