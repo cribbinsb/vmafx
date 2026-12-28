@@ -23,9 +23,9 @@ every lefthook hook shim sources `.config/lefthook/hook-args.rc` with `/bin/sh`,
 where a trailing carriage return breaks `export` and leaves `\r` on the
 forwarded message path.
 
-Workflow files may convert, but the pinned engine refuses one above its byte
-bound, and CRLF adds a byte per line. The last group measures each workflow as
-a Windows host checks it out.
+Workflow files are pinned to LF as well: the pinned engine refuses one above
+its byte bound, and CRLF would add a byte per line. The last group measures
+each workflow as a Windows host checks it out.
 """
 
 from __future__ import annotations
@@ -244,6 +244,17 @@ class WorkflowsFitTheEngineByteBound(unittest.TestCase):
         largest = max(sizes, key=lambda path: sizes[path])
         self.assertIn(largest, above(sizes, sizes[largest] - 1))
         self.assertEqual(above(sizes, sizes[largest]), [])
+
+    def test_every_workflow_keeps_lf(self) -> None:
+        """.gitattributes pins workflows to LF, so the size gate reads the committed bytes."""
+        paths = sorted(windows_workflow_sizes())
+        self.assertTrue(paths)
+        self.assertEqual(sorted(keeps_lf(paths)), paths)
+
+    def test_a_new_yaml_workflow_would_keep_lf(self) -> None:
+        """No tracked workflow ends in .yaml today; the attribute covers the next one."""
+        path = ".github/workflows/planned.yaml"
+        self.assertEqual(keeps_lf([path]), {path})
 
     def test_the_measured_size_counts_the_added_carriage_returns(self) -> None:
         """A file marked eol=lf keeps its size; any other grows by a byte per line."""

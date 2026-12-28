@@ -47,8 +47,8 @@ clang_tidy:
   data_paths:
     - "scripts/ci/exact_twins.d"
 verification:
-  # The Rust MSRV audit reads every workflow whole, 65536 bytes by default. On
-  # Windows git writes CRLF, which adds one byte per line.
+  # The Rust MSRV audit reads every workflow whole, 65536 bytes by default.
+  # .gitattributes keeps workflows LF; the margin covers a checkout that writes CRLF.
   max_file_bytes: 262144
 documentation:
   max_files: 8192

@@ -58,10 +58,12 @@ Consequences worth knowing:
   `release` the site renders static figures
   ([ADR-3663](../adr/3663-praetor-pin-d2072cac.md)).
 - The audit reads each workflow file whole and refuses one above
-  `verification.max_file_bytes`, 65,536 bytes by default. Windows checks the
-  files out with CRLF, one byte more per line, so `.standards.yaml` declares
-  262,144. `scripts/ci/tests/test_praetor_hashed_files_lf.py` measures every
-  workflow as Windows checks it out, on any host.
+  `verification.max_file_bytes`, 65,536 bytes by default. `.standards.yaml`
+  declares 262,144, which leaves room for a checkout that converts a workflow
+  to CRLF (one byte more per line). `.gitattributes` pins workflow files to LF,
+  so a current checkout keeps the committed size on Windows too.
+  `scripts/ci/tests/test_praetor_hashed_files_lf.py` measures every workflow as
+  Windows checks it out, on any host.
 - `release.test_levels` in `.standards.yaml` binds the `unit` level to the Go
   and C tests and the `integration` level to the Netflix CPU Golden job. The
   engine refuses a release when a level has no test file or no CI job.
