@@ -509,7 +509,7 @@ func pooledByPrefix(pooled map[string]any, prefixes ...string) (map[string]any, 
 type Params struct {
 	// OutDir receives the encoded files and tune_results.jsonl.
 	OutDir string
-	// PixFmt is stored on the request and forwarded to the score driver.
+	// PixFmt defaults to yuv420p for encoding and scoring.
 	PixFmt string
 	// Width / Height describe a raw source; left at the Python defaults
 	// (1920x1080) they are replaced by the plan's source_meta. A container
@@ -555,6 +555,9 @@ func DefaultParams(outDir string) Params {
 // Returns one entry per executed cell, in plan order. The JSONL log is always
 // written, even on partial failure.
 func RunPlan(ctx context.Context, plan auto.Plan, src string, params Params) ([]ExecuteResult, error) {
+	if params.PixFmt == "" {
+		params.PixFmt = DefaultParams(params.OutDir).PixFmt
+	}
 	log := params.Log
 	if log == nil {
 		log = slog.Default()
@@ -715,6 +718,7 @@ func executePlanCell(
 	}
 }
 
+// scorePlanCell records setup and decode failures just like an unsuccessful score.
 func scorePlanCell(
 	ctx context.Context, reference string, referenceErr error, req EncodeRequest, params Params,
 	width, height int, log *slog.Logger,
@@ -725,7 +729,7 @@ func scorePlanCell(
 	workDir, err := os.MkdirTemp("", "vmafx-tune-score-")
 	if err != nil {
 		log.Warn("executor: score temp dir", "error", err)
-		return nil
+		return scoreFailure(fmt.Errorf("create score temp directory: %w", err))
 	}
 	defer func() {
 		if removeErr := os.RemoveAll(workDir); removeErr != nil {

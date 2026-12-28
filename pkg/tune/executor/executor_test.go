@@ -1304,3 +1304,104 @@ func TestRunScoreTreatsCorruptJSONAsAScoringError(t *testing.T) {
 		t.Errorf("binary version = %q, want 3.0.0", got.BinaryVersion)
 	}
 }
+
+// TestRunPlanDefaultsEmptyPixelFormat covers both decodes of container input.
+func TestRunPlanDefaultsEmptyPixelFormat(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ format, want string }{{"", "yuv420p"}, {"yuv420p10le", "yuv420p10le"}} {
+		t.Run(tc.want, func(t *testing.T) {
+			t.Parallel()
+			params := Params{OutDir: t.TempDir(), PixFmt: tc.format, SourceIsContainer: true}
+			params.EncodeRunner, params.ScoreRunner = scriptedRunner(t, 0, 0, 93.75)
+			decode := decodingRunner(t)
+			calls := 0
+			params.DecodeRunner = func(ctx context.Context, argv []string) (CommandResult, error) {
+				calls++
+				if len(argv) < 3 || argv[len(argv)-3] != "-pix_fmt" || argv[len(argv)-2] != tc.want {
+					t.Fatalf("want -pix_fmt %s before the output, got %q", tc.want, argv)
+				}
+				return decode(ctx, argv)
+			}
+			checkScoredCell(t, "src.mkv", params)
+			if calls != 2 {
+				t.Fatalf("got %d decodes, want 2", calls)
+			}
+		})
+	}
+}
+
+// checkScoredCell requires the plan to finish one successful score.
+func checkScoredCell(t *testing.T, src string, params Params) {
+	t.Helper()
+	plan := planWithCells(cell("libx264", 23, true))
+	results, err := RunPlan(t.Context(), plan, src, params)
+	if err != nil || len(results) != 1 || results[0].Score == nil || results[0].Score.ExitStatus != 0 || results[0].Score.VMAFScore != 93.75 {
+		t.Fatalf("results=%+v, err=%v", results, err)
+	}
+}
+
+// TestRunPlanRawPixelFormat checks the raw encoder and scorer argument lists.
+func TestRunPlanRawPixelFormat(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ format, want, depth string }{{"", "yuv420p", "8"}, {"yuv420p10le", "yuv420p10le", "10"}} {
+		t.Run(tc.want, func(t *testing.T) {
+			t.Parallel()
+			params := Params{OutDir: t.TempDir(), PixFmt: tc.format, Width: 1280, Height: 720}
+			encode, score := scriptedRunner(t, 0, 0, 93.75)
+			params.DecodeRunner = decodingRunner(t)
+			params.EncodeRunner = func(ctx context.Context, argv []string) (CommandResult, error) {
+				if len(argv) > 2 && !strings.Contains(strings.Join(argv, " "), " -pix_fmt "+tc.want+" ") {
+					t.Fatalf("want raw input format %s, got %q", tc.want, argv)
+				}
+				return encode(ctx, argv)
+			}
+			params.ScoreRunner = func(ctx context.Context, argv []string) (CommandResult, error) {
+				if !strings.Contains(strings.Join(argv, " "), " --pixel_format 420 --bitdepth "+tc.depth+" ") {
+					t.Fatalf("want bit depth %s, got %q", tc.depth, argv)
+				}
+				return score(ctx, argv)
+			}
+			checkScoredCell(t, "src.yuv", params)
+		})
+	}
+}
+
+// TestScorePlanCellRecordsTempDirFailure checks the in-memory and persisted failure.
+func TestScorePlanCellRecordsTempDirFailure(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, file)
+	}
+	params := DefaultParams(dir)
+	params.SourceIsContainer = false
+	params.EncodeRunner, _ = scriptedRunner(t, 0, 0, 93.75)
+	unexpected := func(_ context.Context, argv []string) (CommandResult, error) {
+		t.Fatalf("unexpected command after setup failure: %q", argv)
+		return CommandResult{}, nil
+	}
+	params.DecodeRunner, params.ScoreRunner = unexpected, unexpected
+	results, err := RunPlan(t.Context(), planWithCells(cell("libx264", 23, true)), "src.yuv", params)
+	if err != nil || len(results) != 1 {
+		t.Fatalf("results=%+v, err=%v", results, err)
+	}
+	score := results[0].Score
+	if score == nil || score.ExitStatus != 1 || !math.IsNaN(score.VMAFScore) || !strings.Contains(score.StderrTail, "create score temp directory") {
+		t.Fatalf("expected a recorded setup failure, got %+v", score)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ResultsFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row map[string]any
+	if err := json.Unmarshal(raw, &row); err != nil {
+		t.Fatal(err)
+	}
+	value, present := row["vmaf_score"]
+	if row["encode_exit_status"] != float64(0) || row["score_exit_status"] != float64(1) || !present || value != nil {
+		t.Fatalf("wrong setup failure row: %s", raw)
+	}
+}
