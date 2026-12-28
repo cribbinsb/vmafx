@@ -2300,11 +2300,14 @@ class UvVersionEchoTests(unittest.TestCase):
             "docs/rebase-notes.d/x.md",
             "docs/research/1305-x.md",
             "docs/state.md",
+            "docs/state.d/x.md",
             "a.py",
         ):
             with self.subTest(name=name):
                 self.assertEqual(self.checker.scan_uv_version_echo(Path(name), text), [])
-        self.assertEqual(len(self.checker.scan_uv_version_echo(Path("docs/adr.md"), text)), 1)
+        for live in ("docs/adr.md", "docs/state.d/_README.md"):
+            with self.subTest(live=live):
+                self.assertEqual(len(self.checker.scan_uv_version_echo(Path(live), text)), 1)
         self.assertEqual(
             len(self.checker.scan_uv_version_echo(Path("CHANGELOG.md-foo.md"), text)), 1
         )

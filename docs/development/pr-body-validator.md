@@ -136,6 +136,14 @@ git diff --name-only origin/master..HEAD > /tmp/diff.txt
 scripts/ci/validate-pr-body.sh --body pr-body.md --diff /tmp/diff.txt
 ```
 
+A `--diff` list that names a file in `docs/state.d/` needs `origin/master`: only
+the commit range tells an added state fragment from a rendered one. Without it the
+script exits 2 and names the command that is missing:
+
+- No `origin/master`, as in a clone of one branch:
+  `git fetch origin master:refs/remotes/origin/master`.
+- A shallow clone without a common commit: `git fetch --unshallow origin`.
+
 Exit codes:
 
 | Code | Meaning                                                  |
@@ -255,7 +263,8 @@ re-regression is reported as a hang instead of becoming one.
      with the author, head ref and changed files CI passes it; needs `gh`
      metadata, the public-page fallback never exempts),
    - the PR body is empty (CI will catch it),
-   - `origin/master` is missing locally (run `git fetch origin master`).
+   - `origin/master` is missing locally (run
+     `git fetch origin master:refs/remotes/origin/master`).
 5. Otherwise computes
    `git diff --name-only $(git merge-base origin/master HEAD)..HEAD` and
    feeds body and diff into `scripts/ci/validate-pr-body.sh`.

@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
   - core/test/metal_twin.h
   - core/test/test_metal_*_parity.c
   - core/test/test_metal_report_rows_contract.py

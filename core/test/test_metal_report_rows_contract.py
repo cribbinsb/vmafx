@@ -26,14 +26,18 @@ from __future__ import annotations
 import ast
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from scripts.docs.state_fragments import ledger_view  # noqa: E402 -- path set above
+
 ROWS = ROOT / "tools" / "rc1-tester" / "image" / "metal-rows.json"
 FIXTURES = ROOT / "tools" / "rc1-tester" / "image" / "fixtures.json"
 UNIT_LIST = ROOT / "tools" / "rc1-tester" / "image" / "unit-tests-macos.txt"
-STATE = ROOT / "docs" / "state.md"
 MESON = ROOT / "core" / "test" / "meson.build"
 TESTS = ROOT / "core" / "test"
 GATE = ROOT / "scripts" / "ci" / "cross_backend_parity_gate.py"
@@ -99,12 +103,12 @@ def metal_gate_features() -> set[str]:
 class MetalReportRowsContract(unittest.TestCase):
     def test_every_open_metal_only_row_is_measured(self) -> None:
         mapped = {row["id"] for row in row_map()["rows"]}
-        metal_only = set(METAL_ONLY_ROW.findall(STATE.read_text(encoding="utf-8")))
+        metal_only = set(METAL_ONLY_ROW.findall(ledger_view(ROOT)))
         self.assertTrue(metal_only, "docs/state.md has no RC3 (Metal only) row: pattern stale?")
         self.assertEqual(sorted(metal_only - mapped), [])
 
     def test_every_mapped_row_is_a_state_row(self) -> None:
-        rows = set(STATE_ROW.findall(STATE.read_text(encoding="utf-8")))
+        rows = set(STATE_ROW.findall(ledger_view(ROOT)))
         for row in row_map()["rows"]:
             with self.subTest(row=row["id"]):
                 self.assertIn(row["id"], rows)

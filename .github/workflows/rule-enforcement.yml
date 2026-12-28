@@ -999,7 +999,11 @@ jobs:
         # hermetic self-test run on every PR, and so does the rebase-conflict
         # resolver's suite (ADR-1383): it drives real `git rebase` conflicts in
         # throwaway repositories and every result must pass the gate.
-        run: bash scripts/ci/check-state-md-rows.sh
+        # The second command applies the pending state fragments to a copy of
+        # the ledger and runs the same gate on the result (ADR-3668).
+        run: |
+          bash scripts/ci/check-state-md-rows.sh
+          python3 -B scripts/docs/state_fragments.py --lint
 
       - name: Historical issue-reference provenance
         # BUG-048 Section E: the active fork reused old lusoris/vmaf numbers.

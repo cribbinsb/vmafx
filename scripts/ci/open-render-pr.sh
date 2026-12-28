@@ -33,7 +33,7 @@ set -euo pipefail
 : "${GH_TOKEN:?}" "${APP_SLUG:?}" "${GITHUB_REPOSITORY:?}" "${RENDER_BRANCH:?}"
 : "${RENDER_DUE:?}" "${RUNNER_TEMP:?}" "${OWED_SINCE:=}"
 rendered=(CHANGELOG.md docs/adr/README.md docs/adr/titles.md docs/research/titles.md
-  docs/adr/by-tag docs/rebase-notes.md)
+  docs/adr/by-tag docs/rebase-notes.md docs/state.md docs/state.d)
 
 find_open_pr() {
   gh pr list --repo "$GITHUB_REPOSITORY" --head "$RENDER_BRANCH" \

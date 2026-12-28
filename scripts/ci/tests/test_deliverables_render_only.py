@@ -58,7 +58,7 @@ BODY = (
 )
 
 
-class RenderOnlyGateTest(unittest.TestCase):
+class RenderFixture(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -136,6 +136,8 @@ class RenderOnlyGateTest(unittest.TestCase):
         self.assertEqual(res.returncode, 1, out)
         self.assertIn(needle, out)
 
+
+class RenderOnlyGateTest(RenderFixture):
     # --- positive -------------------------------------------------------
 
     def test_clean_render_passes_without_the_deliverables(self) -> None:
@@ -196,6 +198,71 @@ class RenderOnlyGateTest(unittest.TestCase):
         self.commit({"CHANGELOG.md": "- fixed a\n- fixed b\n", "Makefile": "x\n"})
         # Makefile is not a rendered file, so the mixed-diff refusal fires first.
         self.assert_refused(self.gate(), "ADR-2197 rendered file")
+
+
+class StateRenderOnlyTest(RenderFixture):
+    """The state ledger render (ADR-3668), with the real fragment renderer."""
+
+    LEDGER = (
+        "_Updated: 2026-01-01 (older)._\n\n## Open bugs\n\n"
+        "| **T-OLD** | broken | `t` | me | 0.1 | none |\n"
+    )
+    ROW = "| **T-NEW** | broken too | `t` | me | 0.1 | none |"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.git("checkout", "-q", "main")
+        shutil.copytree(ROOT / "scripts/lib", self.repo / "scripts/lib")
+        for rel in ("scripts/docs/state_fragments.py", "scripts/docs/fragment-order.py"):
+            self.write(rel, (ROOT / rel).read_text(encoding="utf-8"))
+        self.commit(
+            {
+                "scripts/__init__.py": "",
+                "docs/state.md": self.LEDGER,
+                "docs/state.d/x.md": f"---\nsection: open\n---\n\n{self.ROW}\n",
+                "CHANGELOG.md": "- fixed a\n- fixed b\n",
+            }
+        )
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "-B", "render")
+
+    def render(self, row: str) -> None:
+        (self.repo / "docs/state.d/x.md").unlink()
+        self.commit({"docs/state.md": self.LEDGER.replace("| **T-OLD**", f"{row}\n| **T-OLD**")})
+
+    def test_state_render_passes(self) -> None:
+        self.render(self.ROW)
+        res = self.gate()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("render-only pull request (ADR-3295)", res.stdout)
+
+    def test_state_render_with_another_row_is_refused(self) -> None:
+        self.render("| **T-NEW** | edited by hand | `t` | me | 0.1 | none |")
+        self.assert_refused(self.gate(), "not what the consumed fragments render to")
+
+    def test_a_replay_that_does_not_run_is_refused_without_a_verdict(self) -> None:
+        self.git("checkout", "-q", "main")
+        self.commit({"scripts/docs/state_fragments.py": "raise SystemExit(2)\n"})
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "-B", "render")
+        self.render(self.ROW)
+        res = self.gate()
+        self.assert_refused(res, "did not run (exit 2); nothing was judged")
+        self.assertNotIn("not what the consumed fragments render to", res.stdout + res.stderr)
+
+    def test_a_render_that_also_edits_the_format_page_is_refused(self) -> None:
+        (self.repo / "docs/state.d/_README.md").write_text("# edited\n")
+        self.render(self.ROW)
+        res = self.gate()
+        self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn("render-only pull request (ADR-3295)", res.stdout)
+
+    def test_a_withdrawn_fragment_is_an_ordinary_pull_request(self) -> None:
+        (self.repo / "docs/state.d/x.md").unlink()
+        self.commit({})
+        res = self.gate()
+        self.assertNotIn("not what the consumed fragments", res.stdout + res.stderr)
+        self.assertNotIn("render-only pull request", res.stdout + res.stderr)
 
 
 class RenderOnlyWiringTest(unittest.TestCase):

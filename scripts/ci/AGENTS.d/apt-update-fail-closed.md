@@ -1,10 +1,11 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
+  - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/ci/test_fail_closed_ci.py
-  - scripts/ci/apt-install-cached.sh
   - scripts/ci/tests/test-apt-install-cached.sh
-  - scripts/ci/install-*.sh
+  - scripts/ci/*install-*.sh
   - scripts/dev/tidy-lane.sh
   - scripts/release/tests/test-docker-image-runtime-contract.sh
   - scripts/setup/*.sh
@@ -19,7 +20,7 @@ paths:
   - mcp-server/vmaf-mcp/Dockerfile
   - .pre-commit-config.yaml
   - scripts/ci/tests/test_check_windows_c_syntax_new.py
-  - scripts/ci/tests/test_intel_oneapi_lock.py
+  - scripts/ci/tests/test_*_lock*.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
   - scripts/ci/tests/test_tidy_lane_container.py

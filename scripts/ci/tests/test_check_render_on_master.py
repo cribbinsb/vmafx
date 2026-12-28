@@ -21,12 +21,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import yaml  # type: ignore[import-untyped]  # hook environments omit PyYAML stubs
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
+from scripts.ci import check_render_on_master  # noqa: E402
 from scripts.ci import ci_expressions as gx  # noqa: E402
 from scripts.lib.scratch_program import remove_tree  # noqa: E402
 
@@ -57,6 +60,33 @@ MAKEFILE = (
     "\t@cat changelog.d/*/*.md | cmp -s - CHANGELOG.md"
     " || { echo 'CHANGELOG.md is stale'; exit 1; }\n"
 )
+LEDGER = """# Bug status
+
+## Open bugs
+
+| **T-OLD** | broken | ADR | PR | 2026-01-01 | open |
+
+## Recently closed
+
+| Bug | Fix | ADR | PR | Closed | Status |
+|---|---|---|---|---|---|
+"""
+
+
+def ledger_row(bug: str) -> str:
+    """An open row of the state ledger."""
+    return f"| **{bug}** | broken | ADR | PR | 2026-12-24 | open |"
+
+
+def state_fragment(bug: str) -> str:
+    """The pending fragment that adds `ledger_row(bug)`."""
+    return f"---\nsection: open\n---\n\n{ledger_row(bug)}\n"
+
+
+def ledger_with(*bugs: str) -> str:
+    """The ledger after a render put the rows of `bugs` on top, the last one first."""
+    rows = "".join(f"{ledger_row(bug)}\n" for bug in reversed(bugs))
+    return LEDGER.replace("| **T-OLD**", f"{rows}| **T-OLD**")
 
 
 class RenderOnMasterTest(unittest.TestCase):
@@ -138,6 +168,204 @@ class RenderOnMasterTest(unittest.TestCase):
         self.commit({"changelog.d/fixed/b.md": "- fixed b\n"}, age_h=1)
         self.check()
         self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree "), 1)
+
+    def test_consuming_a_state_fragment_is_a_render(self) -> None:
+        # A render of docs/state.md alone touches none of the rendered paths.
+        self.commit({"changelog.d/fixed/b.md": "- fixed b\n"}, age_h=40)
+        self.commit({"CHANGELOG.md": "- fixed a\n- fixed b\n"}, age_h=39)
+        self.commit({"docs/state.md": LEDGER}, age_h=31)
+        self.commit({"docs/state.d/x.md": state_fragment("T-X")}, age_h=30)
+        self.consume({"docs/state.md": ledger_with("T-X")}, 29, "x")
+        render = self.git("rev-parse", "HEAD").strip()
+        base = self.git("rev-parse", "HEAD~1").strip()
+
+        self.assert_status(self.check("--group-base", base), 0, f"render {render[:12]} is exact")
+
+    def consume(self, files: dict[str, str], age_h: float, *names: str) -> None:
+        """Commit `files` and delete the named state fragments, as a render does."""
+        for name in names:
+            (self.repo / f"docs/state.d/{name}.md").unlink()
+        self.commit(files, age_h=age_h)
+
+    def pending(self, *names: str) -> str:
+        """Commit the ledger and a fragment for each name; return the group base."""
+        self.commit({"docs/state.md": LEDGER}, age_h=20)
+        for index, name in enumerate(names):
+            text = state_fragment(f"T-{name.upper()}")
+            self.commit({f"docs/state.d/{name}.md": text}, age_h=19 - index)
+        return self.git("rev-parse", "HEAD").strip()
+
+    def test_the_group_replays_every_ledger_render(self) -> None:
+        base = self.pending("x", "y")
+        self.consume({"docs/state.md": ledger_with("T-X", "T-Y")}, 5, "x", "y")
+        self.commit({"docs/state.d/z.md": state_fragment("T-Z")}, age_h=4)
+        self.consume({"docs/state.md": ledger_with("T-X", "T-Y", "T-Z")}, 3, "z")
+        self.assert_status(self.check("--group-base", base), 0, "is exact")
+
+    def test_a_ledger_render_after_a_withdrawn_fragment_fails(self) -> None:
+        # The render was computed while y was pending; the group withdraws y first.
+        base = self.pending("x", "y")
+        self.consume({"notes.txt": "revert\n"}, 5, "y")
+        self.consume({"docs/state.md": ledger_with("T-X", "T-Y")}, 4, "x")
+        res = self.check("--group-base", base)
+        self.assert_status(res, 1, "is not docs/state.md of its parent")
+        self.assertIn("Re-render after the group's preceding changes land", res.stdout)
+
+    def test_a_render_older_than_the_edits_of_a_withdrawn_fragment_fails(self) -> None:
+        self.pending("x")
+        for age, text in ((8, "second"), (7, "third")):
+            edited = state_fragment("T-X").replace("broken", text)
+            self.commit({"docs/state.d/x.md": edited}, age_h=age)
+        self.consume({"notes.txt": "withdrawn\n"}, 5, "x")
+        base = self.git("rev-parse", "HEAD").strip()
+        for text in ("broken", "second", "third"):
+            with self.subTest(text):
+                self.git("reset", "-q", "--hard", base)
+                row = ledger_row("T-X")
+                stale = ledger_with("T-X").replace(row, row.replace("broken", text))
+                self.commit({"docs/state.md": stale}, age_h=2)
+                res = self.check("--group-base", base)
+                self.assert_status(res, 1, "is not docs/state.md of its parent")
+
+    def test_a_version_that_only_a_merged_branch_had_still_counts(self) -> None:
+        self.pending("x")
+        trunk = self.git("rev-parse", "--abbrev-ref", "HEAD").strip()
+        self.git("checkout", "-q", "-b", "side")
+        for age, text in ((9, "on the branch"), (8, "merged")):
+            edited = state_fragment("T-X").replace("broken", text)
+            self.commit({"docs/state.d/x.md": edited}, age_h=age)
+        self.git("checkout", "-q", trunk)
+        self.commit({"notes.txt": "other\n"}, age_h=7)
+        self.git("merge", "-q", "--no-ff", "-m", "merge side", "side")
+        self.consume({"notes.txt": "withdrawn\n"}, 5, "x")
+        base = self.git("rev-parse", "HEAD").strip()
+        row = ledger_row("T-X")
+        for text, status in (("on the branch", 1), ("merged", 1), ("never written", 0)):
+            with self.subTest(text):
+                self.git("reset", "-q", "--hard", base)
+                ledger = ledger_with("T-X").replace(row, row.replace("broken", text))
+                self.commit({"docs/state.md": ledger}, age_h=2)
+                res = self.check("--group-base", base)
+                self.assertEqual(res.returncode, status, res.stdout + res.stderr)
+
+    def test_a_ledger_render_whose_only_fragment_was_withdrawn_fails(self) -> None:
+        # The withdrawal deleted the fragment, so the render's merge deletes none.
+        base = self.pending("x")
+        self.consume({"notes.txt": "revert\n"}, 5, "x")
+        self.commit({"docs/state.md": ledger_with("T-X")}, age_h=4)
+        res = self.check("--group-base", base)
+        self.assert_status(res, 1, "is not docs/state.md of its parent")
+        self.assertIn("To land a withdrawn row, add it as a fragment", res.stdout)
+
+    def test_a_withdrawal_before_the_group_still_counts(self) -> None:
+        self.pending("x")
+        self.consume({"notes.txt": "revert\n"}, 5, "x")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.commit({"docs/state.md": ledger_with("T-X")}, age_h=4)
+        self.assert_status(self.check("--group-base", base), 1, "is not docs/state.md of its")
+
+    def test_a_ledger_and_a_rendered_file_without_a_fragment_is_replayed(self) -> None:
+        base = self.pending()
+        self.commit({"changelog.d/fixed/b.md": "- fixed b\n"}, age_h=5)
+        files = {"CHANGELOG.md": "- fixed a\n- fixed b\n", "docs/state.md": ledger_with("T-HAND")}
+        self.commit(files, age_h=4)
+        self.assert_status(self.check("--group-base", base), 1, "is not docs/state.md of its")
+
+    def test_a_direct_ledger_edit_in_the_group_passes(self) -> None:
+        base = self.pending("x")
+        self.consume({"notes.txt": "revert\n"}, 5, "x")
+        self.commit({"docs/state.md": ledger_with("T-HAND")}, age_h=4)
+        self.assert_status(self.check("--group-base", base), 0, "no render commit")
+
+    def test_a_replay_that_does_not_run_is_no_mismatch(self) -> None:
+        cases = (
+            (2, "state_fragments: git show: bad object"),
+            (1, "Traceback (most recent call last):"),
+            (-9, ""),
+        )
+        for status, output in cases:
+            done = SimpleNamespace(returncode=status, stdout=output)
+            with (
+                self.subTest(status=status),
+                mock.patch.object(check_render_on_master, "run_command", return_value=done),
+                self.assertRaisesRegex(check_render_on_master.ReplayError, f"status {status}:"),
+            ):
+                check_render_on_master.ledger_replay(self.repo)
+        base = self.pending("x")
+        self.consume({"docs/state.md": ledger_with("T-X")}, 5, "x")
+        failure = check_render_on_master.ReplayError("timed out")
+        with mock.patch.object(check_render_on_master, "ledger_replay", side_effect=failure):
+            verdict = check_render_on_master.judge_merge_group(self.repo, base)
+        text = "\n".join(verdict.lines)
+        self.assertEqual(verdict.status, 1)
+        self.assertIn("timed out", text)
+        self.assertIn("failed, nothing was judged", text)
+        self.assertNotIn("Re-render", text)
+
+    def test_an_inexact_ledger_render_before_an_exact_render_fails(self) -> None:
+        base = self.pending("x")
+        self.consume({"docs/state.md": ledger_with("T-HAND", "T-X")}, 5, "x")
+        self.commit({"changelog.d/fixed/b.md": "- fixed b\n"}, age_h=4)
+        self.commit({"CHANGELOG.md": "- fixed a\n- fixed b\n"}, age_h=3)
+        self.assert_status(
+            self.check("--group-base", base), 1, "is not docs/state.md of its parent"
+        )
+
+    def test_a_release_cut_with_an_inexact_ledger_fails(self) -> None:
+        # A cut writes other files too, so it is no render-only commit.
+        base = self.pending("x", "y")
+        cut = {"CHANGELOG.md": "- fixed a\n", "version.txt": "1\n"}
+        self.consume({**cut, "docs/state.md": ledger_with("T-X", "T-Y")}, 5, "x", "y")
+        self.assert_status(self.check("--group-base", base), 0, "no render commit")
+        base = self.pending("x", "y")
+        self.commit({"changelog.d/fixed/b.md": "- fixed b\n"}, age_h=4)
+        cut = {"CHANGELOG.md": "- fixed a\n- fixed b\n", "version.txt": "2\n"}
+        self.consume({**cut, "docs/state.md": ledger_with("T-X")}, 3, "x", "y")
+        self.assert_status(
+            self.check("--group-base", base), 1, "is not docs/state.md of its parent"
+        )
+
+    def test_a_render_behind_many_withdrawn_fragments_is_found(self) -> None:
+        names = [f"w{index}" for index in range(21)]
+        self.pending("x")
+        self.commit(
+            {f"docs/state.d/{name}.md": state_fragment(f"T-{name}") for name in names}, age_h=9
+        )
+        self.consume({"docs/state.md": ledger_with("T-X")}, 8, "x")
+        render = self.git("rev-parse", "HEAD").strip()
+        for name in names:
+            self.consume({"notes.txt": f"{name}\n"}, 7, name)
+        self.assertEqual(check_render_on_master.last_render_commit(self.repo), render)
+
+    def test_withdrawing_a_fragment_in_an_ordinary_change_is_no_render(self) -> None:
+        # The tree owes a changelog render, so counting it as one would be red.
+        self.commit({"docs/state.d/x.md": "row\n"}, age_h=3)
+        base = self.git("rev-parse", "HEAD").strip()
+        (self.repo / "docs/state.d/x.md").unlink()
+        self.commit({"docs/state.md": "row\n", "changelog.d/fixed/b.md": "- fixed b\n"}, age_h=2)
+
+        self.assert_status(self.check("--group-base", base), 0, "no render commit")
+
+    def test_deleting_a_state_fragment_without_the_ledger_is_no_render(self) -> None:
+        self.commit({"docs/state.d/x.md": "row\n", "changelog.d/fixed/b.md": "- b\n"}, age_h=2)
+        base = self.git("rev-parse", "HEAD").strip()
+        (self.repo / "docs/state.d/x.md").unlink()
+        self.commit({"notes.txt": "revert\n"}, age_h=1)
+
+        self.assert_status(
+            self.check("--group-base", base), 0, "no render commit in the merge group"
+        )
+
+    def test_the_ledger_must_change_and_the_format_page_must_not(self) -> None:
+        ledger, consumed = "docs/state.md", "docs/state.d/x.md"
+        page = "docs/state.d/_README.md"
+        self.assertTrue(check_render_on_master.is_state_render([ledger, consumed]))
+        self.assertTrue(
+            check_render_on_master.is_state_render([ledger, consumed, "docs/adr/titles.md"])
+        )
+        for paths in ([consumed], [consumed, "CHANGELOG.md"], [ledger, consumed, page]):
+            with self.subTest(paths=paths):
+                self.assertFalse(check_render_on_master.is_state_render(paths))
 
     # --- planted negatives ----------------------------------------------
 

@@ -159,6 +159,8 @@ is_allowed_release_path() {
       CHANGELOG.md | \
       changelog.d/* | \
       docs/changelog-archive/* | \
+      docs/state.md | \
+      docs/state.d/[!_]*.md | \
       .config/lint-exceptions.d/changelog-fragment-evidence-link.toml)
       return 0
       ;;
@@ -205,7 +207,7 @@ collect_changed_paths() {
     # Without a merge base no path is listed, so the gates stay armed; the
     # diff is never taken from base_sha itself (pr-diff-base.sh).
     if diff_base="$(pr_diff_base "${base_sha}" "${head_sha}" release-pr-exempt)"; then
-      git diff --name-only "${diff_base}..${head_sha}" 2>/dev/null ||
+      git diff --no-renames --name-only "${diff_base}..${head_sha}" 2>/dev/null ||
         echo "warning: git diff ${diff_base}..${head_sha} failed" >&2
     fi
   elif git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -213,7 +215,7 @@ collect_changed_paths() {
       local diff_base
       diff_base="$(git merge-base origin/master HEAD 2>/dev/null)" || diff_base=""
       if [ -n "${diff_base}" ]; then
-        git diff --name-only "${diff_base}..HEAD" 2>/dev/null ||
+        git diff --no-renames --name-only "${diff_base}..HEAD" 2>/dev/null ||
           echo "warning: git diff ${diff_base}..HEAD failed" >&2
       fi
     fi
@@ -231,8 +233,19 @@ elif [ "${release_branch}" = "true" ] && [ -n "${pr_author}" ] && [ "${pr_author
     reason="head ref '${head_ref}' looks like a release branch but author '${pr_author}' is not a bot (PAT release diff not satisfied: no changed files detected) — gates stay armed"
   else
     first_disallowed=""
+    state_path=""
+    state_ledger="false"
+    changelog="false"
     for p in "${changed_paths[@]}"; do
       [ -z "$p" ] && continue
+      case "${p#./}" in
+        docs/state.d/*) state_path="$p" ;;
+        docs/state.md)
+          state_path="$p"
+          state_ledger="true"
+          ;;
+        CHANGELOG.md) changelog="true" ;;
+      esac
       if ! is_allowed_release_path "$p"; then
         first_disallowed="$p"
         break
@@ -242,6 +255,13 @@ elif [ "${release_branch}" = "true" ] && [ -n "${pr_author}" ] && [ "${pr_author
     if [ -n "$first_disallowed" ]; then
       exempt="false"
       reason="head ref '${head_ref}' looks like a release branch but author '${pr_author}' is not a bot (PAT release diff not satisfied: touches non-release file '${first_disallowed}') — gates stay armed"
+    elif [ -n "$state_path" ] && [ "${state_ledger}${changelog}" != "truetrue" ]; then
+      # A cut deletes the fragments it renders into the ledger (ADR-3668). The
+      # merge queue replays the ledger of a commit that writes it together with
+      # a rendered file (check_render_on_master.py renders_ledger). CHANGELOG.md
+      # is the only one allowed above, so without it nothing proves the transfer.
+      exempt="false"
+      reason="head ref '${head_ref}' looks like a release branch but author '${pr_author}' is not a bot (PAT release diff not satisfied: touches '${state_path}' without both docs/state.md and CHANGELOG.md) — gates stay armed"
     else
       exempt="true"
       reason="machine-generated release PR in PAT mode (head ref '${head_ref}', author '${pr_author}') — ADR-1388 verified diff touches only release markers and changelog"

@@ -187,7 +187,8 @@ repos:
         #   - docs/adr/README.md, CHANGELOG.md: auto-generated from
         #     fragments by scripts/docs/concat-adr-index.sh /
         #     scripts/release/concat-changelog-fragments.sh (ADR-0221).
-        #   - docs/adr/_index_fragments/, docs/rebase-notes.d/, changelog.d/: per-PR fragments
+        #   - docs/adr/_index_fragments/, docs/rebase-notes.d/, changelog.d/ and
+        #     docs/state.d/ (not its _README.md, ADR-3668): per-PR fragments
         #     that are concatenated mechanically. Each fragment is a
         #     bare table row or a body-only ## heading section — they
         #     are not standalone documents and will always trip MD013
@@ -213,7 +214,7 @@ repos:
         #   projection against the .agents/skills copy and the praetor pin
         #   supplies the text. They are styled under praetor's rules, not this
         #   repository's, so a style edit here would make them drift.
-        exclude: '^(\.agents|\.claude)/skills/(social-text|caveman|adhd-format)/|^subprojects/|^core/test/data/|^python/test/resource/|^compat/python-vmaf/resource/|^compat/python-vmaf/matlab/|^model/|(^|/)testdata/|^docs/adr/README\.md$|^CHANGELOG\.md$|^docs/adr/_index_fragments/|^docs/rebase-notes\.d/|^changelog\.d/|^tools/figures/'
+        exclude: '^(\.agents|\.claude)/skills/(social-text|caveman|adhd-format)/|^subprojects/|^core/test/data/|^python/test/resource/|^compat/python-vmaf/resource/|^compat/python-vmaf/matlab/|^model/|(^|/)testdata/|^docs/adr/README\.md$|^CHANGELOG\.md$|^docs/adr/_index_fragments/|^docs/rebase-notes\.d/|^docs/state\.d/[^_]|^changelog\.d/|^tools/figures/'
 
   - repo: local
     hooks:
@@ -358,7 +359,7 @@ repos:
         name: RC3 home GPU retest kit regressions (ADR-1386)
         entry: python3 -B -m unittest discover -s scripts/dev/tests -p test_rc3_home_gpu_retest.py
         language: system
-        files: '^(scripts/dev/(rc3-home-gpu-retest\.sh|rc3_retest_helpers\.py|tests/test_rc3_home_gpu_retest\.py)|docs/state\.md)$'
+        files: '^(scripts/dev/(rc3-home-gpu-retest\.sh|rc3_retest_helpers\.py|tests/test_rc3_home_gpu_retest\.py)|docs/state\.md|docs/state\.d/[^/]+\.md)$'
         pass_filenames: false
 
       - id: test-safe-subprocess-boundary
@@ -1657,7 +1658,7 @@ repos:
         entry: make docs-fragments-check
         language: system
         stages: [pre-commit]
-        files: '^(docs/adr/|docs/research/|docs/assets/|docs/charts/|docs/javascripts/vendor/|packaging/schemas/|docs/index\.md$|docs/backends/index\.md$|docs/development/(upstream-parity|netflix-benchmark-baselines)\.md$|testdata/scores_(cpu|sycl_[a-z0-9]+)_576\.json$|changelog\.d/|scripts/docs/|scripts/release/concat-changelog-fragments\.sh$|scripts/ci/exact_twins\.d/|scripts/ci/cross_backend_calibration\.py$|docs/development/cross-backend-exact-twins\.md$|scripts/ci/upstream_parity\.d/|scripts/ci/upstream_parity_allowlist\.py$|docs/development/upstream-parity-allowlist\.md$|(.*/)?AGENTS\.d/|(.*/)?AGENTS\.md$|mkdocs\.yml$|CHANGELOG\.md$|Makefile$)'
+        files: '^(docs/adr/|docs/research/|docs/assets/|docs/charts/|docs/javascripts/vendor/|packaging/schemas/|docs/index\.md$|docs/backends/index\.md$|docs/development/(upstream-parity|netflix-benchmark-baselines)\.md$|testdata/scores_(cpu|sycl_[a-z0-9]+)_576\.json$|changelog\.d/|docs/state\.md$|docs/state\.d/|scripts/docs/|scripts/release/concat-changelog-fragments\.sh$|scripts/ci/exact_twins\.d/|scripts/ci/cross_backend_calibration\.py$|docs/development/cross-backend-exact-twins\.md$|scripts/ci/upstream_parity\.d/|scripts/ci/upstream_parity_allowlist\.py$|docs/development/upstream-parity-allowlist\.md$|(.*/)?AGENTS\.d/|(.*/)?AGENTS\.md$|mkdocs\.yml$|CHANGELOG\.md$|Makefile$)'
         pass_filenames: false
 
       - id: check-docs-fragment-imports

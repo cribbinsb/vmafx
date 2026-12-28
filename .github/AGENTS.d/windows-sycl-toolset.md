@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_ci_impact.py
   - .github/workflows/libvmaf-build-matrix.yml
   - .github/workflows/windows-tester-bundle.yml

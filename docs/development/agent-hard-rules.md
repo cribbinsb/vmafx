@@ -194,7 +194,10 @@ line budget. Changing a rule here changes it for every agent.
     decision inherited from context before the next commit.
 15. **Every PR that closes a bug, opens a bug, or rules a Netflix upstream
     report not-affecting-the-fork updates [`docs/state.md`](../state.md) in the
-    same PR.** The update lands a row in the right section (Open / Recently
+    same PR.** The update is a new fragment `docs/state.d/<slug>.md`
+    ([format](https://github.com/vidiko/vmafx/blob/master/docs/state.d/_README.md),
+    [ADR-3668](../adr/3668-state-ledger-fragments.md)) that names the right
+    section (Open / Recently
     closed / Confirmed not-affected / Deferred) and cross-links the ADR, the PR
     and commit, and the Netflix issue if there is one. State drift compounds
     across sessions; the rule trades a 30-second edit for hours of

@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from scripts.lib.safe_subprocess import CommandResult
+from scripts.lib.safe_subprocess import CommandResult, TextCommandResult
 from scripts.lib.safe_subprocess import run as run_command
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -60,7 +60,7 @@ def stdout_text(result: CommandResult) -> str:
     return out.decode() if isinstance(out, bytes) else out
 
 
-def git(root: Path, *args: str, check: bool = True) -> CommandResult:
+def git(root: Path, *args: str, check: bool = True) -> TextCommandResult:
     assert GIT is not None
     return run_command(
         (GIT, "-C", str(root), *args),
@@ -71,6 +71,16 @@ def git(root: Path, *args: str, check: bool = True) -> CommandResult:
         check=check,
         timeout_seconds=60,
     )
+
+
+def init_repository(root: Path) -> None:
+    """A new repository at ``root`` under the isolated environment above."""
+    git(root, "init", "-q", "-b", "master")
+
+
+def shallow_clone(root: Path, target: Path) -> None:
+    """A clone of ``root`` with one commit under the isolated environment above."""
+    git(root, "clone", "-q", "--depth", "1", root.as_uri(), str(target))
 
 
 def shell(root: Path, script: str, *args: str) -> CommandResult:
@@ -86,7 +96,7 @@ def shell(root: Path, script: str, *args: str) -> CommandResult:
     )
 
 
-def python(root: Path, script: str, *args: str) -> CommandResult:
+def python(root: Path, script: str, *args: str) -> TextCommandResult:
     exe = sys.executable
     return run_command(
         (exe, str(root / "scripts/docs" / script), *args),

@@ -3208,9 +3208,15 @@ preserves bit-exactness against._
 
 ## Update protocol
 
-When a PR closes / opens / rules out a bug:
+When a PR closes / opens / rules out a bug, add one new file under
+`docs/state.d/` instead of editing this page. The file names its section,
+carries the row and, to move or update a row, names the id it replaces
+and a digest of the old row, which the check prints ([format](https://github.com/vidiko/vmafx/blob/master/docs/state.d/_README.md),
+[ADR-3668](adr/3668-state-ledger-fragments.md)). The render at landing puts the
+row here, so two pull requests no longer conflict on this page. A direct edit
+of this page is still accepted.
 
-1. Add or move the row in the appropriate section above. **Move the row;
+1. Put the row in the appropriate section. **Move the row (`replaces:`);
    never leave a resolved row under "Open bugs" with its status edited to
    `closed` / `fixed`.** A row whose status token disagrees with its section
    reads as an open bug forever, and `scripts/ci/check-state-md-rows.sh`

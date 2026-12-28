@@ -25,10 +25,15 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from scripts.docs.state_fragments import ledger_view  # noqa: E402 -- path set above
+
 FEATURE_ROOT = ROOT / "core" / "src" / "feature"
 REGISTRY = FEATURE_ROOT / "feature_extractor.cpp"
 GATE = ROOT / "scripts" / "ci" / "cross_backend_parity_gate.py"
@@ -147,7 +152,7 @@ class ParityGateCoversRegisteredTwins(unittest.TestCase):
         gated = gated_extractors()
         ungated = {backend for backend, names in twins.items() if names and backend not in gated}
         self.assertEqual(ungated, set(UNGATED_BACKENDS))
-        state = (ROOT / "docs" / "state.md").read_text(encoding="utf-8")
+        state = ledger_view(ROOT)
         for backend, row in UNGATED_BACKENDS.items():
             self.assertTrue(
                 f"**{row}**" in state, f"{backend}: {row} is not a row of docs/state.md"

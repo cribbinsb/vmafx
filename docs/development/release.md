@@ -207,11 +207,11 @@ graphically):
    whether a release is warranted. If so, it opens or updates one release PR
    that bumps the root manifest and every coordinated version marker.
 2. **Finalize the generated release PR.** After all other release changes are
-   merged, run `make docs-render` (the rendered changelog, ADR index and
-   rebase notes are written when pull requests land, so this is normally
-   a no-op) and the fragment rollover with the PR's exact version and UTC
-   date. Commit that result as the release PR's final
-   change. Any later fragment invalidates the cut and must be rolled again.
+   merged, run `make docs-render` (the rendered changelog, ADR index,
+   rebase notes and state ledger are written when pull requests land, so this
+   is normally a no-op) and the fragment rollover with the PR's exact version
+   and UTC date. Commit that result as the release PR's final change. Any later
+   fragment invalidates the cut and must be rolled again.
 3. **Merging the release PR** creates the public `vX.Y.Z` tag and a draft
    GitHub release (`force-tag-creation` next to `draft` in
    `release-please-config.json`). No package is published yet.
@@ -352,8 +352,12 @@ Each of those four jobs therefore runs `scripts/ci/release-pr-exempt.sh` first
 and skips its work step when the predicate says the PR is machine-generated.
 The predicate requires **both** a `release-please--` head ref **and** a bot
 author, so pushing a branch named `release-please--anything` does not disarm a
-required gate. The jobs still report — they report green, not absent, which
-keeps them distinguishable from a path-filter skip.
+required gate. A release PR of the maintainer account is exempt only when its
+diff holds nothing but release files. If it changes the bug ledger or its
+fragments, `docs/state.md` and `CHANGELOG.md` must both be in the diff, because
+the merge queue then replays the ledger and refuses a lost entry. The jobs
+still report — they report green, not absent, which keeps them distinguishable
+from a path-filter skip.
 
 The remaining two stay armed on release PRs on purpose:
 
@@ -709,16 +713,24 @@ them next to any other file. The outputs are written by one command,
 `make docs-render-check` fails when a render is stale. The master push (the
 `Docs` job) runs `scripts/ci/check_render_on_master.py`
 ([ADR-3295](../adr/3295-render-only-pull-request.md)):
-a current render passes; otherwise the last commit that touched a rendered
-file must pass `make docs-render-check` on its own tree (a hand edit or a
-stale render is red at any age), and the render owed since the first landing
-after it warns for up to 24 hours and turns master red after
-that.
+a current render passes; otherwise the last render commit must pass
+`make docs-render-check` on its own tree (a hand edit or a stale render is red
+at any age). That is the newest commit that touched a rendered file or that
+consumed state fragments and wrote nothing but the ledger. Then the render owed
+since the first landing after it warns for up to 24 hours and turns master red
+after that.
 
 The same `Docs` job runs `python3 scripts/ci/check_render_on_master.py
 --group-base <base-sha>` on the merge-group head with the event's base SHA.
-It checks the last first-parent commit in `<base-sha>..HEAD` that touches a
-rendered path. That commit's own tree must pass `make docs-render-check`.
+It checks the last render commit among the first-parent commits in
+`<base-sha>..HEAD`, chosen as above. That commit's own tree must pass
+`make docs-render-check`.
+Every commit in the group that renders the state ledger must also equal what its
+parent's `docs/state.d/` fragments render to
+([ADR-3668](../adr/3668-state-ledger-fragments.md)). That covers a commit that
+consumes fragments, one that writes the ledger with a rendered file, and one that
+puts back the row of a withdrawn fragment, in any wording it had on master. Other
+direct edits of the ledger pass.
 Groups without a render commit pass at any age. A failure identifies the
 render commit to regenerate after the preceding changes land
 ([ADR-3627](../adr/3627-render-check-in-the-merge-group.md)).

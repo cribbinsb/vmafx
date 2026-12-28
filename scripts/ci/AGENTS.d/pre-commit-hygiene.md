@@ -1,5 +1,8 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
+  - scripts/ci/tests/test_python_dependency_locks.py
+  - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - scripts/githooks/tests/test_commit_msg_stage.py
   - .pre-commit-config.yaml
   - scripts/ci/tests/test_check_windows_c_syntax_new.py

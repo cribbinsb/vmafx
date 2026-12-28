@@ -24,3 +24,4 @@ Orientation for agents on top-level scripts tree (excluding
 | `sync-pelorus-interop.sh` | [pelorus-sync](AGENTS.d/pelorus-sync.md) | Pin 40-char commit via git show; fail closed without object; manifest + test together. |
 | `run_unittests.sh` | [run-unittests](AGENTS.d/run-unittests.md) | Upstream-mirror Netflix Python unittest runner; keep byte-identical on rebase. |
 | `setup/*` | [setup-detect](AGENTS.d/setup-detect.md) | Per-OS setup dispatcher stays idempotent; never sudo-escalates without user input. |
+| `ci/tests/test_markdownlint_fragment_scope.py`, `docs/state_fragments.py`, `docs/tests/test_state_fragments.py`, `docs/tests/test_state_ledger_readers.py`, `/docs/state.d/**`, `ci/tests/test_deliverables_render_only.py` | [state-fragments](AGENTS.d/state-fragments.md) | State fragments are consumed at render; section headings, row id regex and cell counts follow the row gate. |

@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from scripts.docs.state_fragments import ledger_view  # noqa: E402 -- path set above
 from scripts.lib.scratch_program import remove_program  # noqa: E402 -- path set above
 
 
@@ -409,7 +410,7 @@ class StateLedgerMetalRow(unittest.TestCase):
     def test_the_row_does_not_say_it_has_none(self) -> None:
         row = next(
             line
-            for line in read("docs/state.md").splitlines()
+            for line in ledger_view(ROOT).splitlines()
             if line.startswith("| **T-GATE-NO-METAL-BACKEND-2026-10-02**")
         )
         self.assertNotIn("has no `metal` backend", row)

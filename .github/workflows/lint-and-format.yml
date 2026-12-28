@@ -1211,7 +1211,7 @@ jobs:
               "origin/${PR_BASE_REF}...HEAD" -- '*.md' \
               | keep -E '^(docs/|changelog\.d/|README\.md|CLAUDE\.md|AGENTS\.md)' \
               | keep -vE '^(subprojects/|core/test/data/|python/test/resource/|compat/python-vmaf/resource/|compat/python-vmaf/matlab/|model/|testdata/)' \
-              | keep -vE '^(docs/adr/README\.md|CHANGELOG\.md|docs/adr/_index_fragments/|changelog\.d/|docs/rebase-notes\.d/)')
+              | keep -vE '^(docs/adr/README\.md|CHANGELOG\.md|docs/adr/_index_fragments/|changelog\.d/|docs/rebase-notes\.d/|docs/state\.d/[^_])')
           elif [ "$GH_EVENT_NAME" = "push" ] || [ "$GH_EVENT_NAME" = "merge_group" ]; then
             before="$PUSH_BEFORE_SHA"
             zero="0000000000000000000000000000000000000000"
@@ -1220,7 +1220,7 @@ jobs:
                 files=$(git diff --name-only --diff-filter=d HEAD~1..HEAD -- '*.md' \
                   | keep -E '^(docs/|changelog\.d/|README\.md|CLAUDE\.md|AGENTS\.md)' \
                   | keep -vE '^(subprojects/|core/test/data/|python/test/resource/|compat/python-vmaf/resource/|compat/python-vmaf/matlab/|model/|testdata/)' \
-              | keep -vE '^(docs/adr/README\.md|CHANGELOG\.md|docs/adr/_index_fragments/|changelog\.d/|docs/rebase-notes\.d/)')
+              | keep -vE '^(docs/adr/README\.md|CHANGELOG\.md|docs/adr/_index_fragments/|changelog\.d/|docs/rebase-notes\.d/|docs/state\.d/[^_])')
               else
                 files=""
               fi
@@ -1228,14 +1228,19 @@ jobs:
               files=$(git diff --name-only --diff-filter=d "$before"..HEAD -- '*.md' \
                 | keep -E '^(docs/|changelog\.d/|README\.md|CLAUDE\.md|AGENTS\.md)' \
                 | keep -vE '^(subprojects/|core/test/data/|python/test/resource/|compat/python-vmaf/resource/|compat/python-vmaf/matlab/|model/|testdata/)' \
-              | keep -vE '^(docs/adr/README\.md|CHANGELOG\.md|docs/adr/_index_fragments/|changelog\.d/|docs/rebase-notes\.d/)')
+              | keep -vE '^(docs/adr/README\.md|CHANGELOG\.md|docs/adr/_index_fragments/|changelog\.d/|docs/rebase-notes\.d/|docs/state\.d/[^_])')
             fi
           else
             files=$(git ls-files \
               'docs/**/*.md' \
               'README.md' 'CLAUDE.md' 'AGENTS.md' \
               | keep -vE '^(subprojects/|core/test/data/|python/test/resource/|compat/python-vmaf/resource/|compat/python-vmaf/matlab/|model/|testdata/)' \
-              | keep -vE '^(docs/adr/README\.md|docs/adr/_index_fragments/|docs/rebase-notes\.d/)')
+              | keep -vE '^(docs/adr/README\.md|docs/adr/_index_fragments/|docs/rebase-notes\.d/|docs/state\.d/[^_])')
+          fi
+          # A state fragment is one table row: lint the ledger it renders into (ADR-3668).
+          if compgen -G 'docs/state.d/[!_]*.md' >/dev/null; then
+            python3 scripts/docs/state_fragments.py --write
+            files="$(printf '%s\ndocs/state.md\n' "$files" | sed '/^$/d' | sort -u)"
           fi
           {
             echo 'files<<EOF'

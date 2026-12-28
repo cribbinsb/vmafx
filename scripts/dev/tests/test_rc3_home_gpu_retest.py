@@ -18,13 +18,17 @@ import json
 import os
 import re
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+
+from scripts.docs.state_fragments import ledger_view  # noqa: E402 -- path set above
+
 SCRIPT = ROOT / "scripts/dev/rc3-home-gpu-retest.sh"
-STATE = ROOT / "docs/state.md"
 SPEC = importlib.util.spec_from_file_location(
     "rc3_retest_helpers", ROOT / "scripts/dev/rc3_retest_helpers.py"
 )
@@ -263,7 +267,7 @@ class HelperTests(unittest.TestCase):
 
 class ScriptTests(unittest.TestCase):
     def test_every_entry_names_a_state_row(self) -> None:
-        state = STATE.read_text(encoding="utf-8")
+        state = ledger_view(ROOT)
         entries = listed_entries()
         self.assertGreater(len(entries), 0)
         for row, backend in entries:

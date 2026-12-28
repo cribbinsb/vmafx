@@ -375,9 +375,8 @@ def _paged(fetch: Fetcher, path: str) -> list[object]:
     raise TierError(f"{path}: more than {MAX_PAGES * PAGE_SIZE} entries")
 
 
-def _paged_strings(fetch: Fetcher, path: str, field: str) -> list[str]:
-    """Read string ``field`` from every object in paginated ``path``."""
-    rows = _paged(fetch, path)
+def _strings(rows: Sequence[object], path: str, field: str) -> list[str]:
+    """Read string ``field`` from every object in the ``rows`` of ``path``."""
     values: list[str] = []
     for idx in range(len(rows)):
         row = rows[idx]
@@ -392,12 +391,24 @@ def _paged_strings(fetch: Fetcher, path: str, field: str) -> list[str]:
 
 def live_labels(fetch: Fetcher, repository: str, number: str) -> tuple[str, ...]:
     """Current label names of a pull request (an issue, to the API)."""
-    return tuple(_paged_strings(fetch, f"/repos/{repository}/issues/{number}/labels", "name"))
+    path = f"/repos/{repository}/issues/{number}/labels"
+    return tuple(_strings(_paged(fetch, path), path, "name"))
 
 
 def changed_paths(fetch: Fetcher, repository: str, number: str) -> list[str]:
-    """Paths a pull request changes, for release-PR and ``full_paths`` checks."""
-    return _paged_strings(fetch, f"/repos/{repository}/pulls/{number}/files", "filename")
+    """Paths a pull request changes, for release-PR and ``full_paths`` checks.
+
+    A renamed file counts with its old path too: that path is gone.
+    """
+    path = f"/repos/{repository}/pulls/{number}/files"
+    files = _paged(fetch, path)
+    names = _strings(files, path, "filename")
+    renamed = [
+        row
+        for row in files
+        if isinstance(row, dict) and (row.get("status") == "renamed" or "previous_filename" in row)
+    ]
+    return names + _strings(renamed, path, "previous_filename")
 
 
 def release_exempt_from_script(event: Event, paths: Sequence[str]) -> bool:

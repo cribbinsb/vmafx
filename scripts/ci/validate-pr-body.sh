@@ -141,6 +141,18 @@ if [ -z "$(printf '%s' "${body_text}" | tr -d '[:space:]')" ]; then
   exit 1
 fi
 
+# How to get the merge base with origin/master that is missing here. A clone of
+# one branch has no origin/master, and there a plain fetch does not create it.
+missing_base() {
+  if ! git rev-parse --verify --quiet origin/master >/dev/null; then
+    echo "origin/master not found; run 'git fetch origin master:refs/remotes/origin/master'"
+  elif [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+    echo "this shallow clone has no merge base with origin/master; run 'git fetch --unshallow origin'"
+  else
+    echo "HEAD and origin/master have no common commit"
+  fi
+}
+
 # ---------- Resolve diff source ----------
 
 # deliverables-check.sh consumes the diff via $BASE_SHA..$HEAD_SHA env
@@ -173,11 +185,10 @@ if [ -n "${diff_path}" ]; then
   fi
   cp -- "${diff_path}" "${tmpdir}/diff.txt"
 else
-  if ! git rev-parse --verify origin/master >/dev/null 2>&1; then
-    echo "validate-pr-body: origin/master not found; run 'git fetch origin master' or pass --diff." >&2
+  if ! base="$(git merge-base origin/master HEAD 2>/dev/null)"; then
+    echo "validate-pr-body: $(missing_base); or pass --diff." >&2
     exit 2
   fi
-  base="$(git merge-base origin/master HEAD)"
   git diff --name-only "${base}..HEAD" >"${tmpdir}/diff.txt"
 fi
 
@@ -185,14 +196,24 @@ fi
 #
 # deliverables-check.sh runs `git diff --name-only "${diff_base}..${diff_head}"`
 # unconditionally. We override it via a PATH-shim so the parser sees our
-# pre-computed file list. Every other git invocation falls through to the
-# real binary so `rev-parse --verify origin/master` and friends still work.
+# pre-computed file list. Every other git invocation reaches the real binary
+# with the two sentinels replaced by real commits: the parser reads deleted
+# state fragments, the ledger of the base and the size of the change from them,
+# and checks out the head for the render-only path (ADR-3295, ADR-3668).
 
 real_git="$(command -v git)"
-# The render-only path (ADR-3295) checks out the head commit to run
-# make docs-render-check; the sentinel names no commit, so the shim hands the
-# checkout the commit this validator runs on.
 head_rev="$("${real_git}" rev-parse --verify HEAD)"
+# With --diff the caller may have no origin/master, so no commit range is known.
+# Whether a listed state fragment was added or rendered is only in that range, so
+# such a list is refused. Any other list is judged alone, and the output says so.
+if ! base_rev="$("${real_git}" merge-base origin/master HEAD 2>/dev/null)"; then
+  if grep -qE '^docs/state\.d/' "${tmpdir}/diff.txt"; then
+    echo "validate-pr-body: the listed state fragments need a base commit: $(missing_base)." >&2
+    exit 2
+  fi
+  echo "validate-pr-body: no merge base with origin/master; judging the --diff list alone." >&2
+  base_rev="${head_rev}"
+fi
 shim_dir="${tmpdir}/shim"
 mkdir -p "${shim_dir}"
 
@@ -209,10 +230,46 @@ if [ "\${1:-}" = "merge-base" ] && [ "\${2:-}" = "validator-base" ] && [ "\${3:-
   echo validator-base
   exit 0
 fi
-if [ "\${1:-}" = "worktree" ] && [ "\${2:-}" = "add" ] && [ "\${3:-}" = "--detach" ] && [ "\${5:-}" = "validator-head" ]; then
-  exec "${real_git}" worktree add --detach "\${4}" "${head_rev}"
-fi
-exec "${real_git}" "\$@"
+# Only a revision that is a sentinel is replaced: a file may carry its name.
+endpoint() {
+  local caret="" rev="\$1"
+  if [ "\${rev#^}" != "\${rev}" ]; then
+    caret="^"
+    rev="\${rev#^}"
+  fi
+  case "\${rev}" in
+    validator-base | validator-base[~^@]*) rev="${base_rev}\${rev#validator-base}" ;;
+    validator-head | validator-head[~^@]*) rev="${head_rev}\${rev#validator-head}" ;;
+  esac
+  printf '%s%s' "\${caret}" "\${rev}"
+}
+revision() {
+  local range="\${1%%:*}" path="" dots=""
+  path="\${1#"\${range}"}"
+  case "\${range}" in
+    *...*) dots="..." ;;
+    *..*) dots=".." ;;
+  esac
+  if [ -n "\${dots}" ]; then
+    endpoint "\${range%%"\${dots}"*}"
+    printf '%s' "\${dots}"
+    range="\${range#*"\${dots}"}"
+  fi
+  endpoint "\${range}"
+  printf '%s' "\${path}"
+}
+args=()
+paths="false"
+for arg in "\$@"; do
+  if [ "\${arg}" = "--" ]; then
+    paths="true"
+  fi
+  if [ "\${paths}" = "false" ]; then
+    arg="\$(revision "\${arg}")"
+  fi
+  args+=("\${arg}")
+done
+exec "${real_git}" "\${args[@]}"
 SHIM
 chmod +x "${shim_dir}/git"
 

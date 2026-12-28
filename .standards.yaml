@@ -58,6 +58,7 @@ documentation:
     - "docs/adr/README.md"
     - "docs/adr/_index_fragments/[0-9]*.md"
     - "docs/rebase-notes.d/*.md"
+    - "docs/state.d/[^_]*.md"
     - "**/testdata/**"
 register:
   surfaces:
