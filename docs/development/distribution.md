@@ -171,7 +171,7 @@ formula or forge answer. `--apply` opens or updates the pull request.
 The job mints its token from the `vmafx-release-bot` app, which needs an
 installation on the Vidiko organisation with contents and pull-request write
 on `homebrew-tap`; without it the token step fails and names the missing
-installation. apt and rpm repositories are planned for 0.2.0.
+installation. apt and rpm repositories are planned for 0.3.0.
 
 Run the same proof on your machine (needs Docker and the network; it builds
 VMAFx once from the release archive the formula names):

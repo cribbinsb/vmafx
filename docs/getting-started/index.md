@@ -20,7 +20,7 @@ available today, and the GPU backends that route ships.
 | Homebrew | `brew install Vidiko/tap/vmafx` | after the 0.1.0 tag, once the tap pull request merges | none |
 | conda-forge | `conda install -c conda-forge vmafx` | after 0.1.0, pending acceptance | none |
 | winget | — | not offered | — |
-| APT / RPM | `apt install vmafx` / `dnf install vmafx` | planned 0.2.0 ([#3115](https://github.com/vidiko/vmafx/issues/3115)) | see manifest |
+| APT / RPM | `apt install vmafx` / `dnf install vmafx` | planned 0.3.0 ([#3115](https://github.com/vidiko/vmafx/issues/3115)) | see manifest |
 | Source build | `meson setup build core && ninja -C build` | available | CPU (CUDA, HIP, SYCL opt-in) |
 
 - **Container:** Available via multi-arch CPU and dedicated GPU container images (`ghcr.io/vidiko/vmafx:<tag>`, `<tag>-cuda13`, `<tag>-rocm10`, `<tag>-oneapi2026`) built by [`.github/workflows/docker-publish-production.yml`](https://github.com/vidiko/vmafx/blob/master/.github/workflows/docker-publish-production.yml).
@@ -28,7 +28,7 @@ available today, and the GPU backends that route ships.
 - **Homebrew:** Formula in `Vidiko/homebrew-tap` published after the 0.1.0 tag and available once its pull request merges (channel `homebrew`, tracking [#2319](https://github.com/vidiko/vmafx/issues/2319), [ADR-3387](../adr/3387-homebrew-tap-publish.md)). Builds from source with CPU backend.
 - **conda-forge:** Recipe submitted after the 0.1.0 tag (channel `conda-forge`, tracking [#2319](https://github.com/vidiko/vmafx/issues/2319)). Builds from source with CPU backend.
 - **winget:** Not offered on Linux (Windows package manager).
-- **APT / RPM:** Native distribution packages planned for 0.2.0 (tracking [#3115](https://github.com/vidiko/vmafx/issues/3115)).
+- **APT / RPM:** Native distribution packages planned for 0.3.0 (tracking [#3115](https://github.com/vidiko/vmafx/issues/3115)).
 - **Source build:** Available via source archive (`artifacts.source`) or Git repository. Default build is CPU-only; configurable with `-Denable_cuda=true`, `-Denable_hip=true -Denable_hipcc=true`, and `-Denable_sycl=true` (see [backends](../backends/index.md)).
 
 ### Linux arm64
@@ -40,7 +40,7 @@ available today, and the GPU backends that route ships.
 | Homebrew | `brew install Vidiko/tap/vmafx` | after the 0.1.0 tag, once the tap pull request merges | none |
 | conda-forge | `conda install -c conda-forge vmafx` | after 0.1.0, pending acceptance | none |
 | winget | — | not offered | — |
-| APT / RPM | `apt install vmafx` / `dnf install vmafx` | planned 0.2.0 ([#3115](https://github.com/vidiko/vmafx/issues/3115)) | see manifest |
+| APT / RPM | `apt install vmafx` / `dnf install vmafx` | planned 0.3.0 ([#3115](https://github.com/vidiko/vmafx/issues/3115)) | see manifest |
 | Source build | `meson setup build core && ninja -C build` | available | none |
 
 - **Container:** Available via multi-arch CPU container image (`ghcr.io/vidiko/vmafx:<tag>`, platform `linux/arm64`) built by [`.github/workflows/docker-publish-production.yml`](https://github.com/vidiko/vmafx/blob/master/.github/workflows/docker-publish-production.yml). Backends: CPU only.
@@ -48,7 +48,7 @@ available today, and the GPU backends that route ships.
 - **Homebrew:** Formula in `Vidiko/homebrew-tap` published after the 0.1.0 tag and available once its pull request merges (channel `homebrew`, tracking [#2319](https://github.com/vidiko/vmafx/issues/2319), [ADR-3387](../adr/3387-homebrew-tap-publish.md)). Builds from source with CPU backend.
 - **conda-forge:** Recipe submitted after the 0.1.0 tag (channel `conda-forge`, tracking [#2319](https://github.com/vidiko/vmafx/issues/2319)). Builds from source with CPU backend.
 - **winget:** Not offered on Linux.
-- **APT / RPM:** Native distribution packages planned for 0.2.0 (tracking [#3115](https://github.com/vidiko/vmafx/issues/3115)).
+- **APT / RPM:** Native distribution packages planned for 0.3.0 (tracking [#3115](https://github.com/vidiko/vmafx/issues/3115)).
 - **Source build:** Available via source archive (`artifacts.source`) or Git repository with NEON SIMD CPU backend.
 
 ### macOS Arm
