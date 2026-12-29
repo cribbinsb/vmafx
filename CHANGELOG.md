@@ -6,6 +6,27 @@
 ## [Unreleased]
 ### Added
 
+- **Short guide: CPU evidence from a machine the project does not own (#2734).**
+  [`docs/development/cpu-evidence-offsite.md`](docs/development/cpu-evidence-offsite.md) gives the contributor with a
+  server-class x86 machine, a native Windows build or an Arm laptop the exact
+  tester commands (container, Windows zip, macOS bundle, and the container on
+  the Apple-silicon machine that the evidence row also asks for) and the
+  report path (`docs/hardware-reports/`), and states that these reports are
+  extra evidence next to the emulated matrix — the cut does not wait for
+  them. The emulation sentence says that the emulated
+  matrix is still to come and where the AVX-512 dispatch has run so far. The
+  `T-TESTER-WINDOWS-NATIVE-EVIDENCE` and `T-TESTER-APPLE-SILICON-EVIDENCE`
+  rows of `docs/state.md` point to it; their opening claims now match the
+  tester reports they already record and they carry the reference, branch,
+  date and status cells their neighbours have.
+
+
+- CI: the advisory `Verify All` job in [`standards-gate.yml`](.github/workflows/standards-gate.yml) now runs `make verify-all` on every light- or full-tier pull request and uploads `verify-all.log` plus a sha256 receipt as the `verify-all-<run id>-<run attempt>` artifact (#3645). The job does not replace the required Standards gate.
+
+
+- **The RC5 run-result timeline has a schema skeleton.** `api/run-result-timeline.schema.json` defines the versioned document that will carry one run's provenance, per-frame scores, per-window statistics and events across the CLI, the C API and the server (#2452); it follows the closed-object model of ADR-3538 (a schema-owned member, required or optional, or a new event type takes a new `schema_version`), and the acceptance fixtures in `api/testdata/run-result-timeline/` pin the shape in [`scripts/ci/tests/test_run_result_timeline_schema.py`](scripts/ci/tests/test_run_result_timeline_schema.py). `scripts/ci/run_result_timeline_contract.py` combines the JSON Schema with the named OpenAPI components and the frame/window/event ordering rules the schema cannot state. The writer/reader C ABI and the byte-equal write-read-write identity check land in the follow-up PRs of the same issue.
+
+
 - **Semgrep rule [`vmaf-py-new-session-leader-only-kill`](.semgrep.yml).** Adds a Semgrep rule that refuses leader-only `.kill()`, `.terminate()`, `.send_signal(...)` and `os.kill(proc.pid, ...)` calls on Python child processes started in their own session (`start_new_session=True`) or process group (`process_group=...`) unless the spawning function also signals that child's process group (`proc.pid`, `os.getpgid(proc.pid)`, or a local variable assigned from either) via [`signal_process_group`](scripts/lib/safe_subprocess.py) or `os.killpg` with a signal other than 0 (a signal-0 probe delivers nothing; every positional and keyword call form counts), so that detached descendants do not outlive the cleanup and hold pipes open. The rule reads one function at a time and needs the literal keyword on the spawn call: cleanup in a helper, on an attribute killed in another method, or behind a keyword dictionary is not reported, which includes the cleanup helpers of [`run_actionlint.py`](scripts/ci/run_actionlint.py) and the hook runner's [`common.py`](.config/lefthook/scripts/common.py) (issue 3935). [`test_semgrep_new_session_leader_kill.py`](scripts/ci/tests/test_semgrep_new_session_leader_kill.py) plants positive, negative, boundary and known-gap cases and requires zero findings across the repository.
 
 
@@ -21,6 +42,23 @@
 
 
 ### Changed
+
+- **The repeated MSVC C11-atomics flag has one meson-side owner.**
+  [`core/meson.build`](core/meson.build) adds `/experimental:c11atomics` as an MSVC project
+  argument (cl.exe only) instead of the four workflow steps and the Windows
+  tester bundle script injecting it through `CFLAGS`/`CXXFLAGS`; the icx-cl
+  SYCL builds keep going without it, as the SYCL leg already does (#3072).
+- **One composite action replaces six repeated release-PR exemption steps.**
+  `.github/actions/release-pr-exempt` carries the env block and script call
+  the six gates in `rule-enforcement.yml` used to repeat; the steps keep
+  their id and step-level `if:` (#3078).
+
+
+- Share the encode-subprocess timeout: `pkg/ffencode` now exports
+  `EncodeTimeout()`, and `pkg/encoder` and `pkg/encodeprofile` call it instead
+  of keeping three copies of the 60-minute default and the
+  `VMAFX_TUNE_ENCODE_TIMEOUT` parser (#3075; [timeout tests](pkg/ffencode/ffencode_test.go)).
+
 
 - **The four Python packages that do not extend the root ruff configuration say
   why.** `dev-llm`, `tools/rc1-tester`, `tools/vmaf-roi-score` and
@@ -39,6 +77,9 @@
 - Share the Go cgo environment through `GO_CGO_ENV` in the [Makefile](Makefile); `go-build`,
   `go-test` and `go-ort-runner` no longer repeat the `CGO_LDFLAGS` and
   `LD_LIBRARY_PATH` assignments (#3083).
+
+
+- **[`tests-and-quality-gates.yml`](.github/workflows/tests-and-quality-gates.yml) regains ~3.8 KiB of workflow-size headroom by deduplicating its two repeated step shapes.** The eight byte-identical `Plan CI impact` + `Not impacted` step pairs become one composite action (`.github/actions/plan-ci-impact`, parameterized by lane key and lane label — same planner command, same skip notice, outputs re-declared for the keys the workflow consumes), and the four Python coverage shard steps call one `scripts/ci/run-coverage-python-shard.sh` that holds the shared `run_pytest_shard.py` command line (same timeout wrapper, same selection). The file measures 60,197 bytes — 5,339 under the 65,536 bound, against 1,409 before; job names, step ids and every `steps.impact.outputs.*` consumer are unchanged.
 
 
 - **The node's eBPF source is now `EUPL-1.2 OR GPL-2.0-only`.**
@@ -75,17 +116,51 @@
   ([docs site design](docs/development/docs-site-design.md)).
 
 
-- End all but one of the clang-tidy and warnings exceptions that were dated
-  4 January 2027 by fixing what they covered. The
+- End the clang-tidy and warnings exceptions that were dated 4 January 2027 by
+  fixing what they covered; the vendored Pelorus test follows with the
+  [Pelorus `v0.4.2` mirror](docs/api/pelorus-interop.md). The
   [tidy ratchet](scripts/ci/tidy-ratchet.py) now measures the vendored Pelorus
   library files, the node's eBPF program, the MinGW `getopt` shim and the Go
   test's C client, and the pinned Netflix reference build in the FFmpeg
   integration workflow compiles with warnings as errors, except for the gcc
   classes `maybe-uninitialized` and `discarded-qualifiers`, which stay warnings.
-  The vendored Pelorus test keeps its exception: the Praetor entry expires on
-  4 January 2027 and the source entry on 31 March 2027. The fixed file has to
-  arrive with a Pelorus release before the first date, because the audit fails
-  from then on.
+
+
+- **The upstream-watcher ledger records Netflix/vmaf `cf677baaa039` (svm.cpp: use `std::` `min`/`max`/`swap`) as in-fork, disposing tracking issue #3514.**
+  The fork already swaps through `using std::swap;` in `core/src/svm.cpp` (PR #1601) — the same fix for the clang/libc++ ambiguity [Netflix/vmaf#1616](https://github.com/Netflix/vmaf/issues/1616) reports — and keeps libsvm's own `min`/`max` on purpose: `std::min`/`std::max` return the first argument on a tie or a NaN operand, which would change training results ([`netflix-dispositions.tsv`](scripts/upstream-watcher/netflix-dispositions.tsv)).
+
+
+- **Pull requests no longer have to be up to date with `master` before they
+  enter the merge queue.** The queue still tests each one on top of the current
+  `master`, so one merge no longer restarts the CI of all other ready pull
+  requests. A release cut is checked again in the queue: every tester leg and a
+  full release dry run must be green on the exact commit it is cut on
+  ([ADR-3672](docs/adr/3672-no-up-to-date-rule-before-queue.md)).
+
+
+- The vendored [Pelorus interop mirror](docs/api/pelorus-interop.md) follows
+  Pelorus `v0.4.2`. The interop ABI stays 1.5 and scores do not change. The
+  release fixes the findings in the mirrored test, so its clang-tidy and Semgrep
+  exceptions are gone and the full CPU tidy ratchet measures it again.
+
+
+- The `vmafx-operator`, `vmafx-server`, `vmafx-controller` and CPU `vmafx-node`
+  images are now built, signed and attested in one reusable workflow,
+  [`release-image.yml`](.github/workflows/release-image.yml), which meets the
+  declared SLSA Build Level 3. If you verify these images, use
+  `release-image.yml` as the signing workflow for releases after `v0.1.2`;
+  earlier releases keep `docker-publish-operator-node.yml`. Also pass
+  `--certificate-github-workflow-repository vidiko/vmafx`, which refuses a
+  signature made by another repository that calls the workflow
+  ([recipe](docs/development/release.md#consumer-verification-recipes)).
+
+
+- **The release map is rebalanced.** Each release milestone holds at most 30 open
+  issues. The cloud-native platform moves to 0.6.0, the `vmafx` tool and the
+  documentation work to 0.5.0, the benchmarks to 0.3.0, and the planned encoder
+  adapters to 1.1.0 and 1.2.0. The 1.3.0 milestone merges into 1.2.0. See the
+  [roadmap](docs/roadmap.md) and
+  [ADR-3292](docs/adr/3292-release-line-restart-0x.md).
 
 
 - **The release tag now exists as soon as the release PR merges.**
@@ -93,6 +168,17 @@
   creates the tag. A release that turns out wrong before publication is replaced
   by the next patch version
   ([ADR-3664](docs/adr/3664-release-tag-at-merge.md)).
+
+
+- Reuse one isolated Git checkout across the [default model regression cases](scripts/ci/tests/test-default-model-single-source.sh).
+  Each case returns to the same snapshot and checks for leftover files before the next case runs.
+
+
+- **A bug-state change is a new file, not an edit of `docs/state.md`.** Add
+  `docs/state.d/<slug>.md` with the section and the row
+  ([format](docs/state.d/_README.md)); the render at landing moves it into the
+  ledger, so two pull requests no longer conflict there. Direct edits are still
+  accepted ([ADR-3668](docs/adr/3668-state-ledger-fragments.md)).
 
 
 ### Fixed
@@ -106,6 +192,9 @@
 - **Windows CUDA OOM test:** the delayed-memory skip path now tolerates only the driver-induced `-ENOMEM` from `vmaf_close()`, logs it, and still exits 77 instead of failing on the pinned-host free that the driver refuses while it holds freed memory; other cleanup failures still fail the test ([test evidence](https://github.com/vidiko/vmafx/pull/3749/files), [VMAFx/vmafx#3277](https://github.com/vidiko/vmafx/issues/3277)) ([`test_cuda_oom_pictures_released.c`](core/test/test_cuda_oom_pictures_released.c)).
 
 
+- **ADR-0726's third Vulkan blocker is corrected, and the removed integer ADM shader's `+2^31` rounding is on the record.** research-0090's hardware-mapping correction (PR #512) had re-attributed the vif API-1.4 residual from Arc to NVIDIA, and PR #787's `subgroupShuffleXor` butterfly closed it on 2026-05-14 — before ADR-0726 was written; [ADR-0726](docs/adr/0726-drop-vulkan-backend.md) now ends with a dated status update and [`docs/state.md`](docs/state.md)'s `T-VK-VIF-1.4-RESIDUAL-ARC` row points at both. The removed `integer_adm.comp` (blob `ab4fe4f4`) rounded with `+2^31` at lines 446 and 614 against ADR-0155's `-2^31` convention, recorded as closed-by-removal (`T-VK-INTEGER-ADM-PLUS-2POW31-ROUNDING-2026-11-17`) so any Vulkan revival work (#2466) starts from the deviation.
+
+
 - **The assertion-density gate scans every non-mirror C source the fork's pathspecs list, whatever name its copyright header carries.**
   The gate selected scan candidates by a Lusoris copyright line in the first 20 lines, so a C file an outside
   contributor writes (their own copyright line per ADR-3401) silently dropped out of the check (issue #3347). The
@@ -115,6 +204,22 @@
   `pelorus_mirror.py load-manifest` command) that refuses unsorted or duplicate lists, and the gate fails when a
   listed path no longer exists so the manifest cannot go stale. Evidence:
   [`test-assertion-density.sh`](scripts/ci/tests/test-assertion-density.sh).
+
+
+- **Route GitHub release tool downloads through the repository's measured retry policy, so a short 5xx does not fail a required job (#3349).**
+  [`scripts/ci/download-release.sh`](scripts/ci/download-release.sh) validates a `github.com/<owner>/<repo>/releases/download/...` URL and runs
+  `compat/python-vmaf/tools/retrying_download.py` (seven attempts, waits of 5/10/20/40/80/120 s). Each transfer
+  is streamed with deadline-aware `read1` calls (each socket wait capped by the remaining 300 s deadline, plus a
+  60 s per-read timeout), and the deadline covers the wait for the headers, so a stalled answer or one that keeps
+  sending past the transfer deadline fails and is retried instead of hanging the job. Chunk framing may take
+  more than one socket read, but each socket wait is capped by the remaining deadline.
+  A `Content-Length` short-body check is kept. The Linux
+  workflow installers (Spectral and Trivy in `lint-and-format.yml`; Gitleaks in `security-scans.yml`;
+  kuttl in `e2e-k8s.yml`) and `scripts/ci/pinned-tool.sh` now call it instead of their own `curl` flags.
+  `scripts/ci/tests/test_release_downloads_retry.py` audits every workflow step and CI script, including
+  release URLs declared in workflow- or job-level `env`, refuses a direct `curl`/`wget` of a release asset,
+  and has planted cases. `scripts/ci/ffmpeg-shared-series.sh` gains
+  `FFMPEG_FIX_SERIES_SUMS_SIGSTORE_URL`, so a mirror can serve the signature bundle next to `SHA256SUMS`.
 
 
 - **Docs:** the [Python library page](docs/usage/python.md) now activates the virtualenv with the
@@ -132,6 +237,39 @@
   `docs/development/dependency-bot.md`, keeps the upstream-sync guidance, and
   the generated [`.github/AGENTS.md`](.github/AGENTS.md) invariant row is recompiled to the same
   text.
+
+
+- **The documentation link checker recognises spaced attribute-list anchors (`{ #id }`).**
+  [`scripts/docs/check_doc_links.py`](scripts/docs/check_doc_links.py) collected only the unspaced `{#id}` attribute-list
+  form, so headings written with whitespace inside the braces — valid attr_list syntax
+  that MkDocs renders, and the form the split-page pointer headings of
+  `docs/metrics/speed_qa.md` use — were invisible as anchors: the checker exited 1 on
+  `docs/metrics` with two false missing-anchor findings for
+  `speed_qa.md#the-scores-are-netflixs`, six over the whole docs tree (#3504). The
+  anchor collector and the heading-slug strip now accept other attr_list attributes
+  around the ID, so `{ #id }` and mixed lists such as `{ .class #id }` anchor exactly
+  like `{#id}`, and the spaced form no longer leaks into the heading slug. A planted
+  link to an ID that does not exist is still reported.
+  Anchors are now collected where Python-Markdown would create them: braces in running
+  text or followed by more heading text define none, and a repeated heading is numbered
+  around explicit IDs.
+
+
+- **Workflow size checks now measure the LF bytes GitHub reads.** On a
+  Windows checkout with `core.autocrlf=true`, CRLF line endings made every
+  workflow line count one extra byte, so files just under the 64 KiB bound
+  failed locally even though their committed blob passed. The checker now
+  normalizes CRLF to LF before measuring, and `.gitattributes` pins workflow
+  files to LF so the checkout and the blob agree. [A regression test](scripts/ci/tests/test_check_workflow_size.py) covers
+  a CRLF fixture whose LF blob is under the bound and an over-bound fixture
+  that still reports its LF size.
+
+
+- **Tests:** the scratch-program source scan opens every tracked Python file
+  without following a link, including a link in a parent path component, so a
+  tracked symlink to a FIFO is refused before the open; with `O_NONBLOCK` on
+  POSIX, a plain FIFO at a tracked name is refused without blocking (issue 3683;
+  [scan tests](scripts/lib/test_scratch_program.py)).
 
 
 - **vmafx-tune:** `auto --execute` now decodes a container reference once and
@@ -152,10 +290,27 @@
   ([restart script](scripts/ci/aggregator_restart.py)).
 
 
+- A fresh worktree's virtual environment now holds the third-party imports of `make docs-fragments-check` (issue #3244): `make lint-tools` and the documented setup recipe install the hash-locked `requirements/locks/docs-check.txt` (`jsonschema`, `pyyaml`), and a stdlib-only first step of the target itself — `scripts/ci/check-docs-fragment-imports.py` — refuses any third-party import a script of the target makes that `requirements/locks/docs-check.in` does not declare ([planted-defect tests](scripts/ci/tests/test_check_docs_fragment_imports.py)).
+
+
 - **Keep a device pool frame's colour.** `vmafx_frame_pool_create()` now copies `VmafxFrameDesc.color` onto every CUDA/SYCL pool frame, not only CPU ones. A device frame that already matches a model's `conversion_target` is therefore scored in place without a host copy; a pool frame that would need a conversion is still refused with `VMAFX_E_NOTSUP`. Adds [`test_vmafx_frame_input_cuda`](core/test/test_vmafx_frame_input_cuda.c).
 
 
+- **Docs:** the HDR models section now scores a 4K HDR10 pair with a 2160
+  model instead of the 1080-display model, adds HDR PSNR and SSIM examples,
+  and states that the reference and distorted videos may differ in size at
+  one orientation and aspect ratio, the rule `scale_check_match` applies
+  ([`v1.md`](docs/models/v1.md),
+  [`conversion_policy.c`](core/src/conversion_policy.c)); the CUDA note in
+  [`docker.md`](docs/usage/docker.md) now feeds the distorted video to
+  `vmafx` first (upstream 1765 and 1766).
+
+
 - The Homebrew formula declares `zimg`, without which it did not build, and installs next to Homebrew's `ffmpeg` and `libvmaf`: it links `vmafx`, `vmaf-perShot` and `vmaf_roi` and no longer `vmaf`, the library or the headers. Its build always embeds the VMAF models, and its test scores a clip with the default model ([`prove-homebrew-formula.sh`](scripts/release/prove-homebrew-formula.sh)).
+
+
+- Let the [merge train](scripts/dev/merge_train_guard.py) inspect queues of 100 or more open PRs.
+  It reports all ineligible PRs with auto-merge enabled before it stops and avoids a second lookup for each fork.
 
 
 - Give each dated old organisation reference exception its own category, expiry
@@ -166,6 +321,23 @@
   [`test_check_old_org_refs.py`](scripts/ci/tests/test_check_old_org_refs.py)).
 
 
+- The [pre-push PR check](scripts/git-hooks/pre-push-pr-body-lint.sh) now releases captured output as soon as GitHub CLI returns. A [regression test](scripts/git-hooks/test-pre-push-pr-body-lint.py) covers fast responses and stalled lookups.
+
+
+- **The production images credit the libzimg they ship.** The `vmaf` command now links zimg by
+  default ([ADR-3396](docs/adr/3396-zimg-on-by-default.md)), so every production image copies
+  `libzimg.so*` out of Debian's `libzimg2` package — but the `zimg` entry of
+  `tools/rc1-tester/image/licensing.json` still described upstream zimg 3.0.6 and claimed no file in
+  the image, so the six builders that copy that library had no Debian record for it (issue #3242).
+  The `zimg` entry of `production-cli-image` now reads the package's Debian record exactly as the
+  tester entry already does: each builder stages `usr/share/doc/libzimg2/copyright` plus a
+  `dpkg-query` `SOURCE` line, the runtime stages install both at `/usr/share/doc/libzimg2`, and the
+  eight production records that inherit the component follow. The image's source offer names
+  `libzimg2`'s Debian source package instead of upstream zimg 3.0.6, and
+  `tools/rc1-tester/tests/test_dockerfile_runtime_libs.py` holds all six builders and the nine
+  published runtime stages to it.
+
+
 - The provenance record names the width, height, bit depth and pixel format of the frames the caller submitted, also when a model's conversion target converts or scales them ([`core/src/libvmaf.c`](core/src/libvmaf.c), [`core/test/test_read_pictures_convert.c`](core/test/test_read_pictures_convert.c)). A first pair that is rejected no longer fixes the format of the context ([`core/test/test_validate_pic_params_bpc.c`](core/test/test_validate_pic_params_bpc.c)).
 
 
@@ -174,6 +346,21 @@
   changes, some younger than the three-day minimum release age
   ([ADR-3560](docs/adr/3560-python-lock-refresh.md),
   [tests](scripts/ci/tests/test_python_dependency_locks.py)).
+
+
+- **The native release credits the libzimg it ships, and refuses one it cannot name.** The
+  `release-native` zimg entry of `tools/rc1-tester/image/licensing.json` described upstream zimg
+  3.0.6 built from the `release-3.0.6` tag, but `stage_zimg` actually copies the loader-resolved
+  `libzimg.so*` from the `release-build` container's unpinned `dnf` `zimg-devel` (issue #3396).
+  The entry now names the installed package the way the Debian production records do: the EPEL 8
+  source package `zimg 3.0.6-1.el8` that `dnf zimg-devel` pulls into the manylinux_2_28 base,
+  measured against the EPEL 8 repository metadata. A record alone would go stale the next time
+  EPEL rebuilds, so `stage_zimg` reads `rpm -qf --qf '%{SOURCERPM}'` for the resolved library,
+  compares it with the one expected source package in
+  `tools/rc1-tester/image/zimg-source-rpm.txt`, and fails the build when the two differ; the
+  record test reads the same file. A rebuild becomes a red build instead of a wrong
+  `THIRD_PARTY_NOTICES.txt`
+  ([`test-build-native-release-artifacts.sh`](scripts/release/tests/test-build-native-release-artifacts.sh)).
 
 
 - Bot pull requests no longer show a failed "Bot auto-merge sign-off" run. The workflow could not
@@ -217,6 +404,12 @@
   ([gate tests](ai/tests/test_tiny_ai_cross_device_parity_gate.py)).
 
 
+- **vmafx-tune:** The Go plan executor defaults to `yuv420p` when the caller
+  omits the pixel format. If the temporary directory cannot be created, the
+  executor [records a scoring error](pkg/tune/executor/executor_test.go)
+  in the results file.
+
+
 - The Netflix#1494 watcher now fills in the merge date and shows code names without stray backslashes in the tracking issue it opens; its issue text was passed through a quoted here-document ([`upstream-netflix-955-watcher.yml`](.github/workflows/upstream-netflix-955-watcher.yml)).
 
 
@@ -242,6 +435,17 @@
   that stays still fails the step.
   It also skips a process that is older than its supposed parent, because
   Windows can give a vcpkg child the ID of a system process's dead parent.
+
+
+- **CI** no longer fails a Windows job at once when a download server behind
+  vcpkg answers 503 for a few minutes. The
+  [setup script](scripts/ci/setup-zimg-windows.ps1) now tries a failed zimg
+  installation up to four times and waits 30, 90 and 270 seconds in between.
+  Before, both attempts could fail within seconds. The longest time a failing
+  installation can take is unchanged.
+
+
+- **Windows CI zimg cache.** Windows CI build jobs now cache vcpkg binary packages and downloaded assets across runs through `.github/actions/zimg-windows/action.yml` and `setup-zimg-windows.ps1 -CacheRoot`, while the distributed Windows tester bundle stays uncached ([test_setup_zimg_windows.py](scripts/ci/tests/test_setup_zimg_windows.py)).
 
 
 ### Security

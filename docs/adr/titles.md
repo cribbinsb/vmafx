@@ -10,7 +10,7 @@ hide:
 <!-- markdownlint-disable MD013 MD024 MD025 MD038 -->
 # ADR titles
 
-Every ADR, one heading each (1485), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
+Every ADR, one heading each (1489), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
 
 ## ADR-0001: Treat uncommitted benchmark result JSON as noise
 
@@ -5804,6 +5804,10 @@ Every ADR, one heading each (1485), so the site search finds an ADR by its title
 
 [3537-apt-update-fail-closed](3537-apt-update-fail-closed.md)
 
+## ADR-3538: Run-result timeline schema closes objects and bumps the version per change
+
+[3538-run-result-timeline-schema](3538-run-result-timeline-schema.md)
+
 ## ADR-3539: Count non-Actions app check runs outside the aggregator run window
 
 [3539-aggregator-app-checks-outside-run-window](3539-aggregator-app-checks-outside-run-window.md)
@@ -5815,6 +5819,10 @@ Every ADR, one heading each (1485), so the site search finds an ADR by its title
 ## ADR-3541: Pin Ubuntu development packages to one archive snapshot
 
 [3541-dev-image-apt-snapshot](3541-dev-image-apt-snapshot.md)
+
+## ADR-3543: User-facing CLI text is pinned against golden transcripts
+
+[3543-cli-text-golden-pins](3543-cli-text-golden-pins.md)
 
 ## ADR-3544: Refuse bot-authored commits outside the bot's own branch
 
@@ -5948,6 +5956,14 @@ Every ADR, one heading each (1485), so the site search finds an ADR by its title
 
 [3666-remove-bot-automerge-signoff](3666-remove-bot-automerge-signoff.md)
 
+## ADR-3668: A state ledger change is one fragment file, applied at landing
+
+[3668-state-ledger-fragments](3668-state-ledger-fragments.md)
+
 ## ADR-3669: The required aggregator takes one pass on a pull request
 
 [3669-aggregator-one-pass](3669-aggregator-one-pass.md)
+
+## ADR-3672: A pull request may enter the merge queue without being up to date with master
+
+[3672-no-up-to-date-rule-before-queue](3672-no-up-to-date-rule-before-queue.md)

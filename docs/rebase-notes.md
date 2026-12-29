@@ -8,6 +8,73 @@ search:
 # Rebase notes
 
 <!-- rebase-notes:fragments:begin (rendered from docs/rebase-notes.d/; do not edit) -->
+## State ledger rows arrive as `docs/state.d/` fragments (2026-12-24)
+
+Fork-only; upstream has no state ledger. `make docs-render` now writes
+`docs/state.md` and deletes the fragments it applied
+([ADR-3668](adr/3668-state-ledger-fragments.md)). A branch that edits the ledger
+directly still merges as before. Keep the five section headings the renderer
+names in `scripts/docs/state_fragments.py`; renaming one breaks the render.
+
+## Run-result timeline schema skeleton (2026-11-10)
+
+New files only; nothing upstream corresponds to them, so a rebase cannot
+collide on their content. Two rebase-sensitive surfaces:
+
+- `REUSE.toml` — the contributor annotation block sits directly after the
+  first `[[annotations]]` catch-all. Other contributor pull requests (#3317
+  and later) append their blocks at the same position; a conflict resolves by
+  keeping both blocks, catch-all first and contributor blocks after it. Never
+  fold a contributor block into the catch-all: the catch-all credits
+  `2026 Lusoris`, and folding would misattribute contributor files to the
+  maintainer (the credits gate reads the file headers against `REUSE.toml`).
+- `api/run-result-timeline.schema.json` — the document evolves additively
+  under HISS-14. A rebase that removes, renames or retypes a schema member,
+  or reorders the `schema_version` contract, is a break of the additive
+  contract, not a conflict to clean up; restore the schema side and reopen
+  the discussion instead.
+
+## Release images in one reusable workflow (2026-12-23)
+
+`fix/release-image-slsa3`. A rebase or upstream sync keeps:
+
+- the build, signature and attestation of the operator, server, controller and CPU node images in
+  `.github/workflows/release-image.yml`. A change to those steps in an older branch of
+  `docker-publish-operator-node.yml` moves there; the caller jobs only pass inputs.
+- `on: workflow_call` as the only trigger of that file, and the attestation in the same job as the
+  build, with no artifact download before it. `praetorctl audit` (HISS-11) measures both.
+- no `cache-from` in `.github/actions/image-licence-artifacts/action.yml`: signing jobs build the
+  source image there.
+- the signing identity in the verification recipes: `release-image.yml` after `v0.1.2`,
+  `docker-publish-operator-node.yml` for older tags and for the `-sycl` node image.
+
+## Pelorus mirror re-pinned to v0.4.2 (2026-12-24)
+
+`chore/pelorus-v042-repin`, ADR-3332 status update. The mirror moves from v0.4.1
+(`33b4a625cad64a7e9ca14f6db06eb91ba8f56663`) to v0.4.2
+(`f680a4d19e82c439e9aafcd7850cd3e153706b28`); the interop ABI stays 1.5.
+
+- On a conflict keep `PELORUS_VENDOR_SHA` at the v0.4.2 commit, run
+  `scripts/sync-pelorus-interop.sh --update <pelorus checkout>`, then the check
+  without `--update`. Never merge the vendored files by hand.
+- `core/test/test_pelorus_interop.c` has no clang-tidy or Semgrep exception any
+  more. Do not bring back its rows in `.config/lint-exceptions.d/`, the
+  `exclude:` list in `.semgrep.yml`, or its entry in `.standards.yaml`. A new
+  finding in the file is fixed in Pelorus.
+
+## CLI text golden pins: regenerate goldens, never hand-merge them (2026-11-13)
+
+- The four goldens under `core/tools/test/golden/` conflict on any help-text
+  change; resolve by regenerating the golden from the post-rebase binary,
+  never by hand-merging the transcript.
+- The `test_vmaf_per_shot.sh` hunk sits right after its
+  `# 1. --help returns 0.` block; a conflict there keeps both neighbouring
+  checks.
+- **On sync**: an upstream help-text change regenerates the matching golden
+  in the same pull request; `test_vmaf_cli_text_golden`,
+  `test_vmaf_roi_usage`, `test_vmaf_vpl_usage` and `test_vmaf_per_shot`
+  guard the transcripts (ADR-3543).
+
 ## Required aggregator takes one pass on pull requests (2026-12-24)
 
 - `required-aggregator.yml` ends without waiting on `pull_request`;
@@ -60,7 +127,7 @@ skip reason and the measured family tables in
   `adm_csf.hip` and `adm_cm.hip`. The CUDA twin stays `adm_decouple_inline.cuh`.
 - `excepted_mirrors()` in `scripts/ci/tidy-ratchet.py`: a vendored Pelorus file leaves the
   measurement only while `.config/lint-exceptions.d/clang-tidy-coverage.toml` of the measured
-  checkout (`--repo-root`) names it. Today that is `core/test/test_pelorus_interop.c` alone.
+  checkout (`--repo-root`) names it. No entry names one since the Pelorus `v0.4.2` re-pin.
   `scripts/ci/pelorus-mirror-paths.txt` still exempts the whole mirror from the formatters and
   the changed-file tidy job.
 - `adm_asr()` and the unsigned shift counts in `adm_decouple_inline.h`: the header holds the one
@@ -1613,6 +1680,9 @@ takeover of a lock whose holder still runs.
 - `.config/lint-exceptions.d/solo-repository-bypass-mode.toml` is deleted. A branch that still carries it fails
   the checker as a stale entry; drop it when rebasing.
 - No upstream file is touched.
+- `strict_required_status_checks_policy` is `false` since 2026-12-26 (ADR-3672). A rebase keeps it; turn it on
+  again only together with a removal of the merge queue. The merge-group step in `standards-gate.yml` that runs
+  `check-candidate-legs.py --cut-head` replaces it for a release cut; keep both or neither.
 
 ## Renovate: one manager owns the CI Python interpreter (2026-10-14)
 
