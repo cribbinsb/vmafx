@@ -26,11 +26,14 @@
  *    cuCtxPopCurrent after the drain stream was created cleared the handle
  *    without destroying the stream.
  *  - complete CUDA pictures and drain streams must retain the first live
- *    handle after a teardown failure and commit successful earlier releases. */
+ *    handle after a teardown failure and commit successful earlier releases.
+ *  - vmaf_cuda_buffer_upload: the table is on the device when it returns, on
+ *    every run and without GPU load (T-CUDA-INIT-UPLOAD-ORDER-2026-12-16). */
 
 #include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1183,6 +1186,194 @@ static char *test_lifecycle_close_retries_pop_and_restores_foreign_context(void)
     return NULL;
 }
 
+/* vmaf_cuda_buffer_upload(): the fake copy lands in `dst` only when the stream
+ * it was queued on is synchronized, and a plain cuMemcpyHtoD() never lands
+ * before the call returns (the case the driver allows for pageable memory).
+ * A helper that does not wait, or waits for another stream, leaves `dst`
+ * unwritten on every run, on any host. */
+typedef struct FakeUpload {
+    const void *src;
+    size_t bytes;
+    CUdeviceptr dst;
+    CUstream stream;
+    int copies;
+    int context_depth_at_copy;
+    int fail_copy;
+} FakeUpload;
+
+static FakeUpload g_upload;
+
+/* The host address a test passes as its device pointer. */
+static CUdeviceptr fake_device_address(void *memory)
+{
+    return (CUdeviceptr)(uintptr_t)memory;
+}
+
+static CUresult(CUDAAPI fake_upload_async)(CUdeviceptr dst, const void *src, size_t bytes,
+                                           CUstream stream)
+{
+    g_upload.copies++;
+    g_upload.context_depth_at_copy = g_drv.context_depth;
+    g_upload.dst = dst;
+    g_upload.src = src;
+    g_upload.bytes = bytes;
+    g_upload.stream = stream;
+    return fake_cuda_result(g_upload.fail_copy ? FAKE_CUDA_ERROR_OUT_OF_MEMORY : 0);
+}
+
+static CUresult(CUDAAPI fake_upload_legacy)(CUdeviceptr dst, const void *src, size_t bytes)
+{
+    (void)dst;
+    (void)src;
+    (void)bytes;
+    g_upload.copies++;
+    return CUDA_SUCCESS;
+}
+
+static CUresult(CUDAAPI fake_upload_sync)(CUstream stream)
+{
+    const CUresult res = fake_stream_sync(stream);
+    if (res == CUDA_SUCCESS && !g_upload.fail_copy && g_upload.src && stream == g_upload.stream) {
+        /* SAFETY: every test passes the address of its own array of `bytes`
+         * bytes as the device pointer (fake_device_address()). */
+        uint8_t *const landed = (uint8_t *)(uintptr_t)g_upload.dst;
+        const uint8_t *const queued = (const uint8_t *)g_upload.src;
+        for (size_t i = 0; i < g_upload.bytes; i++)
+            landed[i] = queued[i];
+    }
+    return res;
+}
+
+typedef struct UploadRun {
+    uint8_t table[16];
+    uint8_t device[16];
+    CudaFunctions *f;
+    VmafCudaState state;
+    VmafCudaBuffer buf;
+} UploadRun;
+
+static char *upload_run_init(UploadRun *run)
+{
+    memset(run, 0, sizeof(*run));
+    memset(&g_upload, 0, sizeof(g_upload));
+    for (size_t i = 0; i < sizeof(run->table); i++)
+        run->table[i] = (uint8_t)(i + 1U);
+    run->f = fake_table_new();
+    mu_assert("fake table allocation", run->f != NULL);
+    run->f->cuMemcpyHtoD = fake_upload_legacy;
+    run->f->cuMemcpyHtoDAsync = fake_upload_async;
+    run->f->cuStreamSynchronize = fake_upload_sync;
+    fake_state_init(&run->state, run->f);
+    run->buf.size = sizeof(run->device);
+    run->buf.data = fake_device_address(run->device);
+    return NULL;
+}
+
+static bool upload_run_landed(const UploadRun *run)
+{
+    return memcmp(run->device, run->table, sizeof(run->device)) == 0;
+}
+
+static char *test_upload_is_on_the_device_when_it_returns(void)
+{
+    UploadRun run;
+    mu_assert_msg(upload_run_init(&run));
+    CUstream own = (CUstream)fake_handle();
+
+    const int err = vmaf_cuda_buffer_upload(&run.state, &run.buf, run.table, own);
+
+    free(run.f);
+    mu_assert("the upload succeeds", err == 0);
+    mu_assert("the whole table is on the device on return", upload_run_landed(&run));
+    mu_assert("one copy is queued", g_upload.copies == 1);
+    mu_assert("it is queued on the caller's stream", g_upload.stream == own);
+    mu_assert("it is queued under the state's context",
+              g_upload.context_depth_at_copy == 1 && g_drv.last_pushed_context == run.state.ctx);
+    mu_assert("the context push is balanced by a pop", g_drv.pushes == 1 && g_drv.pops == 1);
+    return NULL;
+}
+
+static char *test_upload_without_a_stream_uses_the_state_stream(void)
+{
+    UploadRun run;
+    mu_assert_msg(upload_run_init(&run));
+
+    const int err = vmaf_cuda_buffer_upload(&run.state, &run.buf, run.table, 0);
+
+    free(run.f);
+    mu_assert("the upload succeeds", err == 0);
+    mu_assert("it is queued on the state's stream", g_upload.stream == run.state.str);
+    mu_assert("the whole table is on the device on return", upload_run_landed(&run));
+    return NULL;
+}
+
+static char *test_upload_queues_nothing_when_the_push_fails(void)
+{
+    UploadRun run;
+    mu_assert_msg(upload_run_init(&run));
+    g_drv.fail_push_at = 1;
+
+    const int err = vmaf_cuda_buffer_upload(&run.state, &run.buf, run.table, 0);
+
+    free(run.f);
+    mu_assert("the push failure reaches the caller", err < 0);
+    mu_assert("nothing is queued or waited for",
+              g_upload.copies == 0 && g_drv.stream_sync_calls == 0);
+    mu_assert("no context is popped", g_drv.pops == 0);
+    return NULL;
+}
+
+static char *test_upload_waits_and_pops_after_a_refused_copy(void)
+{
+    UploadRun run;
+    mu_assert_msg(upload_run_init(&run));
+    g_upload.fail_copy = 1;
+
+    const int err = vmaf_cuda_buffer_upload(&run.state, &run.buf, run.table, 0);
+
+    free(run.f);
+    mu_assert("the copy failure reaches the caller", err == -ENOMEM);
+    mu_assert("the stream is waited for all the same", g_drv.stream_sync_calls == 1);
+    mu_assert("the context is popped", g_drv.pops == 1 && g_drv.context_depth == 0);
+    return NULL;
+}
+
+static char *test_upload_reports_a_failed_wait_or_pop(void)
+{
+    UploadRun run;
+    mu_assert_msg(upload_run_init(&run));
+    g_drv.fail_stream_sync_at = 1;
+    const int sync_err = vmaf_cuda_buffer_upload(&run.state, &run.buf, run.table, 0);
+    const int pops_after_sync_failure = g_drv.pops;
+    free(run.f);
+
+    mu_assert_msg(upload_run_init(&run));
+    g_drv.fail_pop_at = 1;
+    const int pop_err = vmaf_cuda_buffer_upload(&run.state, &run.buf, run.table, 0);
+    free(run.f);
+
+    mu_assert("the failed wait reaches the caller", sync_err == -ENOMEM);
+    mu_assert("the context is popped after a failed wait", pops_after_sync_failure == 1);
+    mu_assert("the failed pop reaches the caller", pop_err < 0);
+    return NULL;
+}
+
+static char *test_upload_rejects_missing_arguments(void)
+{
+    UploadRun run;
+    mu_assert_msg(upload_run_init(&run));
+
+    const int no_state = vmaf_cuda_buffer_upload(NULL, &run.buf, run.table, 0);
+    const int no_buffer = vmaf_cuda_buffer_upload(&run.state, NULL, run.table, 0);
+    const int no_source = vmaf_cuda_buffer_upload(&run.state, &run.buf, NULL, 0);
+
+    free(run.f);
+    mu_assert("each missing argument is refused",
+              no_state == -EINVAL && no_buffer == -EINVAL && no_source == -EINVAL);
+    mu_assert("no driver call is made", g_drv.pushes == 0 && g_upload.copies == 0);
+    return NULL;
+}
+
 static char *run_legacy_unwind_tests_a(void)
 {
     mu_run_test(test_picture_alloc_frees_earlier_planes_when_a_later_one_fails);
@@ -1250,12 +1441,24 @@ static char *run_context_owned_teardown_tests_c(void)
     return NULL;
 }
 
+static char *run_buffer_upload_tests(void)
+{
+    mu_run_test(test_upload_is_on_the_device_when_it_returns);
+    mu_run_test(test_upload_without_a_stream_uses_the_state_stream);
+    mu_run_test(test_upload_queues_nothing_when_the_push_fails);
+    mu_run_test(test_upload_waits_and_pops_after_a_refused_copy);
+    mu_run_test(test_upload_reports_a_failed_wait_or_pop);
+    mu_run_test(test_upload_rejects_missing_arguments);
+    return NULL;
+}
+
 char *run_tests(void)
 {
     mu_assert_msg(run_legacy_unwind_tests_a());
     mu_assert_msg(run_legacy_unwind_tests_b());
     mu_assert_msg(run_legacy_unwind_tests_c());
     mu_assert_msg(run_owned_buffer_teardown_tests());
+    mu_assert_msg(run_buffer_upload_tests());
     mu_assert_msg(run_context_owned_teardown_tests_a());
     mu_assert_msg(run_context_owned_teardown_tests_b());
     return run_context_owned_teardown_tests_c();

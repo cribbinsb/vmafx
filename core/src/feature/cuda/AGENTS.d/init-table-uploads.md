@@ -6,6 +6,7 @@ paths:
   - core/src/feature/cuda/integer_cambi_cuda.c
   - core/src/feature/cuda/integer_vif_cuda.c
   - core/test/test_cuda_init_upload_order.c
+  - core/test/test_cuda_init_upload_contract.py
 invariant: Init-time tables go to device via vmaf_cuda_buffer_upload(), never bare cuMemcpyHtoD.
 ---
 <!-- markdownlint-disable MD013 MD032 MD060 -->
@@ -27,11 +28,15 @@ invariant: Init-time tables go to device via vmaf_cuda_buffer_upload(), never ba
   before init returns; keep that wait.
 - **Per-frame uploads:** stay async, ordered by stream/event; never host
   wait in submit (see [cambi](cambi.md)).
-- **Guard:** `core/test/test_cuda_init_upload_order.c`: 40 rounds x 4
+- **Guard, device:** `core/test/test_cuda_init_upload_order.c`: 40 rounds x 4
   instances beside copy-engine load in second context; every score of every
   frame == single run, single run == CPU twins. Can expose race under load,
   pass != race absent: unfixed code failed every run on author's machine; on
   RTX 4090 with SpEED + CAMBI uploads reverted 23/23 single runs and 40/40
   four-process runs passed. Cause of difference unknown.
+- **Guards, no device:** `core/test/test_cuda_runtime_unwind.c` runs helper
+  against fake driver whose copy lands only at sync of its stream (red every
+  run without that wait); `core/test/test_cuda_init_upload_contract.py`
+  refuses any bare `cuMemcpyHtoD` under `core/src`.
 - **Guard skip:** only no driver library or no device; other driver errors,
   cleanup errors included, fail test.

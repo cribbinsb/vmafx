@@ -741,6 +741,15 @@ test('test_vmafx_rgb_math_contract',
 # the device-free half: the statistic takes each logarithm from the table,
 # no kernel source calls a math function, and init uploads
 # vif_log2_table_generate()'s values, size-checked, before it returns.
+# No CUDA source copies a table with a bare cuMemcpyHtoD, which may return
+# before the data is on the device (T-CUDA-INIT-UPLOAD-ORDER-2026-12-16).
+test('test_cuda_init_upload_contract',
+    import('python').find_installation(),
+    args : files('test_cuda_init_upload_contract.py'),
+    suite : ['fast'],
+    timeout : 30,
+)
+
 test('test_cuda_vif_log2_contract',
     import('python').find_installation(),
     args : files('test_cuda_vif_log2_contract.py'),

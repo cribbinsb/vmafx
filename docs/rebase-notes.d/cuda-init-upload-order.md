@@ -8,4 +8,6 @@ waits for it. **On sync or rebase**: keep that call; never restore a bare
 one a Netflix port brings in) through the same helper. A pageable
 `cuMemcpyHtoD` may return before its DMA lands and is ordered only on the
 legacy stream, which the extractors' non-blocking streams do not wait for.
-`test_cuda_init_upload_order` guards it.
+`test_cuda_runtime_unwind` (helper, fake driver),
+`test_cuda_init_upload_contract` (no bare copy in the sources) and
+`test_cuda_init_upload_order` (scores on a GPU) guard it.

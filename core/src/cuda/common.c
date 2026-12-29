@@ -740,6 +740,19 @@ fail_after_pop:
     return _cuda_err;
 }
 
+/* Name a failed driver call of vmaf_cuda_buffer_upload() on stderr, as the
+ * CHECK_CUDA_* macros do, and hand the result on. */
+static CUresult upload_step(CudaFunctions *cu_f, CUresult res, const char *call)
+{
+    if (res != CUDA_SUCCESS) {
+        const char *err_txt = "?";
+        (void)cu_f->cuGetErrorName(res, &err_txt);
+        (void)fprintf(stderr, "CUDA error in vmaf_cuda_buffer_upload: %s (%d) in %s\n", err_txt,
+                      (int)res, call);
+    }
+    return res;
+}
+
 /* One context push, then the copy and the wait under it, then one pop: a push
  * that fails returns before anything is queued, so the caller may free `src`
  * on every return. The copy is queued on the stream the caller names and the
@@ -765,17 +778,20 @@ int vmaf_cuda_buffer_upload(VmafCudaState *cu_state, VmafCudaBuffer *buf, const 
 
     CudaFunctions *const cu_f = cu_state->f;
     CUstream stream = c_stream != 0 ? c_stream : cu_state->str;
-    const CUresult push_res = cu_f->cuCtxPushCurrent(cu_state->ctx);
+    const CUresult push_res =
+        upload_step(cu_f, cu_f->cuCtxPushCurrent(cu_state->ctx), "cuCtxPushCurrent");
     if (push_res != CUDA_SUCCESS)
         return vmaf_cuda_result_to_errno((int)push_res);
-    CUresult res = cu_f->cuMemcpyHtoDAsync(buf->data, src, buf->size, stream);
+    CUresult res = upload_step(cu_f, cu_f->cuMemcpyHtoDAsync(buf->data, src, buf->size, stream),
+                               "cuMemcpyHtoDAsync");
     /* Waited for even when the copy was refused: cuMemcpyHtoDAsync may
      * report an error of earlier work after queueing, and `src` must not be
      * read once this returns. */
-    const CUresult sync_res = cu_f->cuStreamSynchronize(stream);
+    const CUresult sync_res =
+        upload_step(cu_f, cu_f->cuStreamSynchronize(stream), "cuStreamSynchronize");
     if (res == CUDA_SUCCESS)
         res = sync_res;
-    const CUresult pop_res = cu_f->cuCtxPopCurrent(NULL);
+    const CUresult pop_res = upload_step(cu_f, cu_f->cuCtxPopCurrent(NULL), "cuCtxPopCurrent");
     if (res == CUDA_SUCCESS)
         res = pop_res;
     return vmaf_cuda_result_to_errno((int)res);
