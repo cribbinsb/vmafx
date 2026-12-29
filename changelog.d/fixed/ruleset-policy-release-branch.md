@@ -1,0 +1,1 @@
+- **Ruleset policy.** `.github/repository-security-policy.json` now lists `release-0.1.x` beside `master`, as the live ruleset does, so the ruleset check in the Scorecard workflow passes again ([test_repository_security.py](scripts/dev/tests/test_repository_security.py)).

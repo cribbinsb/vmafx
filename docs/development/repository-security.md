@@ -1,7 +1,7 @@
 # Repository security enforcement
 
-VMAFx protects `master` with the active **VMAFx master security** repository
-ruleset. Its desired settings live in
+VMAFx protects `master` and the maintenance branch `release-0.1.x` with the
+active **VMAFx master security** repository ruleset. Its desired settings live in
 [repository-security-policy.json](../../.github/repository-security-policy.json).
 The existing classic branch protection remains in place.
 
@@ -116,6 +116,8 @@ The checker reads only GitHub metadata and returns nonzero for configuration
 drift, incomplete responses, or API failures. It verifies the named ruleset and
 its effective rules on `master`, including the origin app for the required
 check.
+The list of protected branches has to match the policy file as well: a branch
+that is added to or removed from the live ruleset alone fails the check.
 Unrelated rulesets are retained.
 
 Its behaviour in detail:
