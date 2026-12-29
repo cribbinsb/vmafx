@@ -13,13 +13,13 @@ require (
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-logr/logr v1.4.4
-	github.com/golusoris/golusoris v0.23.1
-	github.com/golusoris/golusoris/core v0.14.1
+	github.com/golusoris/golusoris v0.23.2
+	github.com/golusoris/golusoris/core v0.14.2
 	github.com/google/uuid v1.6.0
 	github.com/grafana/grafana-foundation-sdk/go v0.0.22
 	github.com/jackc/pgx/v5 v5.14.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	github.com/onsi/ginkgo/v2 v2.40.3
+	github.com/onsi/ginkgo/v2 v2.40.4
 	github.com/onsi/gomega v1.47.5
 	github.com/parquet-go/parquet-go v0.34.1
 	github.com/prometheus/client_golang v1.25.0

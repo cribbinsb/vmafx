@@ -213,10 +213,10 @@ github.com/golang-migrate/migrate/v4 v4.20.1 h1:2N/ToVTKrKl58ynBpgeVJ4In7VcLCjWT
 github.com/golang-migrate/migrate/v4 v4.20.1/go.mod h1:DDPgKVb4ovSWc4FwSPfV2Uz1160f4XBiTHTrAJtljmM=
 github.com/golang/protobuf v1.5.4 h1:i7eJL8qZTpSEXOPTxNKhASYpMn+8e5Q6AdndVa1dWek=
 github.com/golang/protobuf v1.5.4/go.mod h1:lnTiLA8Wa4RWRcIUkrtSVa5nRhsEGBg48fD6rSs7xps=
-github.com/golusoris/golusoris v0.23.1 h1:xI5XE2m7lEvxxBfvtHo0S9gTD+x2Fi3JALuLDjPJLXw=
-github.com/golusoris/golusoris v0.23.1/go.mod h1:lhs3j7iCYK3SHzVXAdUXOh07VlCr7wEpqGUo1+/+RFk=
-github.com/golusoris/golusoris/core v0.14.1 h1:O7yw3VtfdI+PoUBYp73gZTGQB6orkv/A0KjeNnfRgH0=
-github.com/golusoris/golusoris/core v0.14.1/go.mod h1:28TYLYHXPzqz4vJ3m1K+L4nni+BrX4zMDtkPqAXwo14=
+github.com/golusoris/golusoris v0.23.2 h1:RfmgHlDBu+RAuNC4o+ai3A0SV/eIipMFbJl2ukODqkE=
+github.com/golusoris/golusoris v0.23.2/go.mod h1:Je0kYb8utQbWe2vBxSavjmXW8wpZw9pGQli9uGt3by8=
+github.com/golusoris/golusoris/core v0.14.2 h1:4Ka9mPzWRZ8xIqAxZ6xBh8DGoR3kvtbhmaJs3qyVoYI=
+github.com/golusoris/golusoris/core v0.14.2/go.mod h1:dFeey42MUS/57yhV5IUvT66DOgubv+6pMrGTjU7urqU=
 github.com/google/cel-go v0.29.2 h1:ZtDxkeiMmz0mxbKDYiNkE5Lk7V5edMRcaaDf2jX002k=
 github.com/google/cel-go v0.29.2/go.mod h1:X0bD6iVNR8pkROSOoHVdgTkzmRcosof7WQqCD6wcMc8=
 github.com/google/gnostic-models v0.7.1 h1:SisTfuFKJSKM5CPZkffwi6coztzzeYUhc3v4yxLWH8c=
@@ -362,8 +362,8 @@ github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 h1:C3w9PqII01/Oq
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822/go.mod h1:+n7T8mK8HuQTcFwEeznm/DIxMOiR9yIdICNftLE1DvQ=
 github.com/ncruces/go-strftime v1.1.0 h1:vtPmPWMkb539RGV9WpWT9EwJGvrOCKvMNI4obWL47Hk=
 github.com/ncruces/go-strftime v1.1.0/go.mod h1:yVaq7iwCN09vHRrKBrrflXT0M9tTMG2KmZ9Fj7xeG/g=
-github.com/onsi/ginkgo/v2 v2.40.3 h1:+P//YQWSxXAj/LJewl1pbdVN9PDIBfr/mTNxp8HEJX0=
-github.com/onsi/ginkgo/v2 v2.40.3/go.mod h1:DT/+EFpB5qnMjbiNcNlC3JmV9eyevTF2S54dNGLOaAQ=
+github.com/onsi/ginkgo/v2 v2.40.4 h1:Pm8UTxMW8xcbLJMHI3r4oOvUd4QNVrseii8AYLygwUw=
+github.com/onsi/ginkgo/v2 v2.40.4/go.mod h1:DT/+EFpB5qnMjbiNcNlC3JmV9eyevTF2S54dNGLOaAQ=
 github.com/onsi/gomega v1.47.5 h1:e1cmco+NPQKOGXyXjHfuSIP7ZpBgRSm4g1QivrUjJT0=
 github.com/onsi/gomega v1.47.5/go.mod h1:1AlNjg7LlWHAPZ1sb4dQZajlE80od5Z2gJzxToZVsxk=
 github.com/opencontainers/go-digest v1.0.0 h1:apOUWs51W5PlhuyGyz9FCeeBIOUDA/6nW8Oi/yOhh5U=
