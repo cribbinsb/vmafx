@@ -329,7 +329,9 @@ class CudaPinCoverage(unittest.TestCase):
         self.assertEqual(rule["matchPackageNames"], ["nvidia-cuda-redist"])
         self.assertEqual(rule["minimumReleaseAgeBehaviour"], "timestamp-optional")
         self.assertIs(rule["automerge"], False)
-        self.assertNotIn("groupName", rule, "the deleted CUDA group must not be recreated")
+        # The old group followed nvidia/cuda Docker tags and stays deleted. This one holds
+        # only the redist release, so a red lockstep check does not hold the catch-all group.
+        self.assertEqual(rule["groupName"], "CUDA toolkit (coordinated pin)")
 
     def test_renovate_moves_only_release_and_leaves_exact_metadata_latch(self) -> None:
         """A bot bump must stop until a human refreshes NVIDIA package metadata."""

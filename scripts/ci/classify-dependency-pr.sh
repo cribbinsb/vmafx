@@ -140,6 +140,9 @@ is_allowed_dependency_path() {
   # Image and OldestImage container digest constants managed by Renovate's
   # custom regex manager (#2656, #3039). Keep it an exact path: other Go files
   # under cmd/ or elsewhere are source code and must remain gated.
+  # api/vmafx-platform.toml owns the OpenTelemetry collector tag that is
+  # generated into the chart values; Renovate moves both together (#3490).
+  # Exact path only: other files under api/ stay gated.
   # .node-version is one of the four Node pins Renovate's CI Node.js group moves
   # together (#3217). Exact root path only.
   case "$path" in
@@ -148,6 +151,7 @@ is_allowed_dependency_path() {
       Makefile | \
       rust-toolchain.toml | \
       .node-version | \
+      api/vmafx-platform.toml | \
       cmd/vmafx-controller/internal/storetest/storetest.go | \
       .github/renovate.json* | \
       .pre-commit-config.yaml | \

@@ -90,3 +90,12 @@ We replace all `nvidia/cuda` base images with digest-pinned Ubuntu 26.04 (`ubunt
 - [ADR-1285: CUDA is a coordinated pin — group it in Renovate, gate the rest](1285-cuda-coordinated-pin-lockstep.md)
 - [ADR-1300: Install CUDA on every CI leg from NVIDIA's own distribution](1300-cuda-install-from-nvidia-apt.md)
 - Research: [docs/research/1306-drop-nvidia-cuda-base.md](../research/1306-drop-nvidia-cuda-base.md)
+
+### Status update 2026-12-25: the redist release has its own Renovate group
+
+The `nvidia/cuda` Docker datasource and its `CUDA release (coordinated pin)`
+group stay removed. Without any group, a new `CUDA_VERSION` fell into
+`Other dependencies (minor + patch)`, and its red lockstep check held back every
+other update there. The `custom.nvidia-cuda-redist` rule now names the group
+`CUDA toolkit (coordinated pin)`. It holds only that release, stays under manual
+review and never merges by itself.
