@@ -44,6 +44,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 
 #include "float_bits.h"
 #include "mu_table.h"
@@ -70,6 +78,8 @@
 /* The load stops when the rounds are done, or after this many round trips
  * (16 MiB each way, far more than the rounds take). */
 #define LOAD_MAX_ROUND_TRIPS 100000u
+#define LOAD_WAIT_STEPS 500u
+#define LOAD_WAIT_STEP_MS 10u
 
 /* The extractors whose init() uploads tables to the device. A SpEED instance
  * with a lanczos4 prescale also uploads the prescale weights. */
@@ -337,6 +347,8 @@ static int run_round(Job *jobs, VmafCudaState *shared)
  * moving LOAD_BYTES to the device and back until the rounds are done. */
 typedef struct {
     VmafCudaState *shared;
+    atomic_int started;
+    atomic_int finished;
     atomic_int stop;
     int err;
 } Load;
@@ -348,7 +360,30 @@ static CUresult first_error(CUresult earlier, CUresult later)
     return earlier != CUDA_SUCCESS ? earlier : later;
 }
 
-static int load_copies(Load *load, CudaFunctions *cu)
+static CUresult load_round_trip(CUdeviceptr dev, void *host, CUstream stream,
+                                const CudaFunctions *cu)
+{
+    CUresult res = cu->cuMemcpyHtoDAsync(dev, host, LOAD_BYTES, stream);
+    if (res == CUDA_SUCCESS)
+        res = cu->cuMemcpyDtoHAsync(host, dev, LOAD_BYTES, stream);
+    if (res == CUDA_SUCCESS)
+        res = cu->cuStreamSynchronize(stream);
+    return res;
+}
+
+static CUresult free_load_buffers(const CudaFunctions *cu, CUstream stream, CUdeviceptr dev,
+                                  void *host, CUresult res)
+{
+    if (stream)
+        res = first_error(res, cu->cuStreamDestroy(stream));
+    if (dev)
+        res = first_error(res, cu->cuMemFree(dev));
+    if (host)
+        res = first_error(res, cu->cuMemFreeHost(host));
+    return res;
+}
+
+static int load_copies(Load *load, const CudaFunctions *cu)
 {
     void *host = NULL;
     CUdeviceptr dev = 0;
@@ -358,54 +393,74 @@ static int load_copies(Load *load, CudaFunctions *cu)
         res = cu->cuMemAlloc(&dev, LOAD_BYTES);
     if (res == CUDA_SUCCESS)
         res = cu->cuStreamCreate(&stream, CU_STREAM_NON_BLOCKING);
-    for (unsigned trip = 0; trip < LOAD_MAX_ROUND_TRIPS && res == CUDA_SUCCESS &&
-                            !atomic_load_explicit(&load->stop, memory_order_acquire);
-         trip++) {
-        res = cu->cuMemcpyHtoDAsync(dev, host, LOAD_BYTES, stream);
-        if (res == CUDA_SUCCESS)
-            res = cu->cuMemcpyDtoHAsync(host, dev, LOAD_BYTES, stream);
-        if (res == CUDA_SUCCESS)
-            res = cu->cuStreamSynchronize(stream);
+    for (unsigned trip = 0; trip < LOAD_MAX_ROUND_TRIPS && res == CUDA_SUCCESS; trip++) {
+        if (atomic_load_explicit(&load->stop, memory_order_acquire))
+            break;
+        res = load_round_trip(dev, host, stream, cu);
+        if (trip == 0u && res == CUDA_SUCCESS)
+            atomic_store_explicit(&load->started, 1, memory_order_release);
     }
-    if (stream)
-        res = first_error(res, cu->cuStreamDestroy(stream));
-    if (dev)
-        res = first_error(res, cu->cuMemFree(dev));
-    if (host)
-        res = first_error(res, cu->cuMemFreeHost(host));
+    res = free_load_buffers(cu, stream, dev, host, res);
     return res == CUDA_SUCCESS ? 0 : -EIO;
 }
 
 static void *load_main(void *arg)
 {
     Load *load = arg;
-    CudaFunctions *cu = load->shared->f;
+    const CudaFunctions *cu = load->shared->f;
     CUcontext ctx = NULL;
     if (cu->cuCtxCreate(&ctx, 0, load->shared->dev) != CUDA_SUCCESS) {
         load->err = -EIO;
-        return NULL;
+    } else {
+        load->err = load_copies(load, cu);
+        const CUresult destroyed = cu->cuCtxDestroy(ctx);
+        if (load->err == 0 && destroyed != CUDA_SUCCESS)
+            load->err = -EIO;
     }
-    load->err = load_copies(load, cu);
-    const CUresult destroyed = cu->cuCtxDestroy(ctx);
-    if (load->err == 0 && destroyed != CUDA_SUCCESS)
-        load->err = -EIO;
+    atomic_store_explicit(&load->finished, 1, memory_order_release);
     return NULL;
 }
 
-/* Every round's instances against the single instance, beside the copy-engine
- * load; the number of scores that differ, or a negative error code. */
-static int run_rounds(const Job *single, VmafCudaState *shared)
+static int pause_load_step(void)
 {
-    static Job jobs[NUM_THREADS];
-    static Load load;
-    load.shared = shared;
-    atomic_init(&load.stop, 0);
-    pthread_t load_thread;
-    if (pthread_create(&load_thread, NULL, load_main, &load) != 0)
-        return -EAGAIN;
+#ifdef _WIN32
+    return SleepEx(LOAD_WAIT_STEP_MS, FALSE) == 0 ? 0 : -EIO;
+#else
+    struct timespec pause = {.tv_sec = 0, .tv_nsec = (long)LOAD_WAIT_STEP_MS * 1000000L};
+    for (unsigned restart = 0; restart <= 3u; restart++) {
+        struct timespec rem = {0};
+        if (nanosleep(&pause, &rem) == 0)
+            return 0;
+        if (errno != EINTR)
+            return -EIO;
+        pause = rem;
+    }
+    return -EINTR;
+#endif
+}
+
+/* 1 once the load finished one round trip, 0 if the wait ended without one, or
+ * a negative errno when the sleep itself failed. */
+static int wait_for_load(const Load *load)
+{
+    for (unsigned step = 0; step < LOAD_WAIT_STEPS; step++) {
+        if (atomic_load_explicit(&load->started, memory_order_acquire))
+            return 1;
+        if (atomic_load_explicit(&load->finished, memory_order_acquire))
+            return atomic_load_explicit(&load->started, memory_order_acquire) != 0;
+        const int err = pause_load_step();
+        if (err != 0)
+            return err;
+    }
+    return atomic_load_explicit(&load->started, memory_order_acquire) != 0;
+}
+
+static int score_rounds(const Job *single, Job *jobs, VmafCudaState *shared)
+{
     int result = 0;
     for (unsigned r = 0; r < NUM_ROUNDS && result >= 0; r++) {
-        result = run_round(jobs, shared) ? -EAGAIN : result;
+        if (run_round(jobs, shared) != 0)
+            return -EAGAIN;
         for (unsigned t = 0; t < NUM_THREADS && result >= 0; t++) {
             if (jobs[t].err != 0) {
                 result = jobs[t].err;
@@ -414,8 +469,33 @@ static int run_rounds(const Job *single, VmafCudaState *shared)
             }
         }
     }
+    return result;
+}
+
+/* Every round's instances against the single instance, beside the copy-engine
+ * load; the number of scores that differ, or a negative error code. Sets
+ * *load_copied when at least one load round trip finished before round 0. */
+static int run_rounds(const Job *single, VmafCudaState *shared, int *load_copied)
+{
+    static Job jobs[NUM_THREADS];
+    static Load load;
+    *load_copied = 0;
+    load.shared = shared;
+    load.err = 0;
+    atomic_init(&load.started, 0);
+    atomic_init(&load.finished, 0);
+    atomic_init(&load.stop, 0);
+    pthread_t load_thread;
+    if (pthread_create(&load_thread, NULL, load_main, &load) != 0)
+        return -EAGAIN;
+    int result = wait_for_load(&load);
+    if (result > 0) {
+        *load_copied = 1;
+        result = score_rounds(single, jobs, shared);
+    }
     atomic_store_explicit(&load.stop, 1, memory_order_release);
-    (void)pthread_join(load_thread, NULL);
+    if (pthread_join(load_thread, NULL) != 0)
+        return result < 0 ? result : -EIO;
     return (result >= 0 && load.err != 0) ? load.err : result;
 }
 
@@ -471,11 +551,14 @@ static unsigned check_reference(const Scores *cuda, const Scores *cpu)
 
 static char *check_concurrent(const Job *single, VmafCudaState *shared)
 {
-    const int result = run_rounds(single, shared);
+    int load_copied = 0;
+    const int result = run_rounds(single, shared, &load_copied);
     if (result < 0) {
         (void)fprintf(stderr, "\n  a concurrent instance or the load failed with %d\n", result);
         return "a concurrent instance or the copy-engine load failed";
     }
+    if (!load_copied)
+        return "the copy-engine load never copied";
     if (result > 0) {
         (void)fprintf(stderr, "\n  %d scores differ or are absent\n", result);
         return "concurrent instances score differently from a single instance";
