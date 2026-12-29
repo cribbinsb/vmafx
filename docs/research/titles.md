@@ -10,7 +10,7 @@ hide:
 <!-- markdownlint-disable MD013 MD024 MD025 MD038 -->
 # Research digest titles
 
-Every research digest, one heading each (825), so the site search finds a digest by its title; digest bodies are not in the search index ([ADR-1512](../adr/1512-docs-search-user-pages-only.md)).
+Every research digest, one heading each (826), so the site search finds a digest by its title; digest bodies are not in the search index ([ADR-1512](../adr/1512-docs-search-user-pages-only.md)).
 
 ## Research-0001: Cache shape for `bisect-model-quality` nightly
 
@@ -2719,6 +2719,10 @@ Every research digest, one heading each (825), so the site search finds a digest
 ## Research-2889: re-enabling the scaffold-audit skips without touching golden values
 
 [2889-reenable-golden-tests](2889-reenable-golden-tests.md)
+
+## Research-2985: Binding a Sigstore signer to an owner ID, not a login
+
+[2985-signer-owner-id-binding](2985-signer-owner-id-binding.md)
 
 ## Research-3266: Upstream PR sweep tool and hook repository-location isolation
 

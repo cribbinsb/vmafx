@@ -21,6 +21,18 @@
   date and status cells their neighbours have.
 
 
+- **Windows PowerShell 5.1 CI check for tester attestation owner-ID blocks
+  (issue 3636).** Job `owner-id-check` (`Owner-ID Check (PS 5.1)`) in
+  [`.github/workflows/docs.yml`](.github/workflows/docs.yml) runs
+  [`scripts/ci/check_tester_image_owner_id.ps1`](scripts/ci/check_tester_image_owner_id.ps1)
+  on `windows-2025` under `shell: powershell` whenever
+  `docs/usage/tester-image.md`, the script or `docs.yml` changes. It extracts
+  both `$att = @((gh attestation verify ...))` blocks, checks four stubbed `gh`
+  cases (empty `[]`, valid `340303765`, legacy `288567244`, nonzero exit) and
+  proves on 5.1 `Desktop` that a planted single-parenthesis
+  `@(gh ... | ConvertFrom-Json)` variant fails to throw on `[]`.
+
+
 - CI: the advisory `Verify All` job in [`standards-gate.yml`](.github/workflows/standards-gate.yml) now runs `make verify-all` on every light- or full-tier pull request and uploads `verify-all.log` plus a sha256 receipt as the `verify-all-<run id>-<run attempt>` artifact (#3645). The job does not replace the required Standards gate.
 
 
@@ -293,6 +305,11 @@
 - A fresh worktree's virtual environment now holds the third-party imports of `make docs-fragments-check` (issue #3244): `make lint-tools` and the documented setup recipe install the hash-locked `requirements/locks/docs-check.txt` (`jsonschema`, `pyyaml`), and a stdlib-only first step of the target itself — `scripts/ci/check-docs-fragment-imports.py` — refuses any third-party import a script of the target makes that `requirements/locks/docs-check.in` does not declare ([planted-defect tests](scripts/ci/tests/test_check_docs_fragment_imports.py)).
 
 
+- **CI** now fails the [default model check](scripts/ci/check-default-model-single-source.sh)
+  if Git cannot list the API documentation or search tracked files. A failed
+  scan could previously report that all model defaults agreed.
+
+
 - **Keep a device pool frame's colour.** `vmafx_frame_pool_create()` now copies `VmafxFrameDesc.color` onto every CUDA/SYCL pool frame, not only CPU ones. A device frame that already matches a model's `conversion_target` is therefore scored in place without a host copy; a pool frame that would need a conversion is still refused with `VMAFX_E_NOTSUP`. Adds [`test_vmafx_frame_input_cuda`](core/test/test_vmafx_frame_input_cuda.c).
 
 
@@ -304,6 +321,9 @@
   [`conversion_policy.c`](core/src/conversion_policy.c)); the CUDA note in
   [`docker.md`](docs/usage/docker.md) now feeds the distorted video to
   `vmafx` first (upstream 1765 and 1766).
+
+
+- The [Helm workflow](.github/workflows/helm-chart.yml) retries transient Go module downloads before running the monitoring checks. The [retry tests](scripts/ci/tests/test_go_fetch_retry.py) verify that the renderer itself runs outside the retry loop.
 
 
 - The Homebrew formula declares `zimg`, without which it did not build, and installs next to Homebrew's `ffmpeg` and `libvmaf`: it links `vmafx`, `vmaf-perShot` and `vmaf_roi` and no longer `vmaf`, the library or the headers. Its build always embeds the VMAF models, and its test scores a clip with the default model ([`prove-homebrew-formula.sh`](scripts/release/prove-homebrew-formula.sh)).
@@ -377,6 +397,18 @@
   [test](scripts/ci/test_fail_closed_ci.py)).
 
 
+- **Renovate no longer mixes coupled updates into the catch-all pull request.**
+  Python floors in `pyproject.toml` now move in the same pull request as their
+  lock, and patch updates of these floors merge by themselves once their checks
+  pass. `python/requirements.txt` moves with `python/pyproject.toml`, and a new
+  black release no longer breaks the Python 3.10 floor of the tester package.
+  A new CUDA release gets its own reviewed pull request, the OpenTelemetry
+  collector moves in all its files at once, and the empty image tags in the Helm
+  chart values are left alone. The Kubernetes Go modules stay below 0.38 until
+  controller-runtime supports it. See
+  [`docs/development/dependency-bot.md`](docs/development/dependency-bot.md).
+
+
 - Mark dependency updates that need a review with the label `manual-review`
   instead of `hold`. `hold` stops every landing tool, so each reviewed Renovate
   pull request stayed parked until a person removed the label. A test now fails
@@ -389,6 +421,9 @@
   red on master. A second line, another bot, a coding tool or another author stays refused
   ([ADR-3665](docs/adr/3665-landed-renovate-self-coauthor.md),
   [tests](scripts/ci/tests/test_check_dco_landed.py)).
+
+
+- **Ruleset policy.** `.github/repository-security-policy.json` now lists `release-0.1.x` beside `master`, as the live ruleset does, so the ruleset check in the Scorecard workflow passes again ([test_repository_security.py](scripts/dev/tests/test_repository_security.py)).
 
 
 - **The tiny-AI parity gate pins strict fp32 on the CUDA EP and names the `transnet_v2` provider gap** (#2947).
@@ -454,6 +489,33 @@
   package is used by the repository's documentation check only and ships in no
   release artifact
   ([`tools/markdownlint/package-lock.json`](tools/markdownlint/package-lock.json)).
+
+
+- **`--tiny-model-verify` accepts only the vidiko signer, by owner ID.** A
+  `sigstore_bundle` other than `<onnx file name>.sigstore.json` is now refused
+  with `-EINVAL`. The
+  identity expression libvmaf passed to `cosign verify-blob`
+  (`https://github.com/VMAFx/vmafx/.github/workflows/.+`) was not anchored:
+  cosign searches the identity for it, so an identity with text before or
+  after it passed, and its dots matched any character. libvmaf now confines the
+  registry's `sigstore_bundle` path to the registry directory (`-EINVAL`
+  otherwise), validates the bundle against the Sigstore v0.3 field allow-list
+  (accepting both `application/vnd.dev.sigstore.bundle.v0.3+json` and
+  `application/vnd.dev.sigstore.bundle+json;version=0.3`), reads the leaf
+  signing certificate at `verificationMaterial.certificate.rawBytes` and
+  refuses the bundle (`-EPROTO`) unless its identity is the supply-chain
+  workflow on a release tag or `master` and its Fulcio owner ID (extension
+  `1.3.6.1.4.1.57264.1.17`) is `340303765`, the `vidiko` organisation's, which
+  a later owner of the `vidiko` login cannot have. The owner before the move,
+  `288567244`, is refused too; no model ships a bundle yet. cosign then
+  verifies a private copy of those bytes
+  in a mode 0700 `mkdtemp(3)` directory under `TMPDIR` (or `/tmp`), rejecting a
+  base directory or ancestor up to `/` that is group- or other-writable without
+  the sticky bit (`-EACCES`), with the expression anchored at both ends. The
+  guides' identity expressions are anchored too, and
+  [the release guide](docs/development/release.md#check-the-signers-owner-id)
+  shows the owner-ID check with `gh attestation verify` and `jq`
+  ([ADR-2985](docs/adr/2985-signer-owner-id-binding.md)).
 
 ## [0.1.2] - 2026-12-22
 ### Fixed

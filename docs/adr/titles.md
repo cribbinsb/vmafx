@@ -10,7 +10,7 @@ hide:
 <!-- markdownlint-disable MD013 MD024 MD025 MD038 -->
 # ADR titles
 
-Every ADR, one heading each (1489), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
+Every ADR, one heading each (1490), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
 
 ## ADR-0001: Treat uncommitted benchmark result JSON as noise
 
@@ -5467,6 +5467,10 @@ Every ADR, one heading each (1489), so the site search finds an ADR by its title
 ## ADR-2949: `vmaf_picture_wrap` ships with upstream's signature, on `vmafx_frame_wrap_host`, with the fork's plane rules
 
 [2949-picture-wrap-compat-port](2949-picture-wrap-compat-port.md)
+
+## ADR-2985: A tiny model's signer is the vidiko owner ID, not only its name
+
+[2985-signer-owner-id-binding](2985-signer-owner-id-binding.md)
 
 ## ADR-3061: Move the praetor pin to d141862c430b so the Go API gate builds its checker against golang.org/x/tools v0.51.0
 
