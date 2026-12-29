@@ -720,7 +720,7 @@ repos:
           - pytest==9.2.0
           - pytest-timeout==2.4.0
           - python-discovery==1.9.10
-          - pyyaml==6.0.4
+          - pyyaml==6.0.5
           - virtualenv==21.16.0
         files: '^(scripts/ci/test_(git_fixture_isolation|ffmpeg_patch_stack|ffmpeg_patch_smoke_safety)\.py|scripts/ci/test-classify-dependency-pr\.sh|scripts/ci/tests/(test_level_zero_single_source\.py|test-sync-pelorus-interop\.sh)|scripts/dev/(test-cleanup-agent-state\.sh|(test-)?resolve-state-md-conflict\.py)|scripts/lib/(clean|drop)-git-env\.sh|(.*/)?test[-_][^/]*\.(sh|py)|\.pre-commit-config\.yaml|renovate\.json|requirements/locks/tooling-tests\.txt)$'
         pass_filenames: false
@@ -826,7 +826,7 @@ repos:
         language: python
         # scripts/lib/pinned_shellcheck.py accepts only the pinned ShellCheck; PyYAML parses
         # the composite action manifests. Both versions equal requirements/locks/tooling-tests.txt.
-        additional_dependencies: ['shellcheck-py==0.11.0.1', 'pyyaml==6.0.4']
+        additional_dependencies: ['shellcheck-py==0.11.0.1', 'pyyaml==6.0.5']
         files: '^(\.github/actions/|scripts/ci/check_composite_actions\.py$)'
         pass_filenames: false
 
@@ -836,7 +836,7 @@ repos:
         language: python
         # scripts/lib/pinned_shellcheck.py accepts only the pinned ShellCheck; PyYAML parses
         # the composite action manifests. Both versions equal requirements/locks/tooling-tests.txt.
-        additional_dependencies: ['shellcheck-py==0.11.0.1', 'pyyaml==6.0.4']
+        additional_dependencies: ['shellcheck-py==0.11.0.1', 'pyyaml==6.0.5']
         files: '^(scripts/ci/(check_composite_actions\.py|tests/test_check_composite_actions\.py)|\.pre-commit-config\.yaml)$'
         pass_filenames: false
 
@@ -1369,7 +1369,7 @@ repos:
         # then scans the real tests (ADR-1502).
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_float_identity.py
         language: python
-        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.5"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/(lint_exceptions|tests/test_semgrep_(float_identity|vendored_scope))\.py|\.config/lint-exceptions\.d/vmaf-test-float-identity-[a-z-]+\.toml|core/test/.+\.(c|h|cc|cpp|cxx|hh|hpp|hxx))$'
         pass_filenames: false
@@ -1382,7 +1382,7 @@ repos:
         # out-of-scope file, then scans both safe_subprocess copies.
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_cleanup_process_control.py
         language: python
-        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.5"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(cleanup_process_control|vendored_scope)\.py|scripts/lib/safe_subprocess\.py|tools/rc1-tester/src/vmaf_rc1_tester/_safe_subprocess\.py)$'
         pass_filenames: false
@@ -1396,7 +1396,7 @@ repos:
         # cases, then scans the repository.
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_new_session_leader_kill.py
         language: python
-        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.5"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.semgrepignore|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(new_session_leader_kill|vendored_scope)\.py|(scripts|tools|\.config|ai|compat|core|dev-llm|mcp-server|python|testdata)/.*\.py)$'
         pass_filenames: false
@@ -1426,7 +1426,7 @@ repos:
         name: flawfinder-new gate (planted-defect recall)
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_check_flawfinder_new.py
         language: python
-        additional_dependencies: ["flawfinder==2.0.20", "identify==2.6.20", "pyyaml==6.0.4"]
+        additional_dependencies: ["flawfinder==2.0.20", "identify==2.6.20", "pyyaml==6.0.5"]
         files: '^(\.pre-commit-config\.yaml|scripts/(lib/new_scanner_findings\.py|ci/(check_flawfinder_new|tests/(test_check_flawfinder_new|scanner_test_support))\.py))$'
         pass_filenames: false
       # Windows-only C translation units under core/ (_WIN32-gated or built
@@ -1458,7 +1458,7 @@ repos:
         name: windows-c-syntax-new check (planted-defect recall)
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_check_windows_c_syntax_new.py
         language: python
-        additional_dependencies: ["ziglang==0.17.1", "identify==2.6.20", "pyyaml==6.0.4"]
+        additional_dependencies: ["ziglang==0.17.1", "identify==2.6.20", "pyyaml==6.0.5"]
         files: '^(\.pre-commit-config\.yaml|scripts/(lib/new_scanner_findings\.py|ci/(check_windows_c_syntax_new|tests/(test_check_windows_c_syntax_new|scanner_test_support))\.py))$'
         pass_filenames: false
       - id: bandit-new

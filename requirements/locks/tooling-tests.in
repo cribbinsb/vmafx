@@ -29,7 +29,7 @@ jsonschema==4.26.0
 mypy==2.4.1
 pre-commit==4.7.0
 pytest-timeout==2.4.0
-pyyaml==6.0.4
+pyyaml==6.0.5
 reuse==6.2.0
 shellcheck-py==0.11.0.1
 tenacity==9.2.1
