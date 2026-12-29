@@ -866,16 +866,14 @@ release:
 | `vmafx-operator`, `vmafx-server`, `vmafx-controller`, `vmafx-node:<tag>` | `release-image.yml` | `docker-publish-operator-node.yml` |
 | `vmafx-node:<tag>-sycl` | `docker-publish-operator-node.yml` | `docker-publish-operator-node.yml` |
 
+For a release asset and its matching `FILE.bundle`, use the
+[release blob recipe](#verify-a-release-blob) to check both the signature and
+the signer's numeric owner ID.
+
 ```bash
 # The release tag to verify. v1.0.0-rc.1 and v1.0.0-rc.2 use the
 # slsa-verifier recipe further down.
 tag=v0.1.0
-
-# Release blob. Every vmaf/libvmaf.so*/libvmafx.so* asset has a matching FILE.bundle.
-cosign verify-blob --bundle vmaf.bundle vmaf \
-  --certificate-identity \
-    "https://github.com/vidiko/vmafx/.github/workflows/supply-chain.yml@refs/tags/${tag}" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # Release blob, build provenance (ADR-1356). gh fetches the attestation from
 # GitHub. Works for every native asset; the vmaf-mcp wheel and sdist from the
@@ -906,8 +904,16 @@ cosign verify ghcr.io/vidiko/vmafx@sha256:DIGEST \
     "https://github.com/vidiko/vmafx/.github/workflows/docker-publish-production.yml@refs/tags/${tag}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# Container image, GitHub-native attestation route (added by ADR-0902).
-gh attestation verify oci://ghcr.io/vidiko/vmafx@sha256:DIGEST --repo vidiko/vmafx
+# Container image, GitHub-native attestation route (added by ADR-0902). Pin the
+# production signer and the release tag: other workflows in the repository
+# (for example docker-publish-tester.yml) attest image digests too.
+gh attestation verify oci://ghcr.io/vidiko/vmafx@sha256:DIGEST --repo vidiko/vmafx \
+  --signer-workflow vidiko/vmafx/.github/workflows/docker-publish-production.yml \
+  --source-ref "refs/tags/${tag}"
+
+# A recovery dispatch (ADR-1347) signs from the default branch: for an image it
+# rebuilt, use refs/heads/master in place of refs/tags/${tag} in both container
+# commands above.
 
 # Go service images: the identity from the table above. v0.1.0 to v0.1.2 were
 # signed by docker-publish-operator-node.yml, later releases by
@@ -928,6 +934,119 @@ gh attestation verify oci://ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
 `supply-chain.yml` runs the provenance recipe above against the attached bundle
 for every subject before the bundle can reach the release, so a release whose
 provenance does not verify is never published.
+
+#### Check the signer’s owner ID
+
+Certificate identity alone names the `vidiko` login; it does not bind the
+numeric owner ID. For a GitHub build-provenance attestation, verify its signer
+and source ref as in the recipe above, and check the owner identifier too:
+
+```bash
+set -o pipefail
+gh attestation verify vmaf --repo vidiko/vmafx \
+  --signer-workflow vidiko/vmafx/.github/workflows/supply-chain.yml \
+  --source-ref "refs/tags/${tag}" --format json \
+  | jq -e 'length > 0 and all(.[]; .verificationResult.signature.certificate.sourceRepositoryOwnerIdentifier == "340303765")'
+```
+
+For release blobs from v1.0.0-rc.3 or earlier, the certificate names the
+original organisation instead of `vidiko`. In `--certificate-identity`, `--repo`
+and `--signer-workflow`, replace `vidiko` with the organisation name in the
+[recorded rc.3 certificate](../research/2985-signer-owner-id-binding.md#findings),
+and use `288567244` in both the attestation and blob certificate owner checks.
+
+##### Verify a release blob
+
+The cosign blob signature is separate from the build attestation.
+For a cosign bundle (`<artifact>.bundle`), require a single-certificate
+Sigstore v0.3 bundle (rejecting legacy, duplicate-key and mixed-format bundles
+so the certificate checked here is the one `cosign verify-blob` verifies) and
+read Fulcio extension `1.3.6.1.4.1.57264.1.17` (source repository owner
+identifier) using Python 3 with `pyasn1` and `pyasn1-modules`.
+
+Run this block from the directory containing `vmaf` and `vmaf.bundle`.
+Set `tag` to the release you downloaded. Use a base directory you own
+whose path other users cannot rename or write to. Both checks read one
+private copy, and a failed signature check skips the owner check.
+
+```bash
+(
+tag=v0.1.0
+work=$(mktemp -d "${XDG_RUNTIME_DIR:-$HOME}/vmafx-verify.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT
+cp vmaf.bundle "$work/vmaf.bundle" || exit 1
+cosign verify-blob --bundle "$work/vmaf.bundle" vmaf \
+  --certificate-identity \
+    "https://github.com/vidiko/vmafx/.github/workflows/supply-chain.yml@refs/tags/${tag}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com &&
+if python3 - "$work/vmaf.bundle" <<'PY'; then
+import base64, json, pathlib, sys
+from pyasn1.codec.der.decoder import decode
+from pyasn1.type.char import UTF8String
+from pyasn1_modules.rfc5280 import Certificate
+
+def no_dups(pairs):
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError(f"duplicate key: {k}")
+        obj[k] = v
+    return obj
+
+try:
+    raw = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+    doc = json.loads(raw, object_pairs_hook=no_dups)
+except (OSError, UnicodeDecodeError, ValueError):
+    sys.exit(1)
+if not isinstance(doc, dict):
+    sys.exit(1)
+if set(doc) - {"mediaType", "verificationMaterial", "messageSignature", "dsseEnvelope"}:
+    sys.exit(1)
+if ("messageSignature" in doc) == ("dsseEnvelope" in doc):
+    sys.exit(1)
+if doc.get("mediaType") not in {
+    "application/vnd.dev.sigstore.bundle.v0.3+json",
+    "application/vnd.dev.sigstore.bundle+json;version=0.3",
+}:
+    sys.exit(1)
+vm = doc.get("verificationMaterial")
+if not isinstance(vm, dict) or "certificate" not in vm:
+    sys.exit(1)
+if set(vm) - {"certificate", "tlogEntries", "timestampVerificationData"}:
+    sys.exit(1)
+cert_obj = vm["certificate"]
+if not isinstance(cert_obj, dict) or set(cert_obj) != {"rawBytes"}:
+    sys.exit(1)
+raw_b64 = cert_obj["rawBytes"]
+if not isinstance(raw_b64, str) or not raw_b64.isascii():
+    sys.exit(1)
+try:
+    der = base64.b64decode(raw_b64, validate=True)
+except ValueError:
+    sys.exit(1)
+cert, rest = decode(der, asn1Spec=Certificate())
+owners = [ext["extnValue"].asOctets() for ext in cert["tbsCertificate"]["extensions"]
+          if str(ext["extnID"]) == "1.3.6.1.4.1.57264.1.17"]
+if rest or len(owners) != 1:
+    sys.exit(1)
+owner, rest = decode(owners[0], asn1Spec=UTF8String())
+sys.exit(bool(rest) or str(owner) != "340303765")
+PY
+  echo "owner ID OK"
+else
+  echo "bundle format or owner ID mismatch" >&2
+  false
+fi
+)
+```
+
+Only accept the asset if the block exits zero. To check failure handling,
+change one byte in a disposable copy of `vmaf` and keep its original bundle.
+Run the block in that directory with the same tag. It must exit nonzero
+without printing `owner ID OK`, even if the shell already defines `work`.
+
+For tiny-model bundles, libvmaf runs this check itself before verification
+([ADR-2985](../adr/2985-signer-owner-id-binding.md)).
 
 ### Build provenance on release assets
 

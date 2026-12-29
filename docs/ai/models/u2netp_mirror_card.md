@@ -160,19 +160,15 @@ The operator-facing fetch and verification recipe lives at
      --pattern 'Apache-2.0-u2netp.txt'
    ```
 
-3. Verify the Sigstore bundle:
+3. Before loading the downloaded model, run
+   [step 5 of the mirror guide](../u2netp-mirror.md#5-how-to-verify-the-signature)
+   in full. It checks the owner ID and verifies the signature on the same
+   private copy of `u2netp_mirror_v1.onnx.bundle`. Both checks must succeed.
+   The expected cosign workflow restriction is
 
-   ```bash
-   cosign verify-blob \
-     --bundle u2netp_mirror_v1.onnx.bundle \
-     --certificate-identity-regexp '^https://github\.com/vidiko/vmafx' \
-     --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-     u2netp_mirror_v1.onnx
+   ```text
+   --certificate-identity-regexp '^https://github\.com/vidiko/vmafx/\.github/workflows/supply-chain\.yml@refs/(heads/master|tags/v[0-9][0-9A-Za-z.+-]*)$'
    ```
-
-!!! warning
-    The verify-blob step is mandatory before the binary is loaded by any
-    production pipeline.
 
 ## 9. Release / promotion follow-ups
 

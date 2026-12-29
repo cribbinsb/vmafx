@@ -335,6 +335,7 @@ tag=vX.Y.Z
 identity="https://github.com/vidiko/vmafx/.github/workflows/docker-publish-production.yml@refs/heads/master"
 
 # Verify the cosign signature
+set -o pipefail
 cosign verify \
   --certificate-identity "$identity" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \

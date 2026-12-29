@@ -2,6 +2,7 @@
 paths:
   - core/src/dnn/model_loader.c
   - core/src/dnn/model_loader.h
+  - core/test/test_signer_identity_regexp_contract.py
 invariant: Codec block layout and preset ordinal mapping exactly mirror Python trainer constants and sidecar vocabularies.
 ---
 <!-- markdownlint-disable MD013 -->

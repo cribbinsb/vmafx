@@ -3,6 +3,7 @@ paths:
   - ai/scripts/export_u2netp_mirror.py
   - LICENSES/LicenseRef-Apache-2.0-u2netp.txt
   - docs/ai/u2netp-mirror.md
+  - core/test/test_signer_identity_regexp_contract.py
 invariant: Never commit u2netp weights to git; exporter imports audited upstream; Apache-2.0 notices stay paired.
 ---
 <!-- markdownlint-disable MD013 MD060 -->

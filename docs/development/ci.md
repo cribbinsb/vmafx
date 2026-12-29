@@ -96,7 +96,7 @@ required and which ADR owns it, see
 | [`ffmpeg-patch-stack.yml`](../../.github/workflows/ffmpeg-patch-stack.yml) | Replays the cumulative FFmpeg patch series (see [FFmpeg patch automation](ffmpeg-patch-automation.md)). |
 | [`ffmpeg-integration.yml`](../../.github/workflows/ffmpeg-integration.yml) job `consumers` | Unpatched upstream FFmpeg and GStreamer against the installed compat `libvmaf.so.3`, scores compared with the CLI and the base commit (full tier; see [upstream consumers](upstream-consumers.md)). |
 | [`sycl-parity.yml`](../../.github/workflows/sycl-parity.yml) | SYCL parity on the self-hosted Intel Arc A380 runner (ADR-1177; see the [runbook](ci-self-hosted-sycl.md)). |
-| [`docs.yml`](../../.github/workflows/docs.yml) | Docs build, and the Doxygen build of the public C API (required since ADR-1297). |
+| [`docs.yml`](../../.github/workflows/docs.yml) | Docs build, the Doxygen build of the public C API (required since ADR-1297), and the path-selected Windows PowerShell 5.1 check of the two attestation owner-ID blocks in [`docs/usage/tester-image.md`](../usage/tester-image.md) (issue 3636). |
 | [`docker-image.yml`](../../.github/workflows/docker-image.yml) | Docker image build. |
 | [`release-dry-run.yml`](../../.github/workflows/release-dry-run.yml) | Builds the release images and the `vmaf-mcp` distribution and SBOM without publishing (ADR-1595); required context `Release Dry Run` on pull requests ([ADR-1687](../adr/1687-required-release-dry-run-legs.md)). |
 | [`windows-tester-bundle.yml`](../../.github/workflows/windows-tester-bundle.yml) | The Windows tester zips: the x64 zip on a pull request, all four on a push, published on dispatch; required context `Windows Tester Zip` (ADR-1687). |
@@ -881,6 +881,20 @@ chain, so when the push touches their inputs the master aggregator waits for bot
 image architectures and all four Windows zips, and a red push leg turns it red.
 That is intended (ADR-1687, confirmed in ADR-1700): a broken tester package on
 `master` is visible in the same place as every other red check.
+
+Job `owner-id-check` (`Owner-ID Check (PS 5.1)`) in
+[`docs.yml`](../../.github/workflows/docs.yml) runs
+[`check_tester_image_owner_id.ps1`](../../scripts/ci/check_tester_image_owner_id.ps1)
+on `windows-2025` under `shell: powershell` (Windows PowerShell 5.1) whenever
+[`docs/usage/tester-image.md`](../usage/tester-image.md), the script or
+`docs.yml` changes (selector `tester_image_owner_check`, issue 3636; folded into
+`docs.yml` to stay within the 27 pull-request workflow budget of ADR-3314). In Windows
+PowerShell 5.1, `ConvertFrom-Json` emits a JSON array as one object, so
+single-parenthesis `@(gh ... | ConvertFrom-Json)` wraps `[]` as `Count` 1 and
+silently passes when it must throw. Alongside four stubbed `gh` cases per
+extracted `@((...))` block, the script runs a planted
+`@(gh ... | ConvertFrom-Json)` variant on `[]` and requires it not to throw on
+5.1 (`Desktop`), proving the job sees the regression.
 
 ### Go checks
 

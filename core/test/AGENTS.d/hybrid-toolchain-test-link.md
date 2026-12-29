@@ -1,6 +1,7 @@
 ---
 paths:
   - core/test/meson.build
+  - core/test/test_win32_pthread_shim_contract.py
 invariant: With SYCL on, every test executable links as C++ via kwargs test_link_kwargs.
 ---
 <!-- markdownlint-disable MD013 -->

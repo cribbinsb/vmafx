@@ -4,6 +4,7 @@ paths:
   - core/src/dnn/model_loader.c
   - core/test/dnn/test_vmaf_use_tiny_model.c
   - core/test/dnn/test_cli.sh
+  - core/test/test_signer_identity_regexp_contract.py
 invariant: Feature-vector tiny models request their inputs, score at flush, and fail on missing input, never reading 0.0.
 ---
 <!-- markdownlint-disable MD013 -->
