@@ -29,6 +29,10 @@
   "3.14.10": {
    "url": "https://raw.githubusercontent.com/python/cpython/v3.14.10/Doc/license.rst",
    "sha256": "8a7329b25131f64b2bea284155f0824876b1af9f4a2f970e6335751d97dfa6dd"
+  },
+  "3.14.11": {
+   "url": "https://raw.githubusercontent.com/python/cpython/v3.14.11/Doc/license.rst",
+   "sha256": "8a7329b25131f64b2bea284155f0824876b1af9f4a2f970e6335751d97dfa6dd"
   }
  },
  "generated_build_files": [
@@ -249,7 +253,7 @@
    "licence_root": "opt/vmafx/licenses",
    "source_offer": "the image ghcr.io/vidiko/vmafx:{tag}-source in the same registry package, published with this image (Debian source packages of every installed package at the installed version, and the source RPMs listed under [grafted]); SOURCES.txt inside it is the index.",
    "python": {
-    "version": "3.14.10"
+    "version": "3.14.11"
    },
    "components": [
     {
@@ -2785,7 +2789,7 @@
    "licence_root": "usr/local/share/vmafx/licenses",
    "source_offer": "the image ghcr.io/vidiko/vmafx:{tag}-source in the same registry package, published with this image (Debian source packages of every installed package at the installed version, and the source RPMs listed under [grafted]); SOURCES.txt inside it is the index.",
    "python": {
-    "version": "3.14.10"
+    "version": "3.14.11"
    },
    "components": [
     {
