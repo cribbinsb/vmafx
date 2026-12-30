@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_check_dco_pre_push.py
   - scripts/git-hooks/*
   - scripts/githooks/**
   - lefthook.yml

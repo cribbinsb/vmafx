@@ -8,7 +8,7 @@ paths:
   - scripts/release/tests/test-rollover-changelog-fragments.sh
   - .pre-commit-config.yaml
   - scripts/ci/test_git_fixture_isolation.py
-  - scripts/ci/tests/test_check_windows_c_syntax_new.py
+  - scripts/ci/tests/test_check_*.py
 invariant: Release-PR cut consumes fragments, retires one-shot fields, writes SHA-256 receipt.
 ---
 <!-- markdownlint-disable MD013 MD060 -->

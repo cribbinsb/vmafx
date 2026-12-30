@@ -8,7 +8,7 @@ paths:
   - scripts/ci/tests/test_run_affected_suites.py
   - scripts/lib/push_head.py
   - .pre-commit-config.yaml
-  - scripts/ci/tests/test_check_windows_c_syntax_new.py
+  - scripts/ci/tests/test_check_*.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
 invariant: Focused push tests reuse registry; clean selected HEAD paths, unmapped-file discovery, NOT RUN reasons + CI coverage.

@@ -70,20 +70,26 @@ post-commit:
       run: sh .config/lefthook/engine.sh dedupe cadence --threshold=20 --record .
 
 pre-push:
+  # Without a priority lefthook runs commands in alphabetical order. The two
+  # quick ref checks come first, then framework-hooks, whose first hook is the
+  # DCO check; the audits follow. A failed command does not stop the others.
   parallel: false
   commands:
     tag-guard:
+      priority: 1
       # ADR-1805: refuse a pushed tag that Netflix/vmaf defines (offline list in
       # scripts/release/inherited-upstream-tags.json) or a tag name outside the
       # fork's patterns. Reads the push-ref protocol on stdin; branch pushes pass.
       use_stdin: true
       run: python3 -B scripts/git-hooks/check-push-tags.py
     adr-body-freeze:
+      priority: 2
       # Lefthook replays the push protocol so the checker sees every outgoing ref.
       # The pre-commit pre-push stage selects only one revision and can omit it on new branches.
       use_stdin: true
       run: python3 -B scripts/ci/check-adr-body-freeze.py --base origin/master --push-refs-stdin
     framework-hooks:
+      priority: 3
       # ADR-1241 wires the framework's pre-push stage (the MkDocs strict build,
       # the PR-body deliverables check, the push-range mypy scope). Lefthook owns
       # pre-push here (ADR-1249), so it hands that stage the same remote

@@ -19,7 +19,7 @@ paths:
   - docker/dev/ubuntu-*.Dockerfile
   - mcp-server/vmaf-mcp/Dockerfile
   - .pre-commit-config.yaml
-  - scripts/ci/tests/test_check_windows_c_syntax_new.py
+  - scripts/ci/tests/test_check_*.py
   - scripts/ci/tests/test_*_lock*.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py

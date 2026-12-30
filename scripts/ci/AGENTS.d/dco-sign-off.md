@@ -3,11 +3,7 @@ paths:
   - scripts/ci/check-dco.py
   - scripts/ci/dco-cutoff.txt
   - scripts/ci/tests/check_dco_fixture.py
-  - scripts/ci/tests/test_check_dco_commit_msg.py
-  - scripts/ci/tests/test_check_dco.py
-  - scripts/ci/tests/test_check_dco_attribution.py
-  - scripts/ci/tests/test_check_dco_landed.py
-  - scripts/ci/tests/test_check_dco_release_bump.py
+  - scripts/ci/tests/test_check_dco*.py
 invariant: DCO attribution: NUL fields, bounded Unicode-normalized messages/bodies, event-file CI input; sign-off rules retained.
 area: gates
 ---
@@ -69,6 +65,14 @@ Gate: `Signed-off-by:` trailer on each non-merge PR commit; model/tool attributi
 12. **Message-file mode.** Merge commits exempt; shared sign-off helper; Git failures exit 2;
     `--pushed-ref` refused like every other range option (exit 2).
 
+13. **Remediation commit.** `pr_failures()`: sign-off reason only, never attribution. DCO app individual
+    form (`REMEDIATION_RE`), PR + pre-push mode, not `--landed`. Needs: full id; line name + address ==
+    failing commit author == remediation commit author (case-insensitive); own sign-off of that address.
+    `On behalf of` form refused. Never relax to committer or short id (`test_check_dco_remediation.py`).
+14. **First pre-push hook.** `dco-sign-off` = first hook of first repo in `.pre-commit-config.yaml`,
+    `fail_fast: true`; `lefthook.yml` priorities: tag-guard 1, adr-body-freeze 2, framework-hooks 3.
+    Suites start only after DCO pass.
+
 Required context `DCO Sign-off` = job `dco-sign-off` in `rule-enforcement.yml`; one entry in
 `required-aggregator.yml` list (`check-aggregator-names.sh`).
-Regression: `python3 -B -m pytest -q -p no:cacheprovider -rs scripts/ci/tests/test_check_dco_commit_msg.py scripts/ci/tests/test_check_dco.py scripts/ci/tests/test_check_dco_attribution.py scripts/ci/tests/test_check_dco_landed.py`.
+Regression: `python3 -B -m pytest -q -p no:cacheprovider -rs scripts/ci/tests/test_check_dco_commit_msg.py scripts/ci/tests/test_check_dco.py scripts/ci/tests/test_check_dco_attribution.py scripts/ci/tests/test_check_dco_landed.py scripts/ci/tests/test_check_dco_pre_push.py scripts/ci/tests/test_check_dco_remediation.py`.

@@ -5,7 +5,7 @@ paths:
   - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - scripts/githooks/tests/test_commit_msg_stage.py
   - .pre-commit-config.yaml
-  - scripts/ci/tests/test_check_windows_c_syntax_new.py
+  - scripts/ci/tests/test_check_*.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
 invariant: Third-party code enters through Meson wraps or `ffmpeg-patches/`, never a submodule; verify hook revision bumps.
@@ -45,5 +45,5 @@ deadlocks writing `run:` script to shellcheck stdin pipe before start;
 `fs.pipe-user-pages-soft` exhaustion shrinks pipes to 8 KiB. Wrapper = 90 s
 deadline, SIGQUIT first (goroutine dump saved to a named file), exit 124 +
 named cause, never pass. Do not call bare `actionlint`
-in hook or target; do not lengthen deadline to hide a hang;
-`test_run_actionlint.py` plants the hang.
+in hook or target; do not lengthen deadline to hide hangs;
+`test_run_actionlint.py` plants a hang.

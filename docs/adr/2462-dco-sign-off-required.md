@@ -80,3 +80,24 @@ exempt, and how automation signs off.
   its template), [ADR-1284](1284-silent-revert-detection-gate.md) (the live-tip range),
   [ADR-1388](1388-release-pat-mode-gate-exemption.md) (release pull request
   exemption), `scripts/ci/release-pr-exempt.sh`.
+
+### Status update 2026-12-26: remediation commit accepted
+
+The author of an unsigned commit can add the sign-off with a later commit, in
+the individual remediation form of the DCO app: the line `I, NAME <EMAIL>,
+hereby add my Signed-off-by to this commit: FULL_ID` in a commit by the same
+author that carries its own sign-off. `scripts/ci/check-dco.py` accepts it for
+pull requests and before a push.
+
+- Reason: three contributor branches (#3602, #3693, #3853) each had one unsigned
+  commit under later maintainer merges. A rebase would have rewritten published,
+  signed merges, and only the author may certify the commit.
+- Not taken: a maintainer signs off for the author. The certificate is a
+  statement of the person who submits the change.
+- Not taken: the app's third-party form, for the same reason.
+- Not taken: installing the app. The attribution rules and the bot exemptions
+  live in this script, and two checks could disagree.
+
+The check is now the first hook of the pre-push stage and ends that stage when
+it fails. It ran after the test suites before, and a missing sign-off on #3602
+was reported after 31 minutes.

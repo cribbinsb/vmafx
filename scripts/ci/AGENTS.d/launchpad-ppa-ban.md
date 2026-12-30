@@ -9,7 +9,7 @@ paths:
   - .pre-commit-config.yaml
   - .github/workflows/lint-and-format.yml
   - .github/workflows/nightly.yml
-  - scripts/ci/tests/test_check_windows_c_syntax_new.py
+  - scripts/ci/tests/test_check_*.py
   - core/test/test_meson_secret_env_sanitization.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py

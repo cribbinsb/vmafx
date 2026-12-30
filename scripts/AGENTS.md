@@ -19,7 +19,7 @@ Orientation for agents on top-level scripts tree (excluding
 | `docs/*credits*.py`, `docs/tests/test_credits.py`, `/docs/credits.yaml`, `/docs/credits.md` | [credits](AGENTS.d/credits.md) | docs/credits.yaml = curated source; tables rendered between markers; never hand-edit. |
 | `dev/*cleanup-agent-state.sh`, `dev/hw_encoder_corpus.py`, `dev/project_modernization_audit.py` | [dev-tools](AGENTS.d/dev-tools.md) | Cleanup protects dirty worktrees + strips GIT_*; corpus rename in producer; audit read-only. |
 | `gen_*_onnx.py`, `gen_ssimulacra2_eotf_lut.py` | [fixture-generators](AGENTS.d/fixture-generators.md) | ONNX generators pin metadata for deterministic bytes; EOTF LUT shifts regression gate. |
-| `git-hooks/*`, `githooks/**`, `/lefthook.yml`, `ci/tests/test-dedupe-gate.sh` | [git-hooks](AGENTS.d/git-hooks.md) | Regular-file hook copies; quote-free lefthook; worktree state sync; merge-base mypy. |
+| `ci/tests/test_check_dco_pre_push.py`, `git-hooks/*`, `githooks/**`, `/lefthook.yml`, `ci/tests/test-dedupe-gate.sh` | [git-hooks](AGENTS.d/git-hooks.md) | Regular-file hook copies; quote-free lefthook; worktree state sync; merge-base mypy. |
 | `**` | [ground-rules](AGENTS.d/ground-rules.md) | Shell set -euo pipefail, mktemp trap, LC_ALL=C sort; workflow renames in lockstep. |
 | `sync-pelorus-interop.sh` | [pelorus-sync](AGENTS.d/pelorus-sync.md) | Pin 40-char commit via git show; fail closed without object; manifest + test together. |
 | `run_unittests.sh` | [run-unittests](AGENTS.d/run-unittests.md) | Upstream-mirror Netflix Python unittest runner; keep byte-identical on rebase. |

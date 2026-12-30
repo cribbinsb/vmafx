@@ -22,6 +22,26 @@ default_language_version:
   node: "26.15.1"
 
 repos:
+  # First, and fail_fast: a missing sign-off takes a second to find, and must
+  # stop the push before the test suites of this stage, not after them.
+  - repo: local
+    hooks:
+      # Defence: the commit-msg hook only sees commits made here. A review
+      # bot's commit pulled from the pull request branch reached CI without a
+      # sign-off on #3426; check every outgoing commit as the DCO job does.
+      # A release-bot lock refresh already on the branch passes (ADR-3658), and
+      # so does a release bump at the destination's live tip, except in the
+      # branch-creation race ADR-3661 accepts.
+      - id: dco-sign-off
+        name: DCO sign-off on outgoing commits (ADR-2462, ADR-3661)
+        entry: python3 scripts/ci/check-dco.py --merge-base origin/master
+        language: system
+        always_run: true
+        pass_filenames: false
+        require_serial: true
+        fail_fast: true
+        stages: [pre-push]
+
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
@@ -1173,21 +1193,6 @@ repos:
         language: system
         always_run: true
         stages: [commit-msg]
-
-      # Defence: the commit-msg hook only sees commits made here. A review
-      # bot's commit pulled from the pull request branch reached CI without a
-      # sign-off on #3426; check every outgoing commit as the DCO job does.
-      # A release-bot lock refresh already on the branch passes (ADR-3658), and
-      # so does a release bump at the destination's live tip, except in the
-      # branch-creation race ADR-3661 accepts.
-      - id: dco-sign-off
-        name: DCO sign-off on outgoing commits (ADR-2462, ADR-3661)
-        entry: python3 scripts/ci/check-dco.py --merge-base origin/master
-        language: system
-        always_run: true
-        pass_filenames: false
-        require_serial: true
-        stages: [pre-push]
 
       - id: scorecard-policy-contract
         name: Scorecard exact-head policy and workflow contracts

@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_check_dco_pre_push.py
   - .config/lefthook/engine.sh
   - .config/praetor/engine.mk
   - lefthook.yml
