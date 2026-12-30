@@ -24,13 +24,12 @@ would fail to compile:
    `/usr/local/lib/pkgconfig/` as side effect. Do NOT replace with
    distro package.
 
-   **libaom intentionally NOT enabled.** Shared fix series
-   patch 0042 needs libaom >= 3.13.0 for its `aom_roi_map_t` fields
-   (v3.12.1 and older lack them). The dev container base ships 3.13.1, but
-   libaom remains omitted until a separate build change adds libaom-dev and
-   `--enable-libaom` and proves it in a patch-stack build. The node builder base
-   (Debian 13) ships 3.12.1 (lacks the fields). SVT-AV1 covers the production
-   AV1 lane.
+   **The image omits libaom.** SVT-AV1 handles production AV1.
+   Patch 0042 supports ordinary encoding with older libaom versions
+   (including Debian 13's 3.12.1). Only `-qpfile` on `libaom-av1`
+   needs 3.13.0 or newer and otherwise returns `ENOSYS`.
+   The dev base ships 3.13.1. Verify the patch stack with `libaom-dev`
+   and `--enable-libaom` in a separate build before enabling it.
 2. **`libvvenc` (Fraunhofer VVC reference) must be built from
    source, installed under `/usr/local`.** Package not in Ubuntu
    apt. Pin to release tag (`v1.14.0` as of ADR-0568; bumped from

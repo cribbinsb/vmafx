@@ -205,12 +205,10 @@ RUN --mount=type=bind,source=tools/rc1-tester/image,target=/src/tools/rc1-tester
 # Shared across all node variants (cpu/cuda/rocm/sycl). The CUDA/ROCm/SYCL
 # variants add HW encoder support on top of this common base.
 #
-# libaom is intentionally excluded — see dev/Containerfile §"NOTE: libaom"
-# for the detailed rationale. The core issue: shared fix series patch 0042
-# needs libaom >= 3.13.0 (first release with required aom_roi_map_t fields;
-# v3.12.1 and older lack them). The node builder base (Debian 13) ships 3.12.1;
-# enabling there needs libaom >= 3.13.0. SVT-AV1 (libsvtav1) covers the AV1
-# production lane.
+# We use SVT-AV1 for production and omit libaom. Debian 13 ships
+# libaom 3.12.1, which can build and encode with patch 0042.
+# Only -qpfile on libaom-av1 requires 3.13.0 or newer. On older
+# versions that request returns ENOSYS. See dev/Containerfile.
 FROM ${RELEASE_BUILDER_BASE} AS ffmpeg-deps-base
 
 ARG DEBIAN_FRONTEND=noninteractive

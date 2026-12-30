@@ -24,7 +24,7 @@ the same scoring path, recommends a CRF for the next pass. Built with
  create mode 100644 libavfilter/vf_vmafx_options.h
 
 diff --git a/configure b/configure
-index 7a7afe64b45e668a6b1e7ff4c396d885bfa381e8..9a80ded7c2cb7e0765e9895e90a3f5d93338441f 100755
+index 0402146ca385f68e526c43c4f1e77714af16175c..b941faf50c2b76d137a228474f45607d5ae11b8e 100755
 --- a/configure
 +++ b/configure
 @@ -296,6 +296,7 @@ External library support:
@@ -43,7 +43,7 @@ index 7a7afe64b45e668a6b1e7ff4c396d885bfa381e8..9a80ded7c2cb7e0765e9895e90a3f5d9
      libvorbis
      libvpx
      libvvenc
-@@ -4284,6 +4286,8 @@ vidstabdetect_filter_deps="libvidstab"
+@@ -4285,6 +4287,8 @@ vidstabdetect_filter_deps="libvidstab"
  vidstabtransform_filter_deps="libvidstab"
  libvmaf_filter_deps="libvmaf"
  libvmaf_cuda_filter_deps="libvmaf libvmaf_cuda ffnvcodec"
@@ -52,7 +52,7 @@ index 7a7afe64b45e668a6b1e7ff4c396d885bfa381e8..9a80ded7c2cb7e0765e9895e90a3f5d9
  zmq_filter_deps="libzmq"
  zoompan_filter_deps="swscale"
  zscale_filter_deps="libzimg const_nan"
-@@ -7383,6 +7387,7 @@ enabled libvo_amrwbenc    && { check_pkg_config libvo_amrwbenc vo-amrwbenc vo-am
+@@ -7385,6 +7389,7 @@ enabled libvo_amrwbenc    && { check_pkg_config libvo_amrwbenc vo-amrwbenc vo-am
                                 require libvo_amrwbenc vo-amrwbenc/enc_if.h E_IF_init -lvo-amrwbenc; }
  enabled libvorbis         && require_pkg_config libvorbis vorbis vorbis/codec.h vorbis_info_init &&
                               require_pkg_config libvorbisenc vorbisenc vorbis/vorbisenc.h vorbis_encode_init
@@ -223,7 +223,7 @@ index 5ac60fad5fcab3618be75476eaa66246a5c2e036..de0d24204379f76634306c81ff2b2f68
  
  Scale (resize) and convert colorspace, transfer characteristics or color primaries for the input video, using AMD Advanced Media Framework library for hardware acceleration.
 diff --git a/libavfilter/Makefile b/libavfilter/Makefile
-index 64d4c11450ab187ef2288ae5ee69d89b45ae083f..56c5c01064dfad3ab176524198f9173f06169727 100644
+index e530e9fccf395b0714345c165a462042c3bfeb4f..d9157020196ac01b158e0509e6239519c94bae04 100644
 --- a/libavfilter/Makefile
 +++ b/libavfilter/Makefile
 @@ -586,6 +586,8 @@ OBJS-$(CONFIG_VIDSTABDETECT_FILTER)          += vidstabutils.o vf_vidstabdetect.

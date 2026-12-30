@@ -43,8 +43,10 @@ Start with a clean checkout of FFmpeg `n9.1`, the release pinned in
     make -j$(nproc)
     ```
 
-    `--enable-libaom` needs libaom v3.13.0 or later with the shared
-    series; see the libaom section of Hook 1.
+    Older libaom versions build with `--enable-libaom` and encode normally.
+    Only `-qpfile` on `libaom-av1` requires libaom 3.13.0 or newer.
+    Otherwise it returns `ENOSYS` with
+    `libaom: -qpfile needs libaom 3.13.0 or newer.`
 
 Confirm that the new options are recognised:
 
@@ -185,9 +187,11 @@ Two-pass encoding (`-pass 1` or `-pass 2`) fails with:
 libaom: -qpfile needs one-pass encoding: libaom applies ROI maps only without recode.
 ```
 
-The bridge needs libaom v3.13.0 or later: older releases lack the
-`aom_roi_map_t` fields patch 0042 sets, so `--enable-libaom` against them
-fails to compile.
+Patch 0042 checks for the `ref_frame` field in `aom_roi_map_t` at
+configure time. FFmpeg builds and encodes with older libaom versions.
+Only the `libaom-av1` bridge for `-qpfile` requires 3.13.0 or newer.
+On older versions the request returns `ENOSYS` and logs
+`libaom: -qpfile needs libaom 3.13.0 or newer.`
 
 The adapter loads the qpfile and allocates a per-mode-info-cell segment-id
 map. The map is sized at libaom's mode-info grid, which is each dimension

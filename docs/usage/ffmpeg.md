@@ -84,7 +84,7 @@ make -j4
 
 FFmpeg `n9.1` is the supported base. Run
 `python3 scripts/ci/ffmpeg_patch_stack.py --check` from the VMAFx repository
-to replay all 44 patches of shared series `v0.8.0-rc.2` and the four local
+to replay all 46 patches of shared series `v0.8.0` and the four local
 patches against the commit pinned in `build-config.env`.
 
 See [FFmpeg patch automation](../development/ffmpeg-patch-automation.md) for
@@ -192,7 +192,7 @@ more complex filters, and the
 | `vmafx` | `0003` | `--enable-libvmafx` | CPU, CUDA, SYCL, HIP, Metal: device-resident frames imported without a copy |
 | `vmafx_tune` | `0003` | `--enable-libvmafx` | CPU / GPU; recommends a CRF for the next encode pass |
 | `vmafx_pre` | `0004` | `--enable-libvmafx` | Learned pre-filter (ONNX) through the VMAFx DNN session |
-| `-qpfile` | shared fix series `0042` | `--enable-libx264`, `--enable-libsvtav1` or `--enable-libaom` (libaom v3.13.0 or later: older releases lack the ROI fields patch 0042 sets and fail to compile even without `-qpfile`; libaom-av1 takes `-qpfile` only in one-pass encoding with `-usage realtime -cpu-used 7` or `8`) | Per-block QP offsets for libx264, libsvtav1, libaom-av1 |
+| `-qpfile` | shared fix series `0042` | `--enable-libx264`, `--enable-libsvtav1` or `--enable-libaom` | Per-block QP offsets for libx264, libsvtav1 and libaom-av1. For libaom-av1 use one pass with `-usage realtime -cpu-used 7` or `8` and libaom 3.13.0 or newer. Older versions build and encode normally, but `-qpfile` returns `ENOSYS` with `libaom: -qpfile needs libaom 3.13.0 or newer.` |
 | `-pass-autotune` | `0001` | `--enable-libvmafx` | Advisory CLI glue for external 2-pass autotuning |
 | `-vmafx-profile` | `0002` | `--enable-libvmafx` | Advisory CLI glue for vmaf-tune profile hand-off |
 | Loopback hwaccel | shared fix series `0043` | none (`fftools`) | GPU loopback decoder hwaccel preceding `-dec` |
@@ -935,7 +935,7 @@ All fork-added options and standalone backend filters have been retired in issue
     FFmpeg `libavfilter/vf_libvmaf.c`, not in libvmaf.
 
     The [shared fix series](../development/ffmpeg-patch-automation.md#shared-ffmpeg-fix-series)
-    has carried the fix since `v0.6.0`. In `v0.8.0-rc.2`, patches `0039` and
+    has carried the fix since `v0.6.0`. In `v0.8.0`, patches `0039` and
     `0040` from FFmpeg pull request 25708 copy every plane and accept 8- and
     10-bit planar 4:2:0, 4:2:2 and 4:4:4 CUDA frames. Patch `0041` pops the CUDA
     context if a plane copy fails. Patch `0039` also lists the 12-bit planar
