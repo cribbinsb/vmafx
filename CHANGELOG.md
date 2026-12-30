@@ -36,6 +36,12 @@
 - CI: the advisory `Verify All` job in [`standards-gate.yml`](.github/workflows/standards-gate.yml) now runs `make verify-all` on every light- or full-tier pull request and uploads `verify-all.log` plus a sha256 receipt as the `verify-all-<run id>-<run attempt>` artifact (#3645). The job does not replace the required Standards gate.
 
 
+- **DCO check:** the author of an unsigned commit can add the sign-off with a
+  [remediation commit](docs/development/dco.md#add-a-missing-sign-off-without-rewriting-the-branch)
+  instead of rewriting a published branch. The pre-push check now runs before
+  the test suites, so a missing sign-off is reported at once.
+
+
 - **The RC5 run-result timeline has a schema skeleton.** `api/run-result-timeline.schema.json` defines the versioned document that will carry one run's provenance, per-frame scores, per-window statistics and events across the CLI, the C API and the server (#2452); it follows the closed-object model of ADR-3538 (a schema-owned member, required or optional, or a new event type takes a new `schema_version`), and the acceptance fixtures in `api/testdata/run-result-timeline/` pin the shape in [`scripts/ci/tests/test_run_result_timeline_schema.py`](scripts/ci/tests/test_run_result_timeline_schema.py). `scripts/ci/run_result_timeline_contract.py` combines the JSON Schema with the named OpenAPI components and the frame/window/event ordering rules the schema cannot state. The writer/reader C ABI and the byte-equal write-read-write identity check land in the follow-up PRs of the same issue.
 
 
@@ -113,13 +119,21 @@
   `ghcr.io/vidiko/`.
 
 
-- FFmpeg builds now use `n9.1` with shared fix series `v0.8.0-rc.2`.
+- FFmpeg builds now use `n9.1` with shared fix series `v0.8.0`.
   The nightly refresh passes again.
   [`Containerfile.vmafx`](Containerfile.vmafx) now follows the
   [FFmpeg pin](build-config.env) on every refresh.
   Known limitation, unchanged since 0.1.0: with `udu_sei=1`, `h264_nvenc`
   and `hevc_nvenc` can write user data SEI of mostly zero bytes that a
   decoder cannot read. The 0.1.0 notes say that such SEI is dropped; it is not.
+
+
+- [FFmpeg 9.1 builds](build-config.env) now use the stable [v0.8.0 shared patches](https://github.com/vidiko/ffmpeg-patches/releases/tag/v0.8.0).
+  `tonemap_opencl` rebuilds its program when colour properties or Dolby
+  Vision mode change mid-stream. Older libaom versions build again.
+  Only `-qpfile` on `libaom-av1` needs libaom 3.13.0 or newer.
+  The series supports Vulkan-Headers 1.4.370 and releases resources
+  when Vulkan execution pool setup fails.
 
 
 - **The figures on the documentation site are static for now.** The animated
@@ -267,6 +281,15 @@
   around explicit IDs.
 
 
+- **CI:** The ONNX Runtime container guard now refuses indirect helper calls
+  that could bypass its version-pin check. Container `RUN` instructions may
+  contain only the pinned helper call, an `ORT_VERSION` assignment, or
+  `ldconfig`; sourced files, `--print-pin`, and the module invocation form are
+  refused, and a shell script copied into the image remains outside the
+  guard's scope as documented in ADR-3561 ([guard](scripts/ci/check_ort_tarball_pins.py),
+  [tests](scripts/ci/tests/test_ort_tarball_single_source.py)).
+
+
 - **Workflow size checks now measure the LF bytes GitHub reads.** On a
   Windows checkout with `core.autocrlf=true`, CRLF line endings made every
   workflow line count one extra byte, so files just under the 64 KiB bound
@@ -291,6 +314,12 @@
   [records a score failure](pkg/tune/executor/executor_test.go) if either
   decode fails (issue 3711). `--execute`
   refuses a raw `--src` with exit 2, because no flag gives its size.
+
+
+- **CI:** The deliverables gate now requires a changed research digest to be a surviving direct-child `docs/research/NNNN-*.md` file before it can satisfy the Research digest or Decision matrix checkbox. [`deliverables-check.sh`](scripts/ci/deliverables-check.sh) is covered by [`test_deliverables_matrix_record.py`](scripts/ci/tests/test_deliverables_matrix_record.py).
+
+
+- **`fetch-nv-codec-headers` names the step that failed (seen while reading issue [#3966](https://github.com/vidiko/vmafx/issues/3966)).** A failing `git init`, checkout or read-back of the commit used to end the script with git's own message and exit code only; each now also prints which step failed and exits 1. This does not explain the failure in that issue, where the script returned 0. Evidence: [`test_nv_codec_headers_single_source.py`](scripts/ci/tests/test_nv_codec_headers_single_source.py) makes each step fail and reads the message.
 
 
 - **Docs:** every `AGENTS.md` load path, from the repository root down to any directory, now stays within the 30,720-byte working target under the 32,768-byte chain cap, and [`agents_index.py`](scripts/docs/agents_index.py) `--check` fails when an edit pushes a path past the cap, while `--write` then changes no file ([`test_agents_index.py`](scripts/docs/tests/test_agents_index.py)). Oversized `core/`, `scripts/` and `cmd/` guides are split into `AGENTS.d/` topic pages and area sub-indexes (issue 3191).
