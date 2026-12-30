@@ -55,6 +55,10 @@ TICKED = (
     "- [ ] **Rebase note** — no rebase impact: tooling only\n"
     "\n| Option | Pros | Cons |\n|---|---|---|\n| renew | small | repeats |\n"
 )
+RESEARCH_TICKED = TICKED.replace(
+    "- [ ] **Research digest** — no digest needed: trivial\n",
+    "- [x] **Research digest** — docs/research/0001-new.md\n",
+)
 OPTED_OUT = TICKED.replace(
     "- [x] **Decision matrix** — see below\n",
     "- [ ] **Decision matrix** — no alternatives: only-one-way fix\n",
@@ -73,6 +77,7 @@ class MatrixRecordGateTest(unittest.TestCase):
         self.write("README.md", "base\n")
         self.write("docs/adr/0002-kept.md", ADR_NO_MATRIX.replace("0001", "0002"))
         self.write("docs/adr/0003-old.md", ADR.replace("0001", "0003"))
+        self.write("docs/research/0004-old.md", "# Existing digest\n")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "base")
         self.base = self.git("rev-parse", "HEAD").strip()
@@ -191,6 +196,16 @@ class MatrixRecordGateTest(unittest.TestCase):
         self.branch({"scripts/ci/foo.py": "x = 1\n", "docs/research/0001-foo.md": "# Digest\n"})
         self.assert_passes(self.gate(TICKED))
 
+    def test_ticked_research_digest_passes(self) -> None:
+        self.branch({"docs/research/0001-foo.md": "# Digest\n"})
+        self.assert_passes(self.gate(RESEARCH_TICKED))
+
+    def test_uncommitted_digest_is_refused_with_commit_hint(self) -> None:
+        self.branch({"scripts/ci/foo.py": "x = 1\n"})
+        result = self.gate(RESEARCH_TICKED)
+        self.assert_refused(result)
+        self.assertIn("commit the digest first", result.stdout + result.stderr)
+
     def test_unticked_matrix_with_the_opt_out_needs_no_record(self) -> None:
         self.branch({"scripts/ci/foo.py": "x = 1\n"})
         self.assert_passes(self.gate(OPTED_OUT))
@@ -211,6 +226,42 @@ class MatrixRecordGateTest(unittest.TestCase):
     def test_deleted_adr_is_not_a_record(self) -> None:
         self.branch({"scripts/ci/foo.py": "x = 1\n"}, remove=("docs/adr/0003-old.md",))
         self.assert_refused(self.gate(TICKED))
+
+    def test_deleted_research_digest_does_not_satisfy_either_ticked_box(self) -> None:
+        self.branch(
+            {"scripts/ci/foo.py": "x = 1\n"},
+            remove=("docs/research/0004-old.md",),
+        )
+        for body in (TICKED, RESEARCH_TICKED):
+            with self.subTest(body=body.splitlines()[0]):
+                result = self.gate(body)
+                self.assert_refused(result)
+                if body == RESEARCH_TICKED:
+                    self.assertIn("ADR-0108 research digest", result.stdout + result.stderr)
+
+    def test_nested_research_file_is_not_a_digest(self) -> None:
+        self.branch({"docs/research/123-notes/data.txt": "not a digest\n"})
+        for body in (TICKED, RESEARCH_TICKED):
+            with self.subTest(body=body.splitlines()[0]):
+                result = self.gate(body)
+                self.assert_refused(result)
+                if body == RESEARCH_TICKED:
+                    self.assertIn("ADR-0108 research digest", result.stdout + result.stderr)
+
+    def test_invalid_research_digest_shapes_are_refused(self) -> None:
+        for rel in (
+            "docs/research/0123-notes/data.md",
+            "docs/research/123-n.md",
+            "docs/research/12345-n.md",
+            "docs/research/0123-n.txt",
+        ):
+            with self.subTest(path=rel):
+                self.branch({rel: "# Digest\n"})
+                for body in (TICKED, RESEARCH_TICKED):
+                    result = self.gate(body)
+                    self.assert_refused(result)
+                    if body == RESEARCH_TICKED:
+                        self.assertIn("ADR-0108 research digest", result.stdout + result.stderr)
 
     def test_file_under_a_directory_named_like_an_adr_is_not_a_record(self) -> None:
         self.branch({"docs/adr/0001-foo.md/inner.md": ADR})
@@ -238,6 +289,14 @@ class MatrixRecordGateTest(unittest.TestCase):
     def test_local_validator_refuses_an_adr_without_the_matrix(self) -> None:
         self.branch({"docs/adr/0001-foo.md": ADR_NO_MATRIX})
         self.assert_refused(self.validator(TICKED))
+
+    def test_local_validator_uses_head_checked_research_digest(self) -> None:
+        self.branch({"docs/research/0001-foo.md": "# Digest\n"})
+        self.assert_passes(self.validator(TICKED))
+
+    def test_local_validator_accepts_ticked_research_digest(self) -> None:
+        self.branch({"docs/research/0001-foo.md": "# Digest\n"})
+        self.assert_passes(self.validator(RESEARCH_TICKED))
 
 
 if __name__ == "__main__":

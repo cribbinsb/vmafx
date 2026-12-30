@@ -37,7 +37,7 @@ Test PR body for the validator harness.
 
 ## Deep-dive deliverables
 
-- [x] **Research digest** — `docs/research/0001-foo.md`.
+- [x] **Research digest** — `docs/research/0001-bisect-model-quality-cache.md`.
 - [x] **Decision matrix** — captured in the ADR.
 - [x] **`AGENTS.md` invariant note** — added.
 - [x] **Reproducer / smoke-test command** — pasted below.
@@ -75,12 +75,24 @@ expect_exit() {
 # ---------- Case 1: ticked + all referenced files in diff -> pass ----------
 canonical_body >"${work}/case1.body"
 {
-  echo "docs/research/0001-foo.md"
+  echo "docs/research/0001-bisect-model-quality-cache.md"
   echo "docs/rebase-notes.d/foo.md"
   echo "changelog.d/added/foo.md"
   echo "src/foo.c"
 } >"${work}/case1.diff"
 expect_exit "ticked + files present in diff" 0 "${work}/case1.body" "${work}/case1.diff"
+
+# ---------- Case 1b: listed digest missing at head -> fail ----------
+sed 's/0001-bisect-model-quality-cache\.md/0001-missing-digest.md/' \
+  "${work}/case1.body" >"${work}/case1b.body"
+{
+  echo "docs/research/0001-missing-digest.md"
+  echo "docs/rebase-notes.d/foo.md"
+  echo "changelog.d/added/foo.md"
+  echo "src/foo.c"
+} >"${work}/case1b.diff"
+expect_exit "ticked Research digest listed in diff but missing at head" 1 \
+  "${work}/case1b.body" "${work}/case1b.diff"
 
 # ---------- Case 2: ticked Research digest BUT no docs/research/* in diff -> fail ----------
 canonical_body >"${work}/case2.body"
@@ -95,7 +107,7 @@ expect_exit "ticked Research digest, no file in diff" 1 "${work}/case2.body" "${
 cat >"${work}/case3.body" <<'EOF'
 ## Deep-dive deliverables
 
-1. **Research digest** — `docs/research/0001-foo.md`.
+1. **Research digest** — `docs/research/0001-bisect-model-quality-cache.md`.
 2. **Decision matrix** — captured in the ADR.
 3. **`AGENTS.md` invariant note** — added.
 4. **Reproducer / smoke-test command** — pasted below.
@@ -103,7 +115,7 @@ cat >"${work}/case3.body" <<'EOF'
 6. **Rebase note** — `docs/rebase-notes.d/foo.md`.
 EOF
 {
-  echo "docs/research/0001-foo.md"
+  echo "docs/research/0001-bisect-model-quality-cache.md"
   echo "docs/rebase-notes.d/foo.md"
   echo "changelog.d/added/foo.md"
 } >"${work}/case3.diff"
@@ -131,7 +143,7 @@ expect_exit "unticked, no opt-out sentinel" 1 "${work}/case4.body" "${work}/case
 cat >"${work}/case5.body" <<'EOF'
 ## Deep-dive deliverables
 
-- [x] **Research digest** — `docs/research/0001-foo.md`.
+- [x] **Research digest** — `docs/research/0001-bisect-model-quality-cache.md`.
 - [x] **Decision matrix** — in ADR.
 - [x] **`AGENTS.md` invariant note** — added.
 - [x] **Reproducer / smoke-test command** — below.
@@ -141,7 +153,7 @@ cat >"${work}/case5.body" <<'EOF'
 no rebase impact: still ticked, parser accepts the tick.
 EOF
 {
-  echo "docs/research/0001-foo.md"
+  echo "docs/research/0001-bisect-model-quality-cache.md"
   echo "docs/rebase-notes.d/foo.md"
   echo "changelog.d/added/foo.md"
 } >"${work}/case5.diff"
@@ -164,7 +176,7 @@ expect_exit "all six opted-out via sentinels" 0 "${work}/case6.body" "${work}/ca
 # ---------- Case 7: ticked CHANGELOG without changelog.d/* in diff -> fail ----------
 canonical_body >"${work}/case7.body"
 {
-  echo "docs/research/0001-foo.md"
+  echo "docs/research/0001-bisect-model-quality-cache.md"
   echo "docs/rebase-notes.d/foo.md"
   # no changelog.d/* file
   echo "src/foo.c"
@@ -174,7 +186,7 @@ expect_exit "ticked CHANGELOG, no fragment in diff" 1 "${work}/case7.body" "${wo
 # ---------- Case 8: ticked Rebase note without a docs/rebase-notes.d fragment in diff -> fail ----------
 canonical_body >"${work}/case8.body"
 {
-  echo "docs/research/0001-foo.md"
+  echo "docs/research/0001-bisect-model-quality-cache.md"
   echo "changelog.d/added/foo.md"
 } >"${work}/case8.diff"
 expect_exit "ticked Rebase note, no rebase-notes.d fragment in diff" 1 "${work}/case8.body" "${work}/case8.diff"
@@ -188,7 +200,7 @@ for rendered in CHANGELOG.md docs/adr/README.md docs/adr/titles.md docs/adr/by-t
   slug="$(printf '%s' "${rendered}" | tr '/.' '__')"
   canonical_body >"${work}/render-${slug}.body"
   {
-    echo "docs/research/0001-foo.md"
+    echo "docs/research/0001-bisect-model-quality-cache.md"
     echo "changelog.d/added/foo.md"
     echo "docs/rebase-notes.d/foo.md"
     echo "${rendered}"
@@ -198,7 +210,7 @@ for rendered in CHANGELOG.md docs/adr/README.md docs/adr/titles.md docs/adr/by-t
 done
 canonical_body >"${work}/render-ok.body"
 {
-  echo "docs/research/0001-foo.md"
+  echo "docs/research/0001-bisect-model-quality-cache.md"
   echo "changelog.d/added/foo.md"
   echo "docs/rebase-notes.d/foo.md"
   echo "docs/adr/_index_fragments/2000-foo.md"

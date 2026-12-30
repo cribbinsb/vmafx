@@ -149,6 +149,19 @@ fi
 tmp_diff="$(mktemp)"
 git diff --name-only "${diff_base}..${diff_head}" >"$tmp_diff"
 
+# A diff path is not proof that a file exists in the proposed tree: Git lists
+# deletions too. Keep a single canonical research-digest candidate for both
+# ticked-file checks below; the local validator's Git shim resolves its
+# sentinel head for this lookup as it does for the ADR lookup.
+research_digest_record=""
+while IFS= read -r f; do
+  [[ "$f" =~ ^docs/research/[0-9]{4}-[^/]+\.md$ ]] || continue
+  if [ "$(git cat-file -t "${diff_head}:${f}" 2>/dev/null)" = "blob" ]; then
+    research_digest_record="$f"
+    break
+  fi
+done <"$tmp_diff"
+
 echo "deliverables-check: PR body from ${body_src}, diff from ${diff_src}"
 echo ""
 
@@ -381,35 +394,28 @@ fi
 echo ""
 echo "deliverables-check: verifying ticked file-referencing items appear in diff..."
 
-# Research digest — if ticked, expect docs/research/NNNN-*.md
+# Research digest — if ticked, expect a changed, surviving direct child named
+# docs/research/NNNN-*.md. Nested files and deleted paths are not digests.
 if grep -qiE -- '- \[x\].*Research digest' "$tmp_body"; then
-  if ! grep -qE '^docs/research/[0-9]+-' "$tmp_diff"; then
-    echo "::error title=ADR-0108 research digest::Checkbox ticked but no docs/research/NNNN-*.md added in this PR."
-    echo "  Hint: untick the box AND write 'no digest needed: <reason>' for the opt-out."
+  if [ -z "$research_digest_record" ]; then
+    echo "::error title=ADR-0108 research digest::Checkbox ticked but no changed docs/research/NNNN-*.md file exists at the PR head."
+    echo "  Hint: commit the digest first (this check reads the PR head), or untick the box AND write 'no digest needed: <reason>' for the opt-out."
     fail=1
   fi
 fi
 # Decision matrix — if ticked, expect the decision record in this diff: a
-# docs/research/NNNN-*.md digest, or a top-level docs/adr/NNNN-*.md that holds
+# surviving docs/research/NNNN-*.md digest, or a top-level docs/adr/NNNN-*.md that holds
 # '## Alternatives considered' at the head commit (.github/PULL_REQUEST_TEMPLATE.md).
 # A table left in the PR description alone is not a decision record. A digest counts
-# by name, as in the Research digest check above. The local validator
-# (scripts/ci/validate-pr-body.sh) names its checkout's head validator-head, so ADR
-# text is read at HEAD there.
+# by the same head-checked candidate as the Research digest check above. The local
+# validator (scripts/ci/validate-pr-body.sh) names its checkout's head validator-head,
+# and its Git shim resolves that sentinel for the ADR and digest reads.
 if grep -qiE -- '- \[x\].*Decision matrix' "$tmp_body"; then
-  matrix_rev="${diff_head}"
-  if [ "${diff_head}" = "validator-head" ]; then
-    matrix_rev="HEAD"
-  fi
-  matrix_record=""
+  matrix_record="${research_digest_record}"
   while IFS= read -r f; do
-    if [[ "$f" =~ ^docs/research/[0-9]+- ]]; then
-      matrix_record="$f"
-      break
-    fi
     [[ "$f" =~ ^docs/adr/[0-9]+-[^/]*\.md$ ]] || continue
-    [ "$(git cat-file -t "${matrix_rev}:${f}" 2>/dev/null)" = "blob" ] || continue
-    adr_text="$(git show "${matrix_rev}:${f}")"
+    [ "$(git cat-file -t "${diff_head}:${f}" 2>/dev/null)" = "blob" ] || continue
+    adr_text="$(git show "${diff_head}:${f}")"
     if grep -qiE '^##[[:space:]]+Alternatives considered' <<<"$adr_text"; then
       matrix_record="$f"
       break

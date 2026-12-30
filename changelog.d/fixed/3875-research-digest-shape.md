@@ -1,0 +1,1 @@
+- **CI:** The deliverables gate now requires a changed research digest to be a surviving direct-child `docs/research/NNNN-*.md` file before it can satisfy the Research digest or Decision matrix checkbox. [`deliverables-check.sh`](scripts/ci/deliverables-check.sh) is covered by [`test_deliverables_matrix_record.py`](scripts/ci/tests/test_deliverables_matrix_record.py).
