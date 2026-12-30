@@ -17,7 +17,7 @@ require (
 	github.com/golusoris/golusoris/core v0.14.2
 	github.com/google/uuid v1.6.0
 	github.com/grafana/grafana-foundation-sdk/go v0.0.22
-	github.com/jackc/pgx/v5 v5.14.0
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/onsi/ginkgo/v2 v2.40.4
 	github.com/onsi/gomega v1.47.5
