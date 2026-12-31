@@ -37,10 +37,12 @@ class FakeTap:
     """The GitHub API of one tap repository, as far as the script uses it."""
 
     def __init__(self, formula: str | None = None, branch_exists: bool = False,
-                 pull_exists: bool = False) -> None:  # fmt: skip
+                 pull_exists: bool = False,
+                 pull_title: str = "chore(vmafx): vmafx 1.2.3") -> None:  # fmt: skip
         self.formula = formula
         self.branch_exists = branch_exists
         self.pull_exists = pull_exists
+        self.pull = {"number": 7, "title": pull_title, "html_url": "https://example.org/pull/7"}
         self.calls: list[tuple[str, str, dict[str, Any] | None]] = []
 
     def __call__(self, method: str, path: str, body: dict[str, Any] | None) -> tuple[int, Any]:
@@ -64,8 +66,9 @@ class FakeTap:
             ),
             ("GET", f"{repo}/pulls?head=Example:vmafx-1.2.3&state=open"): (
                 200,
-                [{"html_url": "https://example.org/pull/7"}] if self.pull_exists else [],
+                [self.pull] if self.pull_exists else [],
             ),
+            ("PATCH", f"{repo}/pulls/7"): (200, {}),
         }
         return routes.get((method, path), (500, {"message": f"unexpected {method} {path}"}))
 
@@ -92,7 +95,11 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(base64.b64decode(put["content"]).decode(), FORMULA)
         self.assertEqual(put["branch"], "vmafx-1.2.3")
         self.assertNotIn("sha", put)
-        self.assertTrue(put["message"].endswith(f"\n\nSigned-off-by: {SIGNOFF}\n"))
+        subject = "chore(vmafx): vmafx 1.2.3"
+        self.assertEqual(put["message"], f"{subject}\n\nSigned-off-by: {SIGNOFF}\n")
+        pull = next(body for method, path, body in fake.calls if path.endswith("/pulls"))
+        assert pull is not None
+        self.assertEqual(pull["title"], subject)
         self.assertNotIn(f"PATCH /repos/{TAP}/git/refs/heads/vmafx-1.2.3", fake.methods())
 
     def test_dry_run_changes_nothing(self) -> None:
@@ -116,6 +123,26 @@ class PublishTests(unittest.TestCase):
     def test_existing_pull_request_is_updated(self) -> None:
         fake = FakeTap(branch_exists=True, pull_exists=True)
         self.assertEqual(run(fake), "updated: https://example.org/pull/7")
+        self.assertNotIn(f"PATCH /repos/{TAP}/pulls/7", fake.methods())
+
+    def test_existing_pull_request_gets_the_current_title(self) -> None:
+        fake = FakeTap(branch_exists=True, pull_exists=True, pull_title="feat(vmafx): vmafx 1.2.3")
+        self.assertEqual(run(fake), "updated: https://example.org/pull/7")
+        self.assertEqual(
+            fake.calls[-1],
+            ("PATCH", f"/repos/{TAP}/pulls/7", {"title": "chore(vmafx): vmafx 1.2.3"}),
+        )
+
+    def test_refused_title_update_fails(self) -> None:
+        fake = FakeTap(branch_exists=True, pull_exists=True, pull_title="feat(vmafx): vmafx 1.2.3")
+
+        def refuse(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, Any]:
+            if method == "PATCH" and path.endswith("/pulls/7"):
+                return 403, {"message": "Forbidden"}
+            return fake(method, path, body)
+
+        with self.assertRaisesRegex(tap.PublishError, "update the title: HTTP 403"):
+            tap.publish(refuse, TAP, "1.2.3", FORMULA, SIGNOFF, True)
 
     def test_pull_request_422_without_an_open_one_fails(self) -> None:
         fake = FakeTap()

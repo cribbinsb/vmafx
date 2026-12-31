@@ -74,8 +74,17 @@ def expect(answer: tuple[int, Any], allowed: tuple[int, ...], what: str) -> Any:
     return body
 
 
+def title(version: str) -> str:
+    """Subject of the tap commit and pull request.
+
+    A version bump is ``chore``: the lane check of the tap asks a ``feat`` change for
+    lane outcomes that this job never has.
+    """
+    return f"chore(vmafx): vmafx {version}"
+
+
 def commit_message(version: str, signoff: str) -> str:
-    return f"feat(vmafx): vmafx {version}\n\nSigned-off-by: {signoff}\n"
+    return f"{title(version)}\n\nSigned-off-by: {signoff}\n"
 
 
 def validate(tap: str, version: str, signoff: str, formula: str) -> None:
@@ -87,6 +96,27 @@ def validate(tap: str, version: str, signoff: str, formula: str) -> None:
         raise PublishError(f"--signoff {signoff!r} is not 'Name <address>'")
     if 'url "' not in formula or f"v{version}.tar.gz" not in formula:
         raise PublishError(f"the formula does not name the v{version} source archive")
+
+
+def open_pull_request(call: Transport, tap: str, version: str, branch: str,
+                      base: str) -> str:  # fmt: skip
+    """Open the tap pull request, or give the open one of this version the current title."""
+    owner = tap.split("/", maxsplit=1)[0]
+    opened = call("POST", f"/repos/{tap}/pulls",
+                  {"title": title(version), "head": branch, "base": base,
+                   "body": f"Formula for vmafx {version}, written by the vmafx release job "
+                           f"from packaging/manifest.toml."})  # fmt: skip
+    if opened[0] != HTTP_UNPROCESSABLE:
+        return f"opened: {expect(opened, (201,), 'open the pull request')['html_url']}"
+    found = expect(call("GET", f"/repos/{tap}/pulls?head={owner}:{branch}&state=open", None),
+                   (200,), "find the open pull request")  # fmt: skip
+    if not found:
+        raise PublishError(f"open the pull request: HTTP 422: {opened[1]}")
+    if found[0]["title"] != title(version):
+        # An earlier run may have opened it under another title; the lane check reads it.
+        expect(call("PATCH", f"/repos/{tap}/pulls/{found[0]['number']}",
+                    {"title": title(version)}), (200,), "update the title")  # fmt: skip
+    return f"updated: {found[0]['html_url']}"
 
 
 def publish(call: Transport, tap: str, version: str, formula: str, signoff: str,
@@ -120,18 +150,7 @@ def publish(call: Transport, tap: str, version: str, formula: str, signoff: str,
     if isinstance(on_branch, dict) and "sha" in on_branch:
         put["sha"] = on_branch["sha"]
     expect(call("PUT", f"/repos/{tap}/contents/{FORMULA_PATH}", put), (200, 201), "commit")
-    owner = tap.split("/", maxsplit=1)[0]
-    opened = call("POST", f"/repos/{tap}/pulls",
-                  {"title": f"feat(vmafx): vmafx {version}", "head": branch, "base": base,
-                   "body": f"Formula for vmafx {version}, written by the vmafx release job "
-                           f"from packaging/manifest.toml."})  # fmt: skip
-    if opened[0] == HTTP_UNPROCESSABLE:
-        found = expect(call("GET", f"/repos/{tap}/pulls?head={owner}:{branch}&state=open", None),
-                       (200,), "find the open pull request")  # fmt: skip
-        if not found:
-            raise PublishError(f"open the pull request: HTTP 422: {opened[1]}")
-        return f"updated: {found[0]['html_url']}"
-    return f"opened: {expect(opened, (201,), 'open the pull request')['html_url']}"
+    return open_pull_request(call, tap, version, branch, base)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -152,8 +152,9 @@ release assets are attached:
    here;
 4. runs [`publish_homebrew_tap.py`](../../scripts/release/publish_homebrew_tap.py),
    which opens a pull request on `Vidiko/homebrew-tap` from branch
-   `vmafx-X.Y.Z` with a signed-off commit. The tap's own checks decide the
-   merge; nothing is pushed to its default branch.
+   `vmafx-X.Y.Z` with a signed-off commit. A repeated run updates that pull
+   request and its title. The tap's own checks decide the merge; nothing is
+   pushed to its default branch.
 
 Preview what the job would do, without changing the tap (needs a forge token
 that can read the tap):
