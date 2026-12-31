@@ -300,6 +300,10 @@
   that still reports its LF size.
 
 
+- **CI:** the Python lock checker now reads manifests, inputs, locks, alias consumers and tracked consumers through one size-checked reader when it runs its check; files over the cap are reported as problems instead of loaded, and the tracked-consumer walk stops at a 32 MiB aggregate cap (issue 3681).
+  See [`test_python_dependency_locks.py`](scripts/ci/tests/test_python_dependency_locks.py).
+
+
 - **Tests:** the scratch-program source scan opens every tracked Python file
   without following a link, including a link in a parent path component, so a
   tracked symlink to a FIFO is refused before the open; with `O_NONBLOCK` on
@@ -356,6 +360,14 @@
 
 
 - The Homebrew formula declares `zimg`, without which it did not build, and installs next to Homebrew's `ffmpeg` and `libvmaf`: it links `vmafx`, `vmaf-perShot` and `vmaf_roi` and no longer `vmaf`, the library or the headers. Its build always embeds the VMAF models, and its test scores a clip with the default model ([`prove-homebrew-formula.sh`](scripts/release/prove-homebrew-formula.sh)).
+
+
+- **Homebrew tap pull requests** written by the release job now carry a
+  `chore(vmafx)` title, set in the
+  [publishing script](scripts/release/publish_homebrew_tap.py). The former
+  `feat(vmafx)` title made the lane check of the tap fail on every formula pull
+  request that the job opened. A repeated run corrects the title of a pull
+  request that is already open.
 
 
 - Let the [merge train](scripts/dev/merge_train_guard.py) inspect queues of 100 or more open PRs.
