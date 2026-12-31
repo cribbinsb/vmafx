@@ -1,6 +1,6 @@
 # VMAFx hash lock; regenerate with: make python-locks-write
 # vmafx-uv-version: 0.14.0
-# vmafx-input-sha256: 9194c6010daa2c0b57902c7cb871668d0359d00cef8632ef572cee41be414f47
+# vmafx-input-sha256: 1673a9009f029da630b5707788945a5355c828914c8f700113fff07dfca993e0
 # vmafx-inputs: python/pyproject.toml, python/requirements.txt, ai/pyproject.toml, tools/vmaf-tune/pyproject.toml, requirements/locks/dev-container.in
 aiohappyeyeballs==2.7.1 \
     --hash=sha256:065665c041c42a5938ed220bdcd7230f22527fbec085e1853d2402c8a3615d9d \
@@ -2947,9 +2947,9 @@ torchvision==0.29.2 \
     --hash=sha256:a47f8f586df22d9e8e436854f9f613448e36788af8fb2e0eba91516034df2189 \
     --hash=sha256:d412494ff011f24c884a3cffd33eba1cb45a0299d4e26c1e175113f9d3b3ebc7
     # via vmaf-train (ai/pyproject.toml)
-tqdm==4.70.1 \
-    --hash=sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73 \
-    --hash=sha256:cefd0eca11b2a37a3aee776544d4f4ae913f02688135b5556b8788dfa474afc4
+tqdm==4.70.2 \
+    --hash=sha256:5420da0446299e28e4ffacbf567e78f76c304202c830ce2d8333284137ec592e \
+    --hash=sha256:ade66c02b42aad5b97ae4ac56d6a3811e1bba404be081ae325e95d510f39079c
     # via
     #   vmaf-train (ai/pyproject.toml)
     #   optuna
@@ -2968,9 +2968,9 @@ typer==0.29.3 \
     --hash=sha256:1fd37275046faecc86caa2e0e313978c10db71533fc0fe1a48f4e03a60efc23c \
     --hash=sha256:8189a53bb9684dc551e0b61e71904b323214884f2eb14bfe71aa859ae980d10a
     # via vmaf-train (ai/pyproject.toml)
-types-pyyaml==6.0.12.20261206 \
-    --hash=sha256:1acf26554738b7149f32e6ee4337cbee0ac2223d385f8369fdfb0c2c6b70a44e \
-    --hash=sha256:ff9edf01ca2e513a10bfee745e6be045dc4e835491ecb4b2c55b583bfc6675a6
+types-pyyaml==6.0.12.20261229 \
+    --hash=sha256:2b66296b12c4d482ef45177a6a3011bc6e2fb75b44cca14e772ceb39a669ffb4 \
+    --hash=sha256:2e12e227d5c8715aaa9347c150ea0605b04fbb86d136167cdd54341acc690a6f
     # via vmaf-train (ai/pyproject.toml)
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \

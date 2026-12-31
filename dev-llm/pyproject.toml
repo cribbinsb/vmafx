@@ -15,11 +15,11 @@ authors = [
 dependencies = [
   "typer>=0.27.3",
   "rich>=15.0.0",
-  "pyyaml>=6.0.3",
+  "pyyaml>=6.0.5",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=9.2.0", "ruff>=0.17.3", "mypy>=2.4.1"]
+dev = ["pytest>=9.2.0", "ruff>=0.17.8", "mypy>=2.4.1"]
 # `vmaf-dev-llm modelcard` reads the ONNX graph and, with --features, scores the
 # model on a parquet split. Its development lock includes this extra so the
 # fact-collector tests run instead of skipping.
@@ -29,7 +29,7 @@ modelcard = [
   "onnx>=1.22.0,<1.23",
   "onnxruntime>=1.31.1",
   "numpy>=2.5.3",
-  "pandas>=3.1.0",
+  "pandas>=3.1.2",
   "pyarrow>=27.0.0",
   "scipy>=1.18.1",
 ]

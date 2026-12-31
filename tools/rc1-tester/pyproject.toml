@@ -25,7 +25,7 @@ vmaf-rc1-report = "vmaf_rc1_tester.cli:main"
 # black: newer releases need Python 3.11, so the marker keeps the 3.10 floor resolvable.
 dev = [
   "pytest>=9.2.0",
-  "ruff>=0.17.3",
+  "ruff>=0.17.8",
   "black==26.10.1; python_version >= '3.11'",
   "zopfli==0.4.3",
   "jsonschema==4.26.0",

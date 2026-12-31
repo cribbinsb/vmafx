@@ -18,14 +18,14 @@ dependencies = []
 # tests/ with no failure and no skip for a missing package.
 dev = [
   "pytest>=9.2.0",
-  "ruff>=0.17.3",
+  "ruff>=0.17.8",
   "optuna>=5.0.0",
   "matplotlib>=3.10.9",
   "onnxruntime>=1.31.1",
   "pdqhash>=0.2.8",
 ]
 # Perceptual video fingerprinting for near-duplicate result reuse (ADR-3372).
-fingerprint = ["pdqhash>=0.2.8", "numpy"]
+fingerprint = ["pdqhash>=0.2.11", "numpy"]
 # Phase A.5 fast-path (ADR-0276): proxy + Bayesian + GPU-verify
 # recommend. Optuna is the TPE sampler driver; gated behind an extra
 # so the core install path stays zero-dep.
