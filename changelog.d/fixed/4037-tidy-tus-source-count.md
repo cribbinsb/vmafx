@@ -1,0 +1,1 @@
+- **Tidy ratchet baseline source counts.** `tus` in `tidy-baseline-*.json` now always counts the `measured_sources` list: [tidy-ratchet.py](scripts/ci/tidy-ratchet.py) derives it on every write and rejects a baseline whose count disagrees, with [regression coverage](scripts/ci/tests/test_tidy_ratchet.py) for checked-in baselines.

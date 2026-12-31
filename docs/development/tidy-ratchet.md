@@ -292,9 +292,11 @@ The rules of a scoped write:
   source and header entries.
 - It removes a selected entry measured at zero, updates aggregate totals, and
   records selected sources, before and after counts and the preceding
-  baseline's canonical JSON hash in `scoped_updates`. The original `tus`,
-  generator and tool metadata describe the last full measurement, not a new
-  whole-tree scan.
+  baseline's canonical JSON hash in `scoped_updates`. The `tus` count is
+  derived from `measured_sources` whenever a baseline is written: adding a new
+  source or dropping a deleted one changes the list and `tus` together, so
+  `tus == len(measured_sources)` always holds. The generator and tool metadata
+  still describe the last full measurement, not a new whole-tree scan.
 - The separate report records the actual measured sources and failures; it
   must not alias the baseline. Replacement is atomic after validation, and
   repeating an unchanged scoped measurement leaves the baseline byte-identical.
