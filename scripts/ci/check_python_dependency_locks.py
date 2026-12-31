@@ -143,6 +143,14 @@ class ContractError(RuntimeError):
     """A lock or install surface violates the repository contract."""
 
 
+class BoundedReadError(ContractError):
+    """A file cannot be read within the scan's size contract."""
+
+
+MAX_READ_SIZE_BYTES = 4 * 1024 * 1024  # 4 MiB
+MAX_AGGREGATE_CONSUMER_BYTES = 32 * 1024 * 1024  # 32 MiB
+
+
 def _format_repo_path(path: PurePath) -> str:
     """Format a repository-relative path with POSIX separators on every platform."""
     return path.as_posix()
@@ -461,12 +469,34 @@ def parse_manifest(text: str, *, parse_float: Callable[[str], object] = float) -
     return data
 
 
-def load_manifest(root: Path) -> dict[str, Any]:
+def read_bounded(path: Path, relative: str, *, max_bytes: int | None = None) -> bytes:
+    """Read at most the cap from a regular file; refuse anything larger."""
+    limit = MAX_READ_SIZE_BYTES if max_bytes is None else max_bytes
     try:
-        text = (root / MANIFEST_PATH).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as error:
-        raise ContractError(f"{_format_repo_path(MANIFEST_PATH)}: {error}") from error
-    return parse_manifest(text)
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise BoundedReadError(f"{relative}: not a regular file")
+        with path.open("rb") as handle:
+            # One open, and at most one byte past the cap: a file that grows
+            # between a stat and a read, or a path swapped for another file,
+            # is still never loaded past the cap (issue 3681).
+            data = handle.read(limit + 1)
+    except OSError as error:
+        raise BoundedReadError(f"{relative}: {error}") from error
+    if len(data) > limit:
+        raise BoundedReadError(f"{relative}: exceeds maximum read limit of {limit} bytes")
+    return data
+
+
+def read_bounded_text(path: Path, relative: str, *, max_bytes: int | None = None) -> str:
+    """Return UTF-8 text through the same size-checked reader."""
+    try:
+        return read_bounded(path, relative, max_bytes=max_bytes).decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise BoundedReadError(f"{relative}: {error}") from error
+
+
+def load_manifest(root: Path) -> dict[str, Any]:
+    return parse_manifest(read_bounded_text(root / MANIFEST_PATH, _format_repo_path(MANIFEST_PATH)))
 
 
 def manifest_outputs(root: Path) -> list[str]:
@@ -549,10 +579,7 @@ def find_uv_input_pins(root: Path, inputs: Iterable[str]) -> list[tuple[str, int
     """Return each exact uv pin with its relative path and line number or TOML key."""
     pins: list[tuple[str, int | str, str]] = []
     for relative in inputs:
-        try:
-            text = (root / relative).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as error:
-            raise ContractError(f"{relative}: {error}") from error
+        text = read_bounded_text(root / relative, relative)
         for location, requirement in _input_requirements(relative, text):
             match = EXACT_INPUT_PIN_RE.fullmatch(requirement.strip())
             if match and _canonical_name(match[1]) == "uv":
@@ -587,7 +614,11 @@ def fingerprint_content(relative: str, content: bytes) -> bytes:
         return content
     kept: list[str] = []
     table = ""
-    for line in content.decode("utf-8").splitlines(keepends=True):
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise BoundedReadError(f"{relative}: {error}") from error
+    for line in text.splitlines(keepends=True):
         stripped = line.strip()
         header = _TABLE_HEADER.match(stripped)
         if header:
@@ -609,10 +640,7 @@ def entry_digest(root: Path, entry: dict[str, Any]) -> str:
     digest.update(b"\0")
     for relative in inputs:
         path = root / relative
-        try:
-            content = fingerprint_content(relative, path.read_bytes())
-        except OSError as error:
-            raise ContractError(f"{relative}: {error}") from error
+        content = fingerprint_content(relative, read_bounded(path, relative))
         digest.update(relative.encode())
         digest.update(b"\0")
         digest.update(content)
@@ -1939,6 +1967,61 @@ def scan_uv_version_echo(relative: Path, content: Iterable[str] | str) -> list[s
     return problems
 
 
+def _read_consumer_bytes(root: Path, relative: Path) -> bytes:
+    """Return one consumer as stored, read under the install-surface cap."""
+    name = _format_repo_path(relative)
+    over = f"{name}: install surface exceeds {MAX_INSTALL_SURFACE_BYTES} bytes"
+    return _read_capped(root / relative, name, MAX_INSTALL_SURFACE_BYTES, over)
+
+
+def _consumer_text(relative: Path, raw: bytes) -> str:
+    """Return a consumer's bytes as text with LF line ends only."""
+    name = _format_repo_path(relative)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ContractError(f"{name}: {error}") from error
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _scan_consumers(root: Path, manifest: dict[str, Any], all_tracked: list[Path]) -> list[str]:
+    """Scan every tracked consumer under the per-file and aggregate caps.
+
+    Each consumer is read first, and the aggregate counts the bytes as they
+    were read: before line ends are normalised, and also when they do not
+    decode. A file the per-file cap refuses does not count. When the aggregate cap is crossed, the finding names the file that crossed
+    it and how many consumers were left unscanned (issue 3681).
+    """
+    problems: list[str] = []
+    consumer_bytes = 0
+    consumers = list(tracked_consumer_paths(root, all_paths=all_tracked))
+    for index, relative in enumerate(consumers):
+        try:
+            raw = _read_consumer_bytes(root, relative)
+        except ContractError as error:
+            problems.append(str(error))
+            continue
+        except OSError as error:
+            problems.append(f"{_format_repo_path(relative)}: {error}")
+            continue
+        consumer_bytes += len(raw)
+        if consumer_bytes > MAX_AGGREGATE_CONSUMER_BYTES:
+            problems.append(
+                f"aggregate consumer size {consumer_bytes} exceeds limit of "
+                f"{MAX_AGGREGATE_CONSUMER_BYTES} bytes; the consumer that crossed "
+                f"it is {_format_repo_path(relative)}; {len(consumers) - index} consumers, "
+                f"including this one, left unscanned"
+            )
+            break
+        try:
+            text = _consumer_text(relative, raw)
+        except ContractError as error:
+            problems.append(str(error))
+            continue
+        problems.extend(_scan_consumer(relative, text, manifest, root))
+    return problems
+
+
 def _scan_guides(root: Path, all_tracked: list[Path]) -> list[str]:
     """Scan tracked non-history Markdown guides for restated uv versions."""
     problems: list[str] = []
@@ -2002,14 +2085,18 @@ def read_lock_metadata(text: str) -> dict[str, str]:
     return metadata
 
 
-def _read_lock(path: Path) -> str:
-    """Bound the read even if the lock grows after the size check."""
-    with path.open("rb") as stream:
-        if os.fstat(stream.fileno()).st_size <= MAX_LOCK_BYTES:
-            data = stream.read(MAX_LOCK_BYTES + 1)
-            if len(data) <= MAX_LOCK_BYTES:
-                return data.decode("utf-8")
-    raise ContractError(f"{path}: lock exceeds {MAX_LOCK_BYTES} bytes")
+def _read_capped(path: Path, relative: str, cap: int, over: str) -> bytes:
+    """Refuse an over-cap file by its size, then read through the bounded reader."""
+    if path.stat().st_size > cap:
+        raise ContractError(over)
+    return read_bounded(path, relative, max_bytes=cap)
+
+
+def _read_lock(path: Path, relative: str | None = None) -> str:
+    """Read one lock under the lock cap, also when it grows after the size check."""
+    name = relative or str(path)
+    over = f"{name}: lock exceeds {MAX_LOCK_BYTES} bytes"
+    return _read_capped(path, name, MAX_LOCK_BYTES, over).decode("utf-8")
 
 
 def validate_lock(root: Path, manifest: dict[str, Any], entry: dict[str, Any]) -> list[str]:
@@ -2020,11 +2107,16 @@ def validate_lock(root: Path, manifest: dict[str, Any], entry: dict[str, Any]) -
     output = entry["output"]
     path = root / output
     try:
-        text = _read_lock(path)
+        text = _read_lock(path, output)
+    except ContractError as error:
+        return [str(error)]
     except (OSError, UnicodeError) as error:
         return [f"{output}: {error}"]
     metadata = read_lock_metadata(text)
-    expected = entry_digest(root, entry)
+    try:
+        expected = entry_digest(root, entry)
+    except BoundedReadError as error:
+        return [str(error)]
     if metadata.get("input-sha256") != expected:
         problems.append(f"{output}: source fingerprint is stale; run make python-locks-write")
     if metadata.get("uv-version") != manifest.get("uv_version"):
@@ -2135,13 +2227,13 @@ def _check_alias_liveness(root: Path, entries: list[dict[str, Any]]) -> list[str
                     )
                 else:
                     try:
-                        content = consumer_path.read_text(encoding="utf-8")
+                        content = read_bounded_text(consumer_path, consumer)
                         if alias_str not in content:
                             problems.append(
                                 f"{entry['output']}: install alias {alias_str!r} is not used in declared consumer {consumer!r}"
                             )
-                    except (OSError, UnicodeDecodeError) as error:
-                        problems.append(f"{consumer}: {error}")
+                    except BoundedReadError as error:
+                        problems.append(str(error))
     return problems
 
 
@@ -2181,21 +2273,7 @@ def check(root: Path) -> int:
 
         all_tracked = tracked_paths(root)
         problems.extend(_scan_guides(root, all_tracked))
-
-        for relative in tracked_consumer_paths(root, all_paths=all_tracked):
-            try:
-                with (root / relative).open("rb") as handle:
-                    raw = handle.read(MAX_INSTALL_SURFACE_BYTES + 1)
-                if len(raw) > MAX_INSTALL_SURFACE_BYTES:
-                    problems.append(
-                        f"{_format_repo_path(relative)}: install surface exceeds {MAX_INSTALL_SURFACE_BYTES} bytes"
-                    )
-                    continue
-                text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-            except (OSError, UnicodeDecodeError) as error:
-                problems.append(f"{_format_repo_path(relative)}: {error}")
-                continue
-            problems.extend(_scan_consumer(relative, text, manifest, root))
+        problems.extend(_scan_consumers(root, manifest, all_tracked))
     except (ContractError, subprocess.CalledProcessError) as error:
         problems = [str(error)]
 
