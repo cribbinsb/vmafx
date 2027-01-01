@@ -1358,6 +1358,24 @@ static char *test_upload_reports_a_failed_wait_or_pop(void)
     return NULL;
 }
 
+static char *test_upload_retries_pop_and_restores_foreign_context(void)
+{
+    UploadRun run;
+    mu_assert_msg(upload_run_init(&run));
+    CUcontext foreign_context = (CUcontext)fake_handle();
+    g_drv.current_context = foreign_context;
+    g_drv.fail_pop_at = 1;
+
+    const int err = vmaf_cuda_buffer_upload(&run.state, &run.buf, run.table, 0);
+
+    free(run.f);
+    mu_assert("the first pop's error reaches the caller", err == -EINVAL);
+    mu_assert("the failed pop is retried once", g_drv.pushes == 1 && g_drv.pops == 2);
+    mu_assert("the retry restores the foreign context",
+              g_drv.current_context == foreign_context && g_drv.context_depth == 0);
+    return NULL;
+}
+
 static char *test_upload_rejects_missing_arguments(void)
 {
     UploadRun run;
@@ -1448,6 +1466,7 @@ static char *run_buffer_upload_tests(void)
     mu_run_test(test_upload_queues_nothing_when_the_push_fails);
     mu_run_test(test_upload_waits_and_pops_after_a_refused_copy);
     mu_run_test(test_upload_reports_a_failed_wait_or_pop);
+    mu_run_test(test_upload_retries_pop_and_restores_foreign_context);
     mu_run_test(test_upload_rejects_missing_arguments);
     return NULL;
 }

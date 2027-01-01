@@ -792,8 +792,13 @@ int vmaf_cuda_buffer_upload(VmafCudaState *cu_state, VmafCudaBuffer *buf, const 
     if (res == CUDA_SUCCESS)
         res = sync_res;
     const CUresult pop_res = upload_step(cu_f, cu_f->cuCtxPopCurrent(NULL), "cuCtxPopCurrent");
-    if (res == CUDA_SUCCESS)
-        res = pop_res;
+    if (pop_res != CUDA_SUCCESS) {
+        /* One more try, so that the caller gets its own context back; the
+         * first error is the one reported. */
+        (void)upload_step(cu_f, cu_f->cuCtxPopCurrent(NULL), "cuCtxPopCurrent (retry)");
+        if (res == CUDA_SUCCESS)
+            res = pop_res;
+    }
     return vmaf_cuda_result_to_errno((int)res);
 }
 
