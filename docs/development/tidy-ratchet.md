@@ -295,8 +295,14 @@ The rules of a scoped write:
   baseline's canonical JSON hash in `scoped_updates`. The `tus` count is
   derived from `measured_sources` whenever a baseline is written: adding a new
   source or dropping a deleted one changes the list and `tus` together, so
-  `tus == len(measured_sources)` always holds. The generator and tool metadata
-  still describe the last full measurement, not a new whole-tree scan.
+  `tus == len(measured_sources)` always holds. A baseline that omits
+  `measured_sources`, or whose list is not made of non-empty source-path
+  strings, is rejected rather than keeping a stale `tus`; a full write
+  recreates both the list and the count. Every baseline reader (coverage,
+  changed-file routing and praetor rendering) uses the same validation and
+  fails closed instead of treating an invalid baseline as an empty list. The
+  generator and tool metadata still describe the last full measurement, not a
+  new whole-tree scan.
 - The separate report records the actual measured sources and failures; it
   must not alias the baseline. Replacement is atomic after validation, and
   repeating an unchanged scoped measurement leaves the baseline byte-identical.

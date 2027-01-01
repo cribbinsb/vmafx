@@ -228,6 +228,24 @@ class ChangedMode(RoutedTree):
         self.assertIn("core/test/test_expired.c has no compile command", done.stderr)
 
 
+class InvalidBaseline(RoutedTree):
+    def test_missing_measured_sources_fails_closed(self) -> None:
+        baseline = self.root / "scripts/ci/tidy-baseline-cuda.json"
+        baseline.write_text(json.dumps({"tus": 1}), encoding="utf-8")
+        done = self.route("changed", self.cpu_db, "core/src/lib.c")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("measured_sources", done.stderr)
+
+    def test_malformed_measured_sources_fails_closed(self) -> None:
+        baseline = self.root / "scripts/ci/tidy-baseline-cuda.json"
+        for bad in ("core/src/lib.c", ["core/src/lib.c", 7], [""]):
+            with self.subTest(measured_sources=bad):
+                baseline.write_text(json.dumps({"measured_sources": bad}), encoding="utf-8")
+                done = self.route("changed", self.cpu_db, "core/src/lib.c")
+                self.assertEqual(done.returncode, 2)
+                self.assertIn("measured_sources", done.stderr)
+
+
 class SyclMode(RoutedTree):
     def test_c_only_header_is_linted_through_its_c_includers(self) -> None:
         done = self.route("sycl", self.sycl_db, "core/src/sycl/internal.h")

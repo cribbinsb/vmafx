@@ -39,7 +39,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts.ci import lint_exceptions, pelorus_mirror
+from scripts.ci import lint_exceptions, pelorus_mirror, tidy_baseline
 from scripts.lib.safe_subprocess import run as run_command
 
 if os.name == "posix":
@@ -169,17 +169,16 @@ class Measurement:
         def counts(key: str) -> dict[str, int]:
             return {str(path): int(count) for path, count in data.get(key, {}).items()}
 
-        sources = [str(path) for path in data.get("measured_sources", [])]
-        if "measured_sources" in data:
-            stored_tus = data.get("tus")
-            if (
-                not isinstance(stored_tus, int)
-                or isinstance(stored_tus, bool)
-                or stored_tus != len(sources)
-            ):
-                raise ValueError(
-                    f"baseline tus {stored_tus!r} does not match {len(sources)} measured_sources"
-                )
+        sources = tidy_baseline.measured_sources(data)
+        stored_tus = data.get("tus")
+        if (
+            not isinstance(stored_tus, int)
+            or isinstance(stored_tus, bool)
+            or stored_tus != len(sources)
+        ):
+            raise ValueError(
+                f"baseline tus {stored_tus!r} does not match {len(sources)} measured_sources"
+            )
         return cls(
             lane=str(data.get("lane", "")),
             sources=sources,
@@ -670,8 +669,6 @@ def record_measured_sources(
     enters it, so the coverage check (follow-up pull request) sees
     it without a full rewrite.
     """
-    if "measured_sources" not in original:
-        return
     known = set(original["measured_sources"])
     added = sorted(wanted - known)
     if added:

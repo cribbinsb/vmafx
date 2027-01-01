@@ -61,7 +61,8 @@ class ScopedFixture(unittest.TestCase):
         self.original: dict[str, Any] = {
             "schema": 1,
             "lane": "cpu",
-            "tus": 292,
+            "tus": 2,
+            "measured_sources": [self.key, "core/src/b.c"],
             "generator": "scripts/ci/tidy-ratchet.py",
             "clang_tidy_version": "22.1.8",
             "total_warnings": 14,
@@ -209,6 +210,17 @@ class ScopedWriter(ScopedFixture):
                     5,
                 )
                 self.assertEqual(self.baseline.read_bytes(), self.before)
+
+    def test_scoped_write_rejects_baseline_without_measured_sources(self) -> None:
+        legacy = copy.deepcopy(self.original)
+        del legacy["measured_sources"]
+        legacy["tus"] = 292
+        self.baseline.write_text(json.dumps(legacy) + "\n")
+        before = self.baseline.read_bytes()
+        self.assertEqual(
+            ratchet.write_scoped_baseline(self.baseline, self.measurement(), [self.key]), 5
+        )
+        self.assertEqual(self.baseline.read_bytes(), before)
 
     def test_invalid_baseline_never_writes(self) -> None:
         bad_count = copy.deepcopy(self.original)

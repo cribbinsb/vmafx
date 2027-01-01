@@ -108,6 +108,26 @@ class PraetorTidyCoverageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("measured-sources.txt is stale", result.stdout)
 
+    def test_invalid_baseline_source_list_refuses_check_and_write(self) -> None:
+        baseline = self.repo.root / "scripts/ci/tidy-baseline-cpu.json"
+        lane_file = self.repo.root / ".config/clang-tidy/measured-sources.txt"
+        lane_file.parent.mkdir(parents=True)
+        lane_file.write_text("sentinel\n", encoding="utf-8")
+        invalid = (
+            {"tus": 1},
+            {"measured_sources": "src/a.c"},
+            {"measured_sources": ["src/a.c", 7]},
+            {"measured_sources": [""]},
+        )
+        for payload in invalid:
+            with self.subTest(baseline=payload):
+                baseline.write_text(json.dumps(payload), encoding="utf-8")
+                for mode in ("--check", "--write"):
+                    result = self.repo.run(mode)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("measured_sources", result.stderr)
+                self.assertEqual(lane_file.read_text(encoding="utf-8"), "sentinel\n")
+
     def test_a_declared_praetor_rule_entry_is_rendered_with_the_cap(self) -> None:
         workflow = self.repo.root / ".github/workflows/publish.yml"
         workflow.parent.mkdir(parents=True)
