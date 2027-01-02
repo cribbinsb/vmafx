@@ -1192,6 +1192,7 @@ static char *test_lifecycle_close_retries_pop_and_restores_foreign_context(void)
  * A helper that does not wait, or waits for another stream, leaves `dst`
  * unwritten on every run, on any host. */
 typedef struct FakeUpload {
+    uint8_t *device;
     const void *src;
     size_t bytes;
     CUdeviceptr dst;
@@ -1233,13 +1234,11 @@ static CUresult(CUDAAPI fake_upload_legacy)(CUdeviceptr dst, const void *src, si
 static CUresult(CUDAAPI fake_upload_sync)(CUstream stream)
 {
     const CUresult res = fake_stream_sync(stream);
-    if (res == CUDA_SUCCESS && !g_upload.fail_copy && g_upload.src && stream == g_upload.stream) {
-        /* SAFETY: every test passes the address of its own array of `bytes`
-         * bytes as the device pointer (fake_device_address()). */
-        uint8_t *const landed = (uint8_t *)(uintptr_t)g_upload.dst;
+    if (res == CUDA_SUCCESS && !g_upload.fail_copy && g_upload.src && stream == g_upload.stream &&
+        g_upload.dst == fake_device_address(g_upload.device)) {
         const uint8_t *const queued = (const uint8_t *)g_upload.src;
         for (size_t i = 0; i < g_upload.bytes; i++)
-            landed[i] = queued[i];
+            g_upload.device[i] = queued[i];
     }
     return res;
 }
@@ -1266,6 +1265,7 @@ static char *upload_run_init(UploadRun *run)
     fake_state_init(&run->state, run->f);
     run->buf.size = sizeof(run->device);
     run->buf.data = fake_device_address(run->device);
+    g_upload.device = run->device;
     return NULL;
 }
 
