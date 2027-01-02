@@ -14,6 +14,11 @@ for it and leaves the caller out where it is missing; those are listed in
 `PROBED` with the Meson variable that guards them, and the test checks that the
 guard is still in `core/test/meson.build`.
 
+A call compiled only when `_WIN32` is undefined never reaches the shim: the true
+branch of `#ifndef _WIN32` or `#if !defined(_WIN32)`, or the `#else` of
+`#ifdef _WIN32` or `#if defined(_WIN32)`, at any depth. An `#elif` branch is not
+counted, and neither is a condition that combines `_WIN32` with anything else.
+
 The shim has a timed wait (Q-302): `pthread_cond_timedwait()` converts its
 CLOCK_REALTIME deadline with `vmaf_w32_timeout_ms()` and reports ETIMEDOUT only
 once the clock has passed it, and the host fences of `core/src/vmafx/fence.c`
@@ -25,7 +30,9 @@ Device-free and compiler-free: reads the sources only.
 from __future__ import annotations
 
 import re
+import tempfile
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[1]
@@ -51,69 +58,98 @@ PLATFORM_ONLY = dict.fromkeys(
     ("src/vmafx/fence.c", ("VMAFX_HOST_FENCE_COND_CLOCK", "__linux__")),
 )
 DIRECTIVE = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)$")
+# Conditions that hold exactly when _WIN32 is defined, and exactly when it is not,
+# after whitespace is removed.
+WIN32_DEFINED = frozenset(("ifdef_WIN32", "ifdefined(_WIN32)", "ifdefined_WIN32"))
+WIN32_UNDEFINED = frozenset(("ifndef_WIN32", "if!defined(_WIN32)", "if!defined_WIN32"))
 
 
-def calls_in_true_branch(text: str, function: str, names: tuple[str, ...]) -> bool:
-    """True when every call of `function` in `text` sits in the true branch of
-    an #if / #ifdef whose condition names one of `names`."""
-    stack: list[tuple[str, bool]] = []  # (directive + condition, in #else)
-    for line in COMMENT.sub("", text).splitlines():
+def directive_walk(text: str) -> Iterator[tuple[int, list[tuple[str, bool]]]]:
+    """Yield each code line number of comment-free `text` with its enclosing
+    conditionals, outermost first, as (directive + condition, in #else)."""
+    stack: list[tuple[str, bool]] = []
+    for number, line in enumerate(text.split("\n"), 1):
         match = DIRECTIVE.match(line)
-        if match:
-            kind, rest = match.group(1), match.group(2)
-            if kind in ("if", "ifdef", "ifndef"):
-                stack.append((kind + rest, False))
-            elif kind == "elif" and stack:
-                stack[-1] = ("if" + rest, False)
-            elif kind == "else" and stack:
-                stack[-1] = (stack[-1][0], True)
-            elif kind == "endif" and stack:
-                stack.pop()
+        if not match:
+            yield number, stack
             continue
-        if re.search(rf"\b{function}\s*\(", line):
-            guarded = any(
-                not in_else and not cond.startswith("ifndef") and any(n in cond for n in names)
-                for cond, in_else in stack
-            )
-            if not guarded:
-                return False
-    return True
+        kind, rest = match.group(1), match.group(2)
+        if kind in ("if", "ifdef", "ifndef"):
+            stack.append((kind + rest, False))
+        elif kind == "elif" and stack:
+            stack[-1] = ("if" + rest, False)
+        elif kind == "else" and stack:
+            stack[-1] = (stack[-1][0], True)
+        elif kind == "endif" and stack:
+            stack.pop()
+
+
+def windows_excluded(stack: list[tuple[str, bool]]) -> bool:
+    """True when one enclosing branch compiles only with _WIN32 undefined."""
+    for cond, in_else in stack:
+        bare = "".join(cond.split())
+        if bare in (WIN32_DEFINED if in_else else WIN32_UNDEFINED):
+            return True
+    return False
+
+
+def without_comments(text: str) -> str:
+    """Replace comments with whitespace while preserving physical line numbers."""
+    return COMMENT.sub(lambda m: " " + "\n" * m[0].count("\n"), text)
+
+
+def pthread_calls(text: str) -> Iterator[tuple[str, int, list[tuple[str, bool]]]]:
+    """Match across lines and apply the guards on the function name's line."""
+    code = without_comments(text)
+    by_line: dict[int, list[str]] = {}
+    number, offset = 1, 0
+    for match in CALL.finditer(code):
+        number += code.count("\n", offset, match.start())
+        offset = match.start()
+        by_line.setdefault(number, []).append(match[1])
+    if by_line:
+        for number, stack in directive_walk(code):
+            for name in by_line.get(number, []):
+                yield name, number, stack
+
+
+def in_true_branch(stack: list[tuple[str, bool]], names: tuple[str, ...]) -> bool:
+    """Check whether an enclosing true branch names a platform guard."""
+    return any(
+        not in_else and not cond.startswith("ifndef") and any(n in cond for n in names)
+        for cond, in_else in stack
+    )
 
 
 def shim_functions(text: str) -> set[str]:
-    return set(CALL.findall(COMMENT.sub("", text)))
+    return set(CALL.findall(without_comments(text)))
 
 
-def calls_outside_shim(root: Path) -> dict[str, set[str]]:
-    """Map each called pthread function to the files (relative to core/) calling it."""
-    found: dict[str, set[str]] = {}
+def calls_outside_shim(root: Path) -> Iterator[tuple[str, str, int]]:
+    """Yield calls reachable on Windows without a platform exemption."""
     for sub in SCANNED:
         for path in sorted((root / sub).rglob("*")):
             if path.suffix not in SUFFIXES or "compat/win32" in path.as_posix():
                 continue
-            code = COMMENT.sub("", path.read_text(encoding="utf-8", errors="replace"))
-            for name in CALL.findall(code):
-                found.setdefault(name, set()).add(path.relative_to(root).as_posix())
-    return found
+            file = path.relative_to(root).as_posix()
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for name, number, stack in pthread_calls(text):
+                if windows_excluded(stack):
+                    continue
+                guarded_file, names = PLATFORM_ONLY.get(name, ("", ()))
+                if file == guarded_file and in_true_branch(stack, names):
+                    continue
+                yield name, file, number
 
 
 def missing_from_shim(root: Path) -> list[str]:
+    """Report each unprovided call at the start of its function name."""
     provided = shim_functions(SHIM.read_text(encoding="utf-8"))
-    missing = []
-    for name, files in sorted(calls_outside_shim(root).items()):
-        if name in provided:
-            continue
-        allowed = PROBED.get(name, ("", ""))[0]
-        guarded_file, names = PLATFORM_ONLY.get(name, ("", ()))
-        for file in sorted(files):
-            if file == allowed:
-                continue
-            if file == guarded_file and calls_in_true_branch(
-                (root / file).read_text(encoding="utf-8"), name, names
-            ):
-                continue
-            missing.append(f"{file}: {name}")
-    return missing
+    return [
+        f"{file}:{number}: {name}"
+        for name, file, number in calls_outside_shim(root)
+        if name not in provided and file != PROBED.get(name, ("", ""))[0]
+    ]
 
 
 class Win32PthreadShimContract(unittest.TestCase):
@@ -126,6 +162,18 @@ class Win32PthreadShimContract(unittest.TestCase):
             target = Path(file).stem
             block = re.search(rf"if {guard}\n\s+{target} = executable\(", meson)
             self.assertIsNotNone(block, f"{name}: {target} is no longer built under 'if {guard}'")
+
+    def test_standalone_model_loaders_link_threads(self) -> None:
+        """The Windows guard around pthread_sigmask still leaves a POSIX link dependency."""
+        for sub in ("dnn", "fuzz"):
+            path = CORE / "test" / sub / "meson.build"
+            meson = re.sub(r"#.*", "", path.read_text(encoding="utf-8"))
+            targets = re.findall(r"executable\('([^']+)'(.*?)^\s*\)", meson, re.M | re.S)
+            loaders = [(name, body) for name, body in targets if "/dnn/model_loader.c'" in body]
+            self.assertTrue(loaders, f"{path}: no standalone model loader found")
+            for name, body in loaders:
+                with self.subTest(target=name):
+                    self.assertRegex(body, r"dependencies\s*:\s*\[[^\]]*\bthread_lib\b")
 
     def test_a_call_in_a_comment_is_not_a_call(self) -> None:
         self.assertEqual(shim_functions("/* pthread_self() */ // pthread_equal(a, b)\n"), set())
@@ -148,18 +196,63 @@ class Win32PthreadShimContract(unittest.TestCase):
         self.assertIn("pthread_cond_broadcast(&fence->cond)", fence)
 
     def test_a_platform_call_outside_its_guard_is_reported(self) -> None:
-        guarded = "#if defined(__linux__)\nvoid f(void) { pthread_condattr_init(&a); }\n#endif\n"
-        in_else = "#ifdef VMAFX_HOST_FENCE_COND_CLOCK\n#else\nvoid f(void) { pthread_condattr_init(&a); }\n#endif\n"
-        bare = "void f(void) { pthread_condattr_init(&a); }\n"
-        names = ("VMAFX_HOST_FENCE_COND_CLOCK", "__linux__")
-        self.assertTrue(calls_in_true_branch(guarded, "pthread_condattr_init", names))
-        self.assertFalse(calls_in_true_branch(in_else, "pthread_condattr_init", names))
-        self.assertFalse(calls_in_true_branch(bare, "pthread_condattr_init", names))
+        call = "pthread_condattr_init\n(&a);\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fence = root / FENCE.relative_to(CORE)
+            fence.parent.mkdir(parents=True)
+            fence.write_text(
+                f"#if defined(__linux__)\n{call}#else\n{call}#endif\n{call}", encoding="utf-8"
+            )
+            self.assertEqual(
+                missing_from_shim(root),
+                [f"src/vmafx/fence.c:{line}: pthread_condattr_init" for line in (5, 8)],
+            )
 
     def test_an_unshimmed_call_is_reported(self) -> None:
-        code = "static void f(void) { (void)pthread_self(); }\n"
-        self.assertEqual(set(CALL.findall(COMMENT.sub("", code))), {"pthread_self"})
-        self.assertNotIn("pthread_self", shim_functions(SHIM.read_text(encoding="utf-8")))
+        for call in ("pthread_self()", "pthread_self\n    ()"):
+            with self.subTest(call=call), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "src").mkdir()
+                code = f"/* a\nb */\n#ifdef _WIN32\nvoid f(void) {{ (void){call}; }}\n#endif\n"
+                (root / "src" / "x.c").write_text(code, encoding="utf-8")
+                self.assertEqual(missing_from_shim(root), ["src/x.c:4: pthread_self"])
+
+    def test_a_call_only_built_without_win32_is_not_reported(self) -> None:
+        call = "void f(void) { pthread_sigmask(0, 0, 0); }\n"
+        cases = {
+            "else of ifdef": "#ifdef _WIN32\nvoid w(void);\n#else\n" + call + "#endif\n",
+            "ifndef": "#ifndef _WIN32\n" + call + "#endif\n",
+            "split call": "#ifndef _WIN32\npthread_sigmask\n(0, 0, 0);\n#endif\n",
+            "not defined": "#if !defined(_WIN32)\n" + call + "#endif\n",
+            "else of if defined": "#if defined( _WIN32 )\n#else\n" + call + "#endif\n",
+            "nested": "#ifdef _WIN32\n#else\n#if X\n" + call + "#endif\n#endif\n",
+        }
+        for label, code in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "src").mkdir()
+                (root / "src" / "x.c").write_text(code, encoding="utf-8")
+                self.assertEqual(list(calls_outside_shim(root)), [])
+
+    def test_a_call_windows_can_build_is_reported(self) -> None:
+        call = "void f(void) { pthread_sigmask(0, 0, 0); }\n"
+        cases = {
+            "bare": call,
+            "true branch of ifdef": "#ifdef _WIN32\n" + call + "#endif\n",
+            "after the endif": "#ifndef _WIN32\nvoid g(void);\n#endif\n" + call,
+            "elif after ifdef": "#ifdef _WIN32\n#elif X\n" + call + "#endif\n",
+            "combined condition": "#if defined(_WIN32) && X\n#else\n" + call + "#endif\n",
+        }
+        for label, code in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "src").mkdir()
+                (root / "src" / "x.c").write_text(code, encoding="utf-8")
+                line = code[: code.index(call)].count("\n") + 1
+                self.assertEqual(
+                    list(calls_outside_shim(root)), [("pthread_sigmask", "src/x.c", line)]
+                )
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/check_python_dependency_locks.py
   - scripts/ci/tests/test_python_dependency_locks.py
   - scripts/ci/check_python_floors.py

@@ -17,10 +17,10 @@ frame naming the plane instead of copying the plane through. Built with
  create mode 100644 libavfilter/vf_vmafx_pre.c
 
 diff --git a/configure b/configure
-index 9a80ded7c2cb7e0765e9895e90a3f5d93338441f..904b29fc1fc8a8954bf7ecc2d59c337a93835221 100755
+index b941faf50c2b76d137a228474f45607d5ae11b8e..182a3eef7d27b38b2136cb58ec09031715256a7a 100755
 --- a/configure
 +++ b/configure
-@@ -4288,6 +4288,7 @@ libvmaf_filter_deps="libvmaf"
+@@ -4289,6 +4289,7 @@ libvmaf_filter_deps="libvmaf"
  libvmaf_cuda_filter_deps="libvmaf libvmaf_cuda ffnvcodec"
  vmafx_filter_deps="libvmafx"
  vmafx_tune_filter_deps="libvmafx"
@@ -66,7 +66,7 @@ index de0d24204379f76634306c81ff2b2f68408c838f..5d502a4ac0e06cdf8b537d3a1e6f1b8c
  
  Score a pass with the VMAFx library and recommend a CRF for the next one.
 diff --git a/libavfilter/Makefile b/libavfilter/Makefile
-index 56c5c01064dfad3ab176524198f9173f06169727..6cf413ea40b3258fd68343fd3eb6b0cb800fcd76 100644
+index d9157020196ac01b158e0509e6239519c94bae04..155e18572da9d500ec65cfc4a9f1041cc1951749 100644
 --- a/libavfilter/Makefile
 +++ b/libavfilter/Makefile
 @@ -588,6 +588,7 @@ OBJS-$(CONFIG_VIF_FILTER)                    += vf_vif.o framesync.o

@@ -32,7 +32,6 @@
   "osvVulnerabilityAlerts": true,
   "prCreation": "immediate",
   "ignorePaths": [
-    "python/requirements.txt",
     "requirements/locks/*.txt",
     "**/*-lock.txt",
     "subprojects/**",
@@ -226,6 +225,7 @@
       "description": "Python patch updates auto-merge; minor + major need review.",
       "matchManagers": [
         "pep621",
+        "poetry",
         "pip_requirements",
         "pip_setup",
         "setup-cfg"
@@ -257,6 +257,7 @@
       "description": "Python minor grouped, manual review.",
       "matchManagers": [
         "pep621",
+        "poetry",
         "pip_requirements",
         "pip_setup",
         "setup-cfg"
@@ -271,9 +272,10 @@
       ]
     },
     {
-      "description": "Group numpy across Python managers (pep621 + pip_requirements + pip_setup + setup-cfg) from PyPI into ONE PR. numpy is pinned in ai/, mcp-server/, python/, ensemble-kit/, roi-score/ via a mix of pyproject.toml, setup.py and requirements*.txt, so the per-manager Python groups split a single numpy bump into two PRs (e.g. #1040 pep621/setup.py + #1041 pip_requirements). This package rule overrides the group for numpy so future bumps land together. Minor needs review (NaN/dtype ABI risk in the DNN + AI stack).",
+      "description": "Group numpy across Python managers (pep621 + poetry + pip_requirements + pip_setup + setup-cfg) from PyPI into ONE PR. numpy is pinned in ai/, mcp-server/, python/, ensemble-kit/, roi-score/ via a mix of pyproject.toml, setup.py and requirements*.txt, so the per-manager Python groups split a single numpy bump into two PRs (e.g. #1040 pep621/setup.py + #1041 pip_requirements). This package rule overrides the group for numpy so future bumps land together. Minor needs review (NaN/dtype ABI risk in the DNN + AI stack).",
       "matchManagers": [
         "pep621",
+        "poetry",
         "pip_requirements",
         "pip_setup",
         "setup-cfg"
@@ -397,6 +399,33 @@
       "draftPR": false
     },
     {
+      "description": "One release of the OpenTelemetry collector for the chart and the compose stack. api/vmafx-platform.toml owns the chart value and generates deploy/helm/vmafx/values.yaml, so a bump that moves only one of them fails scripts/codegen/tests/test_vmafx_platform_chart.py. deploy/compose/observability/compose.yaml runs the same image.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "otel/opentelemetry-collector-contrib"
+      ],
+      "groupName": "OpenTelemetry collector (all pins)",
+      "automerge": false,
+      "addLabels": [
+        "manual-review"
+      ]
+    },
+    {
+      "description": "The chart leaves the tag of the project's own images empty, so each one follows v<Chart.AppVersion>. Renovate would pin a digest into the empty tag, which breaks that default and the image reference; no update of these values is wanted.",
+      "matchManagers": [
+        "helm-values"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/vidiko/vmafx-controller",
+        "ghcr.io/vidiko/vmafx-node",
+        "ghcr.io/vidiko/vmafx-operator",
+        "ghcr.io/vidiko/vmafx-server"
+      ],
+      "enabled": false
+    },
+    {
       "description": "CUDA_VERSION resolves from NVIDIA's official redist HTML index, which exposes versions but no release timestamps. Keep the global three-day age policy for timestamped dependencies, but permit this manually reviewed source to update instead of leaving every CUDA release pending forever.",
       "matchDatasources": [
         "custom.nvidia-cuda-redist"
@@ -404,6 +433,7 @@
       "matchPackageNames": [
         "nvidia-cuda-redist"
       ],
+      "groupName": "CUDA toolkit (coordinated pin)",
       "minimumReleaseAgeBehaviour": "timestamp-optional",
       "automerge": false,
       "addLabels": [
@@ -451,6 +481,20 @@
         "google.golang.org/grpc"
       ],
       "allowedVersions": "<1.84.0"
+    },
+    {
+      "description": "k8s.io modules are held at 0.37.x, the minor that controller-runtime 0.25 is built against. k8s.io 0.38 moves to structured-merge-diff v7, and controller-runtime 0.25.3 and apiextensions-apiserver 0.37 still use v6, so the operator does not compile (PR 3927). Raise this limit together with the controller-runtime release that requires k8s.io 0.38.",
+      "matchDatasources": [
+        "go"
+      ],
+      "matchPackageNames": [
+        "k8s.io/api",
+        "k8s.io/apiextensions-apiserver",
+        "k8s.io/apimachinery",
+        "k8s.io/client-go",
+        "k8s.io/code-generator"
+      ],
+      "allowedVersions": "<0.38.0"
     },
     {
       "description": "onnx is held below 1.23: onnx 1.23 writes models at IR version 14, and onnxruntime 1.30, the runtime this repository pins, loads at most IR 13 (T-AI-ONNX-IR14-UNLOADABLE-2026-09-18). Raise this together with an onnxruntime that reads the newer IR, and with the cap in ai/pyproject.toml and tools/ensemble-training-kit/pyproject.toml.",
@@ -875,6 +919,18 @@
       ],
       "datasourceTemplate": "docker",
       "depNameTemplate": "postgres"
+    },
+    {
+      "customType": "regex",
+      "description": "OpenTelemetry collector tag of the chart in api/vmafx-platform.toml, the source of deploy/helm/vmafx/values.yaml. A package rule groups it with the generated value and the compose stack.",
+      "managerFilePatterns": [
+        "/^api/vmafx-platform\\.toml$/"
+      ],
+      "matchStrings": [
+        "path = \"otelCollector\\.image\\.tag\"\\nvalue = \"(?<currentValue>[^\"@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "otel/opentelemetry-collector-contrib"
     },
     {
       "customType": "regex",

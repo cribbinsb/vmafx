@@ -24,6 +24,16 @@ cd "$repo_root"
 header=core/include/libvmaf/model.h
 fail=0
 
+# Normalize each grep separately so a later empty filter cannot hide an
+# earlier read error under pipefail. Only status 1 means no matches.
+search() {
+  local rc=0
+  "$@" || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    return "$rc"
+  fi
+}
+
 note() { printf '%s\n' "$*" >&2; }
 bad() {
   note "error: $*"
@@ -42,7 +52,7 @@ if [ -z "$authoritative" ]; then
   note "       That macro is the single source of truth for the fork's default model."
   exit 1
 fi
-count=$(grep -c '^#define VMAF_DEFAULT_MODEL_VERSION ' "$header" || [ "$?" -eq 1 ])
+count=$(search grep -c '^#define VMAF_DEFAULT_MODEL_VERSION ' "$header")
 if [ "$count" -ne 1 ]; then
   bad "$header defines VMAF_DEFAULT_MODEL_VERSION $count times; expected exactly 1"
 fi
@@ -92,9 +102,11 @@ check_mirror mcp-server/vmaf-mcp/src/vmaf_mcp/defaultmodel.py \
 # name the authoritative default. Files are read with their line breaks folded,
 # because a YAML description wraps the phrase across lines.
 contract_re='[Dd]efaults?[[:space:]]*(to|is|:)?[[:space:]]*[`"'"'"']?(version=)?vmaf_[A-Za-z0-9_.]*[A-Za-z0-9_]'
+# Process substitution would hide a failed inventory from the loop.
+contracts=$(git ls-files -- 'proto/*.proto' 'api/vmafx-platform.toml' 'api/openapi/*.yaml' 'docs/server/*.md')
 while IFS= read -r contract; do
   [ -n "$contract" ] || continue
-  hits=$(tr -s '\n\t' '  ' <"$contract" | grep -oE "$contract_re" || [ "$?" -eq 1 ])
+  hits=$(tr -s '\n\t' '  ' <"$contract" | search grep -oE "$contract_re")
   while IFS= read -r hit; do
     [ -n "$hit" ] || continue
     documented=$(printf '%s' "$hit" | grep -oE 'vmaf_[A-Za-z0-9_.]*[A-Za-z0-9_]$')
@@ -102,7 +114,7 @@ while IFS= read -r contract; do
       bad "$contract documents the default model as \"$documented\"; the server uses \"$authoritative\" ($header)"
     fi
   done <<<"$hits"
-done < <(git ls-files -- 'proto/*.proto' 'api/vmafx-platform.toml' 'api/openapi/*.yaml' 'docs/server/*.md')
+done <<<"$contracts"
 
 # ------------------------------------------------- unapproved hardcoded uses --
 # A default is "hardcoded" when a component substitutes a literal model name
@@ -174,15 +186,15 @@ default_use_re="${default_use_re}|model[[:space:]]*:[[:space:]]*str[[:space:]]*=
 # current default ("e.g. \"vmaf_v0.6.1\"") is not a hardcoded fallback, and
 # banning it would make the gate unusable.
 
-offenders=$(git grep -nIE "$default_use_re" -- . 2>/dev/null |
-  grep -vE "$allow_re" |
-  grep -vE "$test_re" || [ "$?" -eq 1 ])
+offenders=$(search git grep -nIE "$default_use_re" -- . |
+  search grep -vE "$allow_re" |
+  search grep -vE "$test_re")
 
 # A line may pin a model deliberately by carrying the marker below, which
 # forces the author to say why in the source itself rather than in a path list.
 # The AOM CTC preset uses it: the CTC specification requires that exact model,
 # so it is not a default and must never follow the fork's default.
-offenders=$(printf '%s\n' "$offenders" | grep -v 'vmaf-model-pin:' || [ "$?" -eq 1 ])
+offenders=$(printf '%s\n' "$offenders" | search grep -v 'vmaf-model-pin:')
 
 if [ -n "${offenders//[[:space:]]/}" ]; then
   note ""

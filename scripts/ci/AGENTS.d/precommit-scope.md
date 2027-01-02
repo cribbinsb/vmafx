@@ -1,5 +1,8 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
+  - scripts/ci/tests/test_markdownlint_fragment_scope.py
+  - scripts/ci/tests/test_check_render_on_master.py
   - scripts/ci/precommit_scope.py
   - scripts/ci/tests/test_precommit_scope.py
   - .github/workflows/lint-and-format.yml

@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/readme_badges.py
   - scripts/ci/tests/test_readme_badges.py
   - tools/badges/*

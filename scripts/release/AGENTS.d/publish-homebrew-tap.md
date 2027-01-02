@@ -14,11 +14,13 @@ invariant: Open signed-off tap PR from distribution.py output on final versions 
 ## publish_homebrew_tap.py + `homebrew-tap` job (ADR-3387, #2319)
 
 Tap formula = `distribution.py homebrew` output (tap REUSE header + generated
-formula); digest from the archive `distribution.py source-url` prints, never a
-second URL spelling. Script opens a pull request only (branch
-`vmafx-<version>`, contents-API commit with `Signed-off-by:`; tap CI refuses a
-commit without it); never push to tap default branch. Dry run default,
-`--apply` in the job. Final versions only (job `if`). Job runs
+formula); digest from archive `distribution.py source-url` prints, never
+second URL spelling. Script opens pull request only (branch
+`vmafx-<version>`, contents-API commit with `Signed-off-by:`; tap CI refuses
+commit without it); never push to tap default branch. Commit subject = PR title
+= `title()`, type `chore`: `feat` turns tap lane check red. Rerun on open PR:
+PATCH title when it differs, refusal fails job. Dry run default,
+`--apply` in job. Final versions only (job `if`). Job runs
 `prove-homebrew-formula.sh` before token step: Homebrew container, ffmpeg +
 libvmaf first, then install, `brew test`, `brew linkage --test`; never move
 token step above. Proof step: no `if`, no `|| true`, no `continue-on-error`

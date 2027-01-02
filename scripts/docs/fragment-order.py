@@ -24,15 +24,22 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import os
 import shutil
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from scripts.lib.safe_subprocess import (
+    CommandOutputLimitExceeded,
+    CommandTimedOut,
+    CommandValidationError,
+)
 from scripts.lib.safe_subprocess import run as run_command
 
 GIT_TIMEOUT_S = 120
+MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 _GIT_PATH = shutil.which("git")
 GIT = str(Path(_GIT_PATH).resolve(strict=True)) if _GIT_PATH is not None else None
 
@@ -44,13 +51,20 @@ class OrderError(RuntimeError):
 def _git(root: Path, *args: str) -> str:
     if GIT is None:
         raise OrderError("required executable not found: git")
-    result = run_command(
-        [GIT, "-C", str(root), *args],
-        allowed_executables=(GIT,),
-        capture_output=True,
-        text=True,
-        timeout_seconds=GIT_TIMEOUT_S,
-    )
+    # A git hook exports GIT_DIR and GIT_INDEX_FILE of the checkout it runs in.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    try:
+        result = run_command(
+            [GIT, "-C", str(root), *args],
+            allowed_executables=(GIT,),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout_seconds=GIT_TIMEOUT_S,
+            max_output_bytes=MAX_OUTPUT_BYTES,
+        )
+    except (CommandValidationError, CommandTimedOut, CommandOutputLimitExceeded) as exc:
+        raise OrderError(f"git {args[0]} did not complete: {exc}") from exc
     if result.returncode != 0:
         raise OrderError(f"git {' '.join(args)}: {result.stderr.strip()}")
     return str(result.stdout)

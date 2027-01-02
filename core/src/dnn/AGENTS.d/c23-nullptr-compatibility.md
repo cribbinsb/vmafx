@@ -3,6 +3,7 @@ paths:
   - core/src/dnn/dnn_api.c
   - core/src/dnn/model_loader.c
   - core/src/dnn/ort_backend.c
+  - core/test/test_signer_identity_regexp_contract.py
 invariant: C translation units suppress modernize-use-nullptr via NOLINT brackets to retain MSVC cl.exe compatibility.
 ---
 <!-- markdownlint-disable MD013 -->

@@ -40,9 +40,11 @@
      bug-status impact (pure feat, refactor, infra, etc.) skips it with one line
      "no state delta: REASON", REASON replaced by the actual reason. -->
 
-- [ ] [`docs/state.md`](../docs/state.md) updated in this PR with a row
-  in the appropriate section (Open / Recently closed / Confirmed
-  not-affected / Deferred), OR the opt-out line described in the comment above.
+- [ ] [`docs/state.md`](../docs/state.md) row added as a new file
+  `docs/state.d/<slug>.md` naming its section (Open / Recently closed /
+  Confirmed not-affected / Deferred; format in
+  [`docs/state.d/_README.md`](../docs/state.d/_README.md)), OR the opt-out line
+  described in the comment above.
 
 ## Netflix golden-data gate ([ADR-0024](../docs/adr/0024-netflix-golden-preserved.md))
 

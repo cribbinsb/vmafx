@@ -717,6 +717,11 @@ unset) and removed after use: the source for the whole run, plus one encode at a
 time. Each takes about `width x height x 1.5` bytes per frame, roughly 5.6 GB
 per minute of 1080p at 30 fps, so point `TMPDIR` at a volume with room.
 
+If the temporary directory cannot be created for an encode, its result
+in `tune_results.jsonl` records a nonzero `score_exit_status`. The library
+uses `yuv420p` when `executor.Params.PixFmt` is empty. Set it explicitly
+to decode with a different pixel format.
+
 ### How the plan is built
 
 1. **Probe** the source: geometry and duration via `ffprobe`, HDR signalling

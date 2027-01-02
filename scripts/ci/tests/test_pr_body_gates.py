@@ -561,3 +561,140 @@ def test_t11_pr_mode_unobtainable_revision_fails(tmp_path: Path) -> None:
         err_lines = [ln for ln in res.stderr.splitlines() if not ln.startswith("make:")]
         assert len(err_lines) == 1 and err_lines[0].startswith("pr-check:")
         assert not gate_marker.exists()
+
+
+def test_t13_validator_without_a_base_refuses_a_list_with_state_fragments(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _init_fixture_repo(repo)
+    parser = repo / "scripts/ci/deliverables-check.sh"
+    parser.write_text("#!/usr/bin/env bash\necho parser ran\n", encoding="utf-8")
+    parser.chmod(0o700)
+    listed = tmp_path / "diff.txt"
+    wanted = {
+        "docs/state.md\ndocs/state.d/some-bug.md\n": (
+            2,
+            "git fetch origin master:refs/remotes/origin/master",
+        ),
+        "docs/state.d/some-bug.md\n": (2, "git fetch origin master:refs/remotes/origin/master"),
+        "docs/state.md\ncore/src/a.c\n": (0, "judging the --diff list alone"),
+    }
+    validator = str(ROOT / "scripts/ci/validate-pr-body.sh")
+    for text, (code, message) in wanted.items():
+        listed.write_text(text, encoding="utf-8")
+        done = subprocess.run(  # noqa: S603  # nosec B603
+            [BASH, validator, "--diff", str(listed)],
+            cwd=repo,
+            env={**_isolated_env(), "PR_BODY": "- [x] **Item**"},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=SUBPROCESS_TIMEOUT_S,
+        )
+        assert (done.returncode, message in done.stderr) == (code, True), done.stderr
+        assert ("parser ran" in done.stdout) == (code == 0)
+
+
+def test_t14_validator_names_the_fetch_that_gives_a_merge_base(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    _init_fixture_repo(source)
+    ident = (
+        "-c",
+        "user.name=Ada",
+        "-c",
+        "user.email=ada@example.org",
+        "-c",
+        "commit.gpgsign=false",
+    )
+    parser = source / "scripts/ci/deliverables-check.sh"
+    parser.write_text("#!/usr/bin/env bash\necho parser ran\n", encoding="utf-8")
+    parser.chmod(0o700)
+    git = shutil.which("git")
+    assert git is not None
+
+    def run(cwd: Path, *argv: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603  # nosec B603
+            argv,
+            cwd=cwd,
+            env={**_isolated_env(), "PR_BODY": "- [x] **Item**"},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=SUBPROCESS_TIMEOUT_S,
+        )
+
+    def commit(name: str) -> None:
+        (source / name).write_text(name, encoding="utf-8")
+        run(source, git, "add", "-A").check_returncode()
+        run(source, git, *ident, "commit", "-q", "-m", f"test: {name}").check_returncode()
+
+    run(source, git, "branch", "-M", "master").check_returncode()
+    commit("base")
+    run(source, git, "checkout", "-q", "-b", "feature").check_returncode()
+    commit("a")
+    commit("b")
+    run(source, git, "checkout", "-q", "master").check_returncode()
+    commit("c")
+    clone = tmp_path / "clone"
+    url = source.as_uri()
+    branch = ("--single-branch", "--branch", "feature")
+    run(tmp_path, git, "clone", "-q", "--depth=1", *branch, url, str(clone)).check_returncode()
+    validator = str(ROOT / "scripts/ci/validate-pr-body.sh")
+    listed = tmp_path / "diff.txt"
+    listed.write_text("docs/state.d/some-bug.md\n", encoding="utf-8")
+    steps = (
+        ("git fetch origin master:refs/remotes/origin/master", ("--depth=1",)),
+        ("git fetch --unshallow origin", ()),
+    )
+    for command, shallow in steps:
+        for extra in ((), ("--diff", str(listed))):
+            done = run(clone, BASH, validator, *extra)
+            assert done.returncode == RC_USAGE, done.stderr
+            assert f"run '{command}'" in done.stderr
+        run(clone, git, *command.split()[1:], *shallow).check_returncode()
+    done = run(clone, BASH, validator, "--diff", str(listed))
+    assert (done.returncode, done.stderr) == (0, "")
+
+
+def test_t12_validator_shim_replaces_revisions_not_paths(tmp_path: Path) -> None:
+    validator = (ROOT / "scripts/ci/validate-pr-body.sh").read_text(encoding="utf-8")
+    _, _, rest = validator.partition('cat >"${shim_dir}/git" <<SHIM\n')
+    body, end, _ = rest.partition("\nSHIM\n")
+    assert end, "the git shim moved"
+    printer = tmp_path / "printer"
+    printer.write_text("#!/usr/bin/env bash\nprintf '%s\\n' \"$@\"\n", encoding="utf-8")
+    printer.chmod(0o700)
+    values = {"real_git": printer, "base_rev": "BASE", "head_rev": "HEAD", "body": tmp_path}
+    assigned = "".join(f"{key}={shlex.quote(str(value))}\n" for key, value in values.items())
+    shim = tmp_path / "shim"
+    bash = shutil.which("bash")
+    assert bash is not None
+    render = f"{assigned}cat <<SHIM\n{body}\nSHIM\n"
+    made = subprocess.run(  # noqa: S603  # nosec B603
+        [bash, "-c", render], capture_output=True, text=True, check=True, timeout=60
+    )
+    shim.write_text(made.stdout, encoding="utf-8")
+    cases = {
+        "validator-head": "HEAD",
+        "^validator-base": "^BASE",
+        "validator-head^{commit}": "HEAD^{commit}",
+        "validator-head~2": "HEAD~2",
+        "validator-base..validator-head": "BASE..HEAD",
+        "validator-base...validator-head^1": "BASE...HEAD^1",
+        "validator-head:docs/x.md": "HEAD:docs/x.md",
+        "validator-head:docs/adr/1-validator-base.md": "HEAD:docs/adr/1-validator-base.md",
+        "HEAD:docs/adr/1-validator-head.md": "HEAD:docs/adr/1-validator-head.md",
+        "docs/1-validator-head.md": "docs/1-validator-head.md",
+        "validator-headline": "validator-headline",
+        "--format=%H": "--format=%H",
+    }
+    paths = ["--", "validator-head", "validator-base..validator-head"]
+    done = subprocess.run(  # noqa: S603  # nosec B603
+        [bash, str(shim), "show", *cases, *paths],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    assert done.stdout.splitlines() == ["show", *cases.values(), *paths]

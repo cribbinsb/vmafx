@@ -2,6 +2,7 @@
 paths:
   - core/src/dnn/model_loader.c
   - core/src/dnn/model_loader.h
+  - core/test/test_signer_identity_regexp_contract.py
 invariant: Sidecar parser supports dual trainer naming schemas with static feature bounds and implicit external data.
 ---
 <!-- markdownlint-disable MD013 -->

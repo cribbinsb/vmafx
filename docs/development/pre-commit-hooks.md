@@ -161,7 +161,7 @@ change; see `T-HOOKS-WINDOWS-POSIX-FIXTURES-2026-09-30` in
 | --- | --- | --- | --- |
 | `pre-commit` | `framework-hooks.sh pre-commit` plus governance checks | Configured formatters and checks | Three native formatters |
 | `commit-msg` | `framework-hooks.sh commit-msg` (Conventional Commits and DCO sign-off) | Conventional Commits validation, DCO sign-off and four checks of the message file | Same framework checks |
-| `pre-push` | `framework-hooks.sh pre-push {1} {2}` plus governance checks | All configured push checks | Same framework checks |
+| `pre-push` | `framework-hooks.sh pre-push {1} {2}` plus governance checks | The DCO sign-off check first, then, if it passes, all other configured push checks | Same framework checks |
 | `pre-rebase` | Not declared (`make install-hooks` owns it) | Agent worktree drift guard | Same guard |
 
 `framework-hooks.sh` (`pre-push`) and the ADR-1241 dispatcher forward Git's

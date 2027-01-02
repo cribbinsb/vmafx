@@ -149,6 +149,19 @@ fi
 tmp_diff="$(mktemp)"
 git diff --name-only "${diff_base}..${diff_head}" >"$tmp_diff"
 
+# A diff path is not proof that a file exists in the proposed tree: Git lists
+# deletions too. Keep a single canonical research-digest candidate for both
+# ticked-file checks below; the local validator's Git shim resolves its
+# sentinel head for this lookup as it does for the ADR lookup.
+research_digest_record=""
+while IFS= read -r f; do
+  [[ "$f" =~ ^docs/research/[0-9]{4}-[^/]+\.md$ ]] || continue
+  if [ "$(git cat-file -t "${diff_head}:${f}" 2>/dev/null)" = "blob" ]; then
+    research_digest_record="$f"
+    break
+  fi
+done <"$tmp_diff"
+
 echo "deliverables-check: PR body from ${body_src}, diff from ${diff_src}"
 echo ""
 
@@ -173,8 +186,20 @@ order_path='^docs/adr/_index_fragments/_order\.txt$'
 # in for it. Such a pull request owes no other deliverable. _order.txt is
 # frozen and never rendered, so it is refused below even alone; a rendered
 # file next to any other file is refused below too.
+# The render of docs/state.md (ADR-3668) consumes its fragments. A diff that
+# deletes one and changes docs/state.md is held to that render. A hand edit of
+# the ledger alone, or a withdrawn fragment alone, is an ordinary pull request.
+consumed=""
+if grep -qxF 'docs/state.md' "$tmp_diff" && grep -qE '^docs/state\.d/' "$tmp_diff"; then
+  consumed="$(git diff --no-renames --diff-filter=D --name-only "${diff_base}..${diff_head}" -- ':(glob)docs/state.d/*.md')"
+fi
+render_only_allowed="${rendered_paths}"
+if [ -n "$consumed" ]; then
+  render_only_allowed="${rendered_paths}|^docs/state\.md$|^docs/state\.d/[^_/][^/]*\.md$"
+fi
+
 if [ -s "$tmp_diff" ] && ! grep -qE "${order_path}" "$tmp_diff" &&
-  ! grep -qvE "${rendered_paths}" "$tmp_diff"; then
+  ! grep -qvE "${render_only_allowed}" "$tmp_diff"; then
   render_wt="$(mktemp -d)"
   rmdir "$render_wt"
   if ! git worktree add --detach "$render_wt" "$diff_head" >/dev/null 2>&1; then
@@ -192,6 +217,20 @@ if [ -s "$tmp_diff" ] && ! grep -qE "${order_path}" "$tmp_diff" &&
   if ! env "${git_env_unset[@]}" make -s -C "$render_wt" docs-render-check; then
     echo "::error title=ADR-3295 render-only pull request::the head does not pass make docs-render-check: a render-only pull request carries exactly what 'make docs-render' writes from the fragments on its base, nothing edited by hand."
     echo "  Rebase on origin/master, run 'make docs-render', commit the result and nothing else."
+    exit 1
+  fi
+  replay=0
+  if [ -n "$consumed" ]; then
+    env "${git_env_unset[@]}" python3 "$render_wt/scripts/docs/state_fragments.py" \
+      --root "$render_wt" --verify-render "${diff_base}" || replay=$?
+  fi
+  if [ "$replay" -gt 1 ]; then
+    echo "::error title=ADR-3668 render-only pull request::the replay of docs/state.md did not run (exit ${replay}); nothing was judged, see the message above."
+    exit 1
+  fi
+  if [ "$replay" -eq 1 ]; then
+    echo "::error title=ADR-3668 render-only pull request::docs/state.md is not what the consumed fragments render to."
+    echo "  To withdraw a fragment, delete it and leave docs/state.md alone; a ledger edit is its own pull request."
     exit 1
   fi
   echo "deliverables-check: render-only pull request (ADR-3295); make docs-render-check passed on ${diff_head}"
@@ -219,7 +258,7 @@ fi
 # qualify is refused, never ignored. Without the marker nothing here runs.
 small_marker='small PR (ADR-2461)'
 small_max_lines=100
-small_uncounted='^(changelog\.d/|docs/rebase-notes\.d/|docs/adr/_index_fragments/|requirements/locks/)|(^|/)(go\.sum|Cargo\.lock|package-lock\.json|pnpm-lock\.yaml|poetry\.lock|uv\.lock)$|\.lock$'
+small_uncounted='^(changelog\.d/|docs/state\.d/|docs/rebase-notes\.d/|docs/adr/_index_fragments/|requirements/locks/)|(^|/)(go\.sum|Cargo\.lock|package-lock\.json|pnpm-lock\.yaml|poetry\.lock|uv\.lock)$|\.lock$'
 small_forbidden='^(core/src/|core/include/|core/tools/|core/meson_options\.txt$|python/test/|ffmpeg-patches/)'
 small_ok=0
 
@@ -355,35 +394,28 @@ fi
 echo ""
 echo "deliverables-check: verifying ticked file-referencing items appear in diff..."
 
-# Research digest — if ticked, expect docs/research/NNNN-*.md
+# Research digest — if ticked, expect a changed, surviving direct child named
+# docs/research/NNNN-*.md. Nested files and deleted paths are not digests.
 if grep -qiE -- '- \[x\].*Research digest' "$tmp_body"; then
-  if ! grep -qE '^docs/research/[0-9]+-' "$tmp_diff"; then
-    echo "::error title=ADR-0108 research digest::Checkbox ticked but no docs/research/NNNN-*.md added in this PR."
-    echo "  Hint: untick the box AND write 'no digest needed: <reason>' for the opt-out."
+  if [ -z "$research_digest_record" ]; then
+    echo "::error title=ADR-0108 research digest::Checkbox ticked but no changed docs/research/NNNN-*.md file exists at the PR head."
+    echo "  Hint: commit the digest first (this check reads the PR head), or untick the box AND write 'no digest needed: <reason>' for the opt-out."
     fail=1
   fi
 fi
 # Decision matrix — if ticked, expect the decision record in this diff: a
-# docs/research/NNNN-*.md digest, or a top-level docs/adr/NNNN-*.md that holds
+# surviving docs/research/NNNN-*.md digest, or a top-level docs/adr/NNNN-*.md that holds
 # '## Alternatives considered' at the head commit (.github/PULL_REQUEST_TEMPLATE.md).
 # A table left in the PR description alone is not a decision record. A digest counts
-# by name, as in the Research digest check above. The local validator
-# (scripts/ci/validate-pr-body.sh) names its checkout's head validator-head, so ADR
-# text is read at HEAD there.
+# by the same head-checked candidate as the Research digest check above. The local
+# validator (scripts/ci/validate-pr-body.sh) names its checkout's head validator-head,
+# and its Git shim resolves that sentinel for the ADR and digest reads.
 if grep -qiE -- '- \[x\].*Decision matrix' "$tmp_body"; then
-  matrix_rev="${diff_head}"
-  if [ "${diff_head}" = "validator-head" ]; then
-    matrix_rev="HEAD"
-  fi
-  matrix_record=""
+  matrix_record="${research_digest_record}"
   while IFS= read -r f; do
-    if [[ "$f" =~ ^docs/research/[0-9]+- ]]; then
-      matrix_record="$f"
-      break
-    fi
     [[ "$f" =~ ^docs/adr/[0-9]+-[^/]*\.md$ ]] || continue
-    [ "$(git cat-file -t "${matrix_rev}:${f}" 2>/dev/null)" = "blob" ] || continue
-    adr_text="$(git show "${matrix_rev}:${f}")"
+    [ "$(git cat-file -t "${diff_head}:${f}" 2>/dev/null)" = "blob" ] || continue
+    adr_text="$(git show "${diff_head}:${f}")"
     if grep -qiE '^##[[:space:]]+Alternatives considered' <<<"$adr_text"; then
       matrix_record="$f"
       break

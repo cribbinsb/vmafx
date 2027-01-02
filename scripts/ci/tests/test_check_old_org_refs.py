@@ -195,7 +195,20 @@ class OldOrgTests(unittest.TestCase):
                     f"{path} must report the legacy image on {DAY}",
                 )
                 self.assertEqual([], self.hits(f"{OLD_REGISTRY}/vidiko/vmafx-operator", path))
-        self.assertEqual([], self.hits(f"| **T-X** | {LEGACY_IMAGE}-node:v1 |", "docs/state.md"))
+        for ledger in ("docs/state.md", "docs/state.d/x.md"):
+            with self.subTest(ledger=ledger):
+                self.assertEqual([], self.hits(f"| **T-X** | {LEGACY_IMAGE}-node:v1 |", ledger))
+                self.assertTrue(self.hits(f"docker pull {LEGACY_IMAGE}-node:v1", ledger))
+        guide = "docs/state.d/_README.md"
+        self.assertTrue(self.hits(f"| **T-X** | {LEGACY_IMAGE}-node:v1 |", guide))
+
+    def test_a_ledger_row_keeps_its_go_identity_as_a_fragment(self) -> None:
+        """Accept a historic module path wherever the ledger accepts it."""
+        row = f"| **T-X** | {OLD_HOST}/{OLD_ORG}/vmafx/pkg/tune |"
+        for path in ("docs/state.md", "docs/state.d/x.md"):
+            with self.subTest(path=path):
+                self.assertEqual([], self.hits(row, path))
+        self.assertTrue(self.hits(row, "docs/state.d/_README.md"))
 
     def test_user_guides_have_no_release_candidate_exception(self) -> None:
         """Reject a withdrawn candidate image in the guides whose commands readers copy."""

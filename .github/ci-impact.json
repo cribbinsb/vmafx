@@ -151,6 +151,7 @@
     ".fleet/**",
     ".gemini/*",
     ".gemini/**",
+    ".github/actions/zimg-windows/action.yml",
     ".github/ci-impact.json",
     ".github/actions/plan-ci-impact/**",
     ".github/workflows/required-aggregator.yml",
@@ -787,6 +788,14 @@
         "scripts/ci/install-cuda-toolkit.sh",
         "scripts/ci/docker-hub-mirror.sh",
         "scripts/ci/free-runner-disk.sh"
+      ]
+    },
+    "tester_image_owner_check": {
+      "own_paths_only": true,
+      "patterns": [
+        "docs/usage/tester-image.md",
+        "scripts/ci/check_tester_image_owner_id.ps1",
+        ".github/workflows/docs.yml"
       ]
     }
   }

@@ -158,6 +158,8 @@ CONSUMER_SELECTORS = {"upstream_consumers"}
 GSTREAMER_SELECTORS = {"gstreamer_element"}
 # ADR-3338 / ADR-3545: dev-container and docker/dev Ubuntu image own-input lanes.
 DEV_CONTAINER_LANE_SELECTORS = {"dev_container_inputs", "ubuntu_dev_images"}
+# Issue 3636: the Windows PowerShell 5.1 check of docs/usage/tester-image.md folded into docs.yml.
+TESTER_OWNER_CHECK_SELECTORS = {"tester_image_owner_check"}
 OWN_PATHS_ONLY = (
     TESTER_SELECTORS
     | MSVC_LEG_SELECTORS
@@ -166,6 +168,7 @@ OWN_PATHS_ONLY = (
     | CONSUMER_SELECTORS
     | GSTREAMER_SELECTORS
     | DEV_CONTAINER_LANE_SELECTORS
+    | TESTER_OWNER_CHECK_SELECTORS
 )
 
 
@@ -204,6 +207,22 @@ class ConfigContract(unittest.TestCase):
         bandit, codacy = _plan_for(["bandit.yml"]), _plan_for([".codacy.yml"])
         self.assertEqual(bandit.mode, codacy.mode)
         self.assertEqual(bandit.selectors, codacy.selectors)
+
+    def test_zimg_windows_action_matches_setup_script_routing(self) -> None:
+        """Changing the Windows zimg composite action selects the same CI mode and jobs as its script."""
+        action = _plan_for([".github/actions/zimg-windows/action.yml"])
+        script = _plan_for(["scripts/ci/setup-zimg-windows.ps1"])
+        self.assertEqual(action.mode, script.mode)
+        self.assertEqual(action.selectors, script.selectors)
+        unrouted = copy.deepcopy(planner.load_config(CONFIG))
+        unrouted["full_patterns"] = [
+            pattern
+            for pattern in unrouted["full_patterns"]
+            if pattern != ".github/actions/zimg-windows/action.yml"
+        ]
+        without_rule = _plan_for([".github/actions/zimg-windows/action.yml"], config=unrouted)
+        self.assertNotEqual(without_rule.mode, script.mode)
+        self.assertNotEqual(without_rule.selectors, script.selectors)
 
     def test_every_top_level_repo_entry_is_known(self) -> None:
         """A path the planner cannot classify forces mode=full (fail-closed).

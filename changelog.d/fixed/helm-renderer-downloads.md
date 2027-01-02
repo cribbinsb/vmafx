@@ -1,0 +1,1 @@
+- The [Helm workflow](.github/workflows/helm-chart.yml) retries transient Go module downloads before running the monitoring checks. The [retry tests](scripts/ci/tests/test_go_fetch_retry.py) verify that the renderer itself runs outside the retry loop.

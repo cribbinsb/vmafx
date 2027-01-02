@@ -17,6 +17,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml  # type: ignore[import-untyped]
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "scripts" / "ci" / "go-fetch-retry.sh"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "go-ci.yml"
@@ -98,6 +100,29 @@ class GoFetchRetryTest(unittest.TestCase):
         self.assertEqual(self.run_script(0, "mod", GO_FETCH_ATTEMPTS="11").returncode, 2)
         self.assertEqual(self.run_script(0, "mod", GO_FETCH_DELAY="-1").returncode, 2)
         self.assertEqual(self.calls(), 0)
+
+    def test_helm_fetches_only_renderer_dependencies_before_rendering(self) -> None:
+        """A transient download retries without rerunning the rendering tests."""
+        workflow = yaml.safe_load(WORKFLOW.with_name("helm-chart.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["helm-chart-work"]["steps"]
+        render = next(
+            i for i, step in enumerate(steps) if "test_helm_observability.py" in step.get("run", "")
+        )
+        self.assertGreater(render, 0)
+        args = ("list", "-deps", "./tools/obsgen")
+        self.assertEqual(
+            steps[render - 1],
+            {
+                "name": "Fetch monitoring renderer dependencies",
+                "run": f"bash scripts/ci/go-fetch-retry.sh {' '.join(args)} > /dev/null",
+            },
+        )
+        self.assertNotIn("go-fetch-retry", steps[render]["run"])
+        result = self.run_script(1, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            (self.dir / "args").read_text(encoding="utf-8"), "list -deps ./tools/obsgen\n" * 2
+        )
 
     def test_workflow_fetches_through_the_wrapper(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")

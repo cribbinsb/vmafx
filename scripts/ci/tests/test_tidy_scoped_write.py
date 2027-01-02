@@ -34,7 +34,7 @@ SPEC.loader.exec_module(ratchet)
 
 def competing_writer(path: Path, scoped: bool, result: Connection) -> None:
     measured = ratchet.Measurement(
-        lane="cpu", tus=1, sources=["core/src/a.c"], clang_tidy_version="22.1.8"
+        lane="cpu", sources=["core/src/a.c"], clang_tidy_version="22.1.8"
     )
     if scoped:
         code = ratchet.write_scoped_baseline(path, measured, measured.sources)
@@ -61,7 +61,8 @@ class ScopedFixture(unittest.TestCase):
         self.original: dict[str, Any] = {
             "schema": 1,
             "lane": "cpu",
-            "tus": 292,
+            "tus": 2,
+            "measured_sources": [self.key, "core/src/b.c"],
             "generator": "scripts/ci/tidy-ratchet.py",
             "clang_tidy_version": "22.1.8",
             "total_warnings": 14,
@@ -80,7 +81,6 @@ class ScopedFixture(unittest.TestCase):
     def measurement(self, **changes: Any) -> Any:
         values: dict[str, Any] = {
             "lane": "cpu",
-            "tus": 1,
             "sources": [self.key],
             "clang_tidy_version": "22.1.8",
         }
@@ -128,6 +128,7 @@ class ScopedWriter(ScopedFixture):
     def test_scoped_write_records_a_new_unit_as_measured(self) -> None:
         """A unit a lane did not read before enters its measured sources."""
         original = copy.deepcopy(self.original)
+        original["tus"] = 1
         original["measured_sources"] = ["core/src/b.c"]
         self.baseline.write_text(json.dumps(original) + "\n")
         self.assertEqual(
@@ -135,13 +136,13 @@ class ScopedWriter(ScopedFixture):
         )
         updated = json.loads(self.baseline.read_text())
         self.assertEqual(updated["measured_sources"], ["core/src/a.c", "core/src/b.c"])
-        self.assertEqual(updated["tus"], 293)
+        self.assertEqual(updated["tus"], 2)
         added = updated["scoped_updates"][0]["changes"]["measured_sources"]["added"]
         self.assertEqual(added, [self.key])
         # A unit already measured changes nothing.
         before = self.baseline.read_bytes()
         ratchet.write_scoped_baseline(self.baseline, self.measurement(), [self.key])
-        self.assertEqual(json.loads(self.baseline.read_text())["tus"], 293)
+        self.assertEqual(json.loads(self.baseline.read_text())["tus"], 2)
         self.assertEqual(self.baseline.read_bytes(), before)
 
     def test_select_keeps_only_the_prefixes_then_the_only_files(self) -> None:
@@ -163,6 +164,7 @@ class ScopedWriter(ScopedFixture):
         original = copy.deepcopy(self.original)
         original["warnings"][vendor] = 10
         original["total_warnings"] += 10
+        original["tus"] = 2
         original["measured_sources"] = [self.key, vendor]
         self.baseline.write_text(json.dumps(original) + "\n")
 
@@ -189,17 +191,17 @@ class ScopedWriter(ScopedFixture):
                 self.assertEqual(self.baseline.read_bytes(), self.before)
 
     def test_empty_inexact_failed_or_incompatible_measurement_never_writes(self) -> None:
-        for changes in (
-            {"tus": 0, "sources": []},
-            {"tus": 2},
+        cases: tuple[dict[str, Any], ...] = (
+            {"sources": []},
             {"sources": ["core/src/b.c"]},
-            {"sources": [self.key, self.key], "tus": 2},
+            {"sources": [self.key, self.key]},
             {"compile_failures": [self.key]},
             {"lane": "cuda"},
             {"clang_tidy_version": "23.0.0"},
             {"clang_tidy_version": ""},
             {"warnings": {self.key: -1}},
-        ):
+        )
+        for changes in cases:
             with self.subTest(changes=changes):
                 self.assertEqual(
                     ratchet.write_scoped_baseline(
@@ -208,6 +210,17 @@ class ScopedWriter(ScopedFixture):
                     5,
                 )
                 self.assertEqual(self.baseline.read_bytes(), self.before)
+
+    def test_scoped_write_rejects_baseline_without_measured_sources(self) -> None:
+        legacy = copy.deepcopy(self.original)
+        del legacy["measured_sources"]
+        legacy["tus"] = 292
+        self.baseline.write_text(json.dumps(legacy) + "\n")
+        before = self.baseline.read_bytes()
+        self.assertEqual(
+            ratchet.write_scoped_baseline(self.baseline, self.measurement(), [self.key]), 5
+        )
+        self.assertEqual(self.baseline.read_bytes(), before)
 
     def test_invalid_baseline_never_writes(self) -> None:
         bad_count = copy.deepcopy(self.original)
@@ -448,7 +461,6 @@ class DeletedFileEntries(ScopedFixture):
         )
         remaining = self.baseline_measurement()
         measured = self.measurement(
-            tus=2,
             sources=[self.key, "core/src/b.c"],
             warnings={"core/src/b.c": 7, "core/src/shared.h": 2},
             nolint_uncited={"core/src/b.c": 1, "core/src/shared.h": 3},

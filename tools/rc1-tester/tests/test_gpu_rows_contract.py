@@ -24,13 +24,14 @@ sys.path.insert(0, str(ROOT / "tools" / "rc1-tester" / "src"))
 sys.path.insert(0, str(ROOT))
 
 from scripts.ci.cross_backend_parity_gate import FEATURE_METRICS
+from scripts.docs.state_fragments import ledger_view
 
 from vmaf_rc1_tester import hw_cudaprobe, hw_hipprobe, hw_l0probe
 from vmaf_rc1_tester.hw_cuda import CUDA
 from vmaf_rc1_tester.hw_hip import HIP
 from vmaf_rc1_tester.hw_sycl import SYCL
 
-STATE = (ROOT / "docs" / "state.md").read_text(encoding="utf-8")
+STATE = ledger_view(ROOT)
 MESON = (ROOT / "core" / "test" / "meson.build").read_text(encoding="utf-8")
 IMAGE = ROOT / "tools" / "rc1-tester" / "image"
 BACKENDS = {

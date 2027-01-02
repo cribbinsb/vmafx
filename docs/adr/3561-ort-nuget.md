@@ -121,3 +121,21 @@ boundary rule above applies to `run: |` lines. The shell of an
 ONNX Runtime step is the step's `shell`, else the job's `defaults.run.shell`,
 else the workflow's; the step is refused when that shell is not `bash` or when
 a `defaults`, `run` or `shell` key on that path repeats.
+
+### Status update 2026-12-30
+
+As built for issue #3560, every `&&`-separated simple command in a container
+helper `RUN` must be on a short allow list: the helper call, an `ORT_VERSION`
+assignment, or `ldconfig`. Other commands, including `set -eux && ...` and
+`apt-get update && ...`, are refused with a finding naming that allow list and
+saying that other commands go in their own `RUN`. Sourced files (`. /vars`,
+`source /vars`) and `--print-pin` are refused; the module invocation form
+`scripts.ci.ort_nuget_install` is detected as a helper token in container
+instructions and refused like any non-canonical shape. The helper name must be
+written out literally: shell-assembled names such as `ort_nuget_"install".py`
+or `ort_nuget_*.py` are not recognized. The guard reads only the tracked
+`Dockerfile*` and `Containerfile*` files it discovers at the repository root
+and below — other Dockerfiles such as `docker/dev/*.Dockerfile` are not read —
+and a shell script that the image copies and then runs (`COPY install.sh
+/install.sh`, `RUN sh /install.sh`) is not read either; the helper's own pin
+and digest checks still apply at run time.

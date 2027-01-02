@@ -1,5 +1,8 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
+  - scripts/ci/tests/test_markdownlint_fragment_scope.py
+  - scripts/ci/tests/test_check_render_on_master.py
   - .github/workflows/lint-and-format.yml
   - scripts/sync-pelorus-interop.sh
 invariant: Pre-Commit job verifies exact declared commit of vidiko/pelorus before pre-commit; no moving branch or tag.

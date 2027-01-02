@@ -425,23 +425,57 @@ VMAF_EXPORT const char *vmaf_dnn_session_attached_ep(VmafDnnSession *sess);
 
 /**
  * Verify the Sigstore bundle for a tiny model against the model registry
- * (T6-9 / ADR-0211). Looks up @p onnx_path's basename in
- * `model/tiny/registry.json` (alongside @p onnx_path unless
- * @p registry_path is non-NULL), reads the entry's `sigstore_bundle`
- * field, and shells out to `cosign verify-blob` via `posix_spawnp(3p)`.
+ * (T6-9 / ADR-0211). Looks up @p onnx_path's basename among the direct
+ * object elements of the top-level `models` array in the registry,
+ * derives `<onnx file name>.sigstore.json`
+ * in the registry directory and compares the name byte for byte with the
+ * entry's decoded `sigstore_bundle`. For example, `sub/x.onnx.sigstore.json` returns
+ * -EINVAL. The verifier opens the derived regular file without following a symlink,
+ * checks the bundle's signing certificate (the supply-chain workflow of
+ * vidiko/vmafx and the vidiko GitHub owner ID; ADR-2985) and shells out to
+ * `cosign verify-blob` via `posix_spawnp(3p)` on a private copy of the
+ * checked bundle (written inside a mode 0700 `mkdtemp(3)` directory under
+ * an existing absolute `TMPDIR`, defaulting to `/tmp`). Root or the effective
+ * user must own each resolved directory from the base through its ancestors.
+ * Group- or other-writable directories require the sticky bit. The directory
+ * check reads owner UID and mode bits only; extended ACLs set by root or the
+ * effective user are trusted like their mode bits.
  *
  * Designed to fail closed: any error short-circuits model load. Wired
  * through the CLI by `--tiny-model-verify`.
  *
  * @param onnx_path      filesystem path to the model file.
  * @param registry_path  optional explicit registry path; NULL → look up
- *                       `registry.json` next to @p onnx_path.
+ *                       `registry.json` next to @p onnx_path, or
+ *                       `model/tiny/registry.json` for a bare file name.
  *
  * @return 0 on successful verification, -ENOENT on missing registry /
- *         missing bundle / no matching entry, -EACCES when `cosign` is
- *         not on PATH, -EPROTO when cosign exits non-zero, -ENOSYS on
- *         Windows (the supply-chain workflow runs on Linux/macOS only),
- *         -EINVAL on a NULL @p onnx_path.
+ *         missing bundle / no matching entry (or when an entry's `onnx` key
+ *         lacks `:` before any matching entry closes), -EBADMSG on other
+ *         malformed registry JSON (the registry does not parse to the end,
+ *         `models` is repeated or not an array of objects, or an entry's
+ *         `onnx` or `sigstore_bundle` field is repeated or not a string),
+ *         -EACCES when `cosign` is unavailable on PATH or the temporary
+ *         directory fails ownership, permission or sticky-bit checks, -EPROTO
+ *         when the bundle is not a valid v0.3 bundle or its certificate names
+ *         another identity or owner or cosign exits non-zero, -EFBIG when the
+ *         registry or bundle exceeds 1 MiB, -EIO on a short read or write, -ENOMEM
+ *         on allocation failure, including registry parsing and preparation
+ *         of the private bundle copy, -ENAMETOOLONG when a derived
+ *         path including its terminator exceeds `PATH_MAX` or PATH exceeds the
+ *         cosign search limit, -EINTR when waiting for `cosign` hits the
+ *         signal-interrupt retry cap (after terminating and reaping the child),
+ *         another negative errno on filesystem, spawn, wait or private-copy
+ *         errors, -ENOSYS on Windows (the supply-chain workflow runs on
+ *         Linux/macOS only), -EINVAL on a NULL @p onnx_path, a mismatched
+ *         bundle name, a bundle that is a symlink, a registry or bundle that
+ *         is not a regular file, or a `TMPDIR` that is relative, missing or
+ *         not a directory.
+ *
+ * @note Child processes: the function starts `cosign` and waits for it. While it
+ * runs, the calling process must not reap that child, for example with
+ * `waitpid(-1, ...)` in a `SIGCHLD` handler, and must not ignore `SIGCHLD`.
+ * If the child is reaped elsewhere, verification fails with -ECHILD or -EINTR.
  *
  * @note Thread safety: Safe to call from any thread; uses no shared mutable state.
  */

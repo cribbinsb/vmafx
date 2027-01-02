@@ -19,21 +19,26 @@ and its tracking issue, and moves into the release that now ships it.
 
 | Version | Milestone | Theme |
 | --- | --- | --- |
-| 0.1.0 | [0.1.0](https://github.com/vidiko/vmafx/milestone/1) | First release: the RC4 package (first full Rust metric, zero-copy device-frame import, the VMAFx API and its bindings, the FFmpeg and GStreamer integrations, provenance, input formats, the scoring API contract) and packaging |
-| 0.2.0 | [0.2.0](https://github.com/vidiko/vmafx/milestone/17) | Foundations, capability tables and benchmarks: the RC5 deduplication and tool consolidation, the RC6 GPU and RC7 CPU capability tables, RC8 benchmarking, tuning and training readiness, observability, the RC3 carry-over |
-| 0.3.0 | [0.3.0](https://github.com/vidiko/vmafx/milestone/10) | Rust P1a: the default-model extractors Rust-default with SIMD ([#2573](https://github.com/vidiko/vmafx/issues/2573)), with P0b to P0e |
-| 0.4.0 | [0.4.0](https://github.com/vidiko/vmafx/milestone/3) | Encoder feedback, embedding and platforms: the rest of the embedding epic ([#2067](https://github.com/vidiko/vmafx/issues/2067)), [#2164](https://github.com/vidiko/vmafx/issues/2164), [#2156](https://github.com/vidiko/vmafx/issues/2156); encoder-side predictors ([#2416](https://github.com/vidiko/vmafx/issues/2416)), the VLC plugin ([#2358](https://github.com/vidiko/vmafx/issues/2358)), the mobile and WebAssembly targets |
-| 0.5.0 | [0.5.0](https://github.com/vidiko/vmafx/milestone/11) | Rust P1b: the remaining CPU extractors and SIMD ([#2574](https://github.com/vidiko/vmafx/issues/2574)) |
-| 0.6.0 | [0.6.0](https://github.com/vidiko/vmafx/milestone/12) | Rust P2: engine, model loading, predict and pooling, generated ABI shells ([#2575](https://github.com/vidiko/vmafx/issues/2575)) |
-| 0.7.0 | [0.7.0](https://github.com/vidiko/vmafx/milestone/4) | New metrics with exact twins: the RC5 metric package ([#2496](https://github.com/vidiko/vmafx/issues/2496)), [#2165](https://github.com/vidiko/vmafx/issues/2165), [#2167](https://github.com/vidiko/vmafx/issues/2167), the artefact detectors ([#2272](https://github.com/vidiko/vmafx/issues/2272)), ST-GREED ([#2394](https://github.com/vidiko/vmafx/issues/2394)), picks from [#2168](https://github.com/vidiko/vmafx/issues/2168); our own no-reference models ([#2415](https://github.com/vidiko/vmafx/issues/2415)) and foveated scoring ([#2419](https://github.com/vidiko/vmafx/issues/2419)) |
-| 0.8.0 | [0.8.0](https://github.com/vidiko/vmafx/milestone/8) | Metric A/B comparison, the best current mix and more training data: [#2240](https://github.com/vidiko/vmafx/issues/2240), [#2241](https://github.com/vidiko/vmafx/issues/2241) |
-| 0.9.0 | [0.9.0](https://github.com/vidiko/vmafx/milestone/9) | The next model generation: the RC9 retraining ([#1246](https://github.com/vidiko/vmafx/issues/1246)) and [#2242](https://github.com/vidiko/vmafx/issues/2242) |
-| 0.10.0 | [0.10.0](https://github.com/vidiko/vmafx/milestone/2) | Integrations, live quality and cloud-native: the OBS Studio plugin ([#2239](https://github.com/vidiko/vmafx/issues/2239)), no-reference mode in the plugins ([#2413](https://github.com/vidiko/vmafx/issues/2413)), the live P.1204 monitor ([#2417](https://github.com/vidiko/vmafx/issues/2417)), AI-generated video scoring ([#2418](https://github.com/vidiko/vmafx/issues/2418)), the cloud-native platform ([#2431](https://github.com/vidiko/vmafx/issues/2431)) with containers, Helm and operator ([#2497](https://github.com/vidiko/vmafx/issues/2497)), and the rest of the milestone. The encode job moved to its own repository, [vidiko/torcul](https://github.com/vidiko/torcul) ([ADR-3382](adr/3382-encode-service-leaves-vmafx.md)) |
+| 0.1.0 | [0.1.0](https://github.com/vidiko/vmafx/milestone/1) | First release: the RC4 package (first full Rust metric, zero-copy device-frame import with OpenGL textures, window scores, the VMAFx API and its bindings, the FFmpeg filters and the first [native GStreamer element](usage/gstreamer.md), provenance, input formats, the scoring API contract) and packaging |
+| 0.2.0 | [0.2.0](https://github.com/vidiko/vmafx/milestone/17) | Foundations and capability tables: every score proven against its reference ([#2286](https://github.com/vidiko/vmafx/issues/2286)), one GPU dispatch layer ([#1455](https://github.com/vidiko/vmafx/issues/1455)), one tool per job ([#1249](https://github.com/vidiko/vmafx/issues/1249)), the RC6 GPU and RC7 CPU capability tables ([#1725](https://github.com/vidiko/vmafx/issues/1725), [#1885](https://github.com/vidiko/vmafx/issues/1885)), the RC3 carry-over ([#1721](https://github.com/vidiko/vmafx/issues/1721)) |
+| 0.3.0 | [0.3.0](https://github.com/vidiko/vmafx/milestone/10) | VMAFx API, packages and Rust P1a: the rest of the RC4 package ([#1723](https://github.com/vidiko/vmafx/issues/1723)), the package-manager channels ([#2319](https://github.com/vidiko/vmafx/issues/2319)), the rest of the library packaging ([#2437](https://github.com/vidiko/vmafx/issues/2437)), RC8 benchmarking and tuning ([#1245](https://github.com/vidiko/vmafx/issues/1245)), and the default-model extractors Rust-default with SIMD ([#2573](https://github.com/vidiko/vmafx/issues/2573)), with P0b to P0e |
+| 0.4.0 | [0.4.0](https://github.com/vidiko/vmafx/milestone/3) | Encoder feedback, embedding and platforms: the embedding epic ([#2067](https://github.com/vidiko/vmafx/issues/2067)), [#2164](https://github.com/vidiko/vmafx/issues/2164), [#2156](https://github.com/vidiko/vmafx/issues/2156), the rest of the native GStreamer element ([#2236](https://github.com/vidiko/vmafx/issues/2236)), the rest of the OBS-ready API ([#2238](https://github.com/vidiko/vmafx/issues/2238)), encoder-side predictors ([#2416](https://github.com/vidiko/vmafx/issues/2416)), the VLC plugin ([#2358](https://github.com/vidiko/vmafx/issues/2358)), the mobile and WebAssembly targets |
+| 0.5.0 | [0.5.0](https://github.com/vidiko/vmafx/milestone/11) | The vmafx tool, documentation and Rust P1b: one `vmafx` command with a score gate, presets, fixtures and samples ([#2502](https://github.com/vidiko/vmafx/issues/2502), [#2499](https://github.com/vidiko/vmafx/issues/2499)), the tutorials and guides, and the remaining CPU extractors and SIMD ([#2574](https://github.com/vidiko/vmafx/issues/2574)) |
+| 0.6.0 | [0.6.0](https://github.com/vidiko/vmafx/milestone/12) | Cloud-native platform and Rust P2: the platform ([#2431](https://github.com/vidiko/vmafx/issues/2431)) with containers, Helm and operator ([#2497](https://github.com/vidiko/vmafx/issues/2497), [#1252](https://github.com/vidiko/vmafx/issues/1252), [#1253](https://github.com/vidiko/vmafx/issues/1253)), server mode ([#1251](https://github.com/vidiko/vmafx/issues/1251)) and observability ([#2430](https://github.com/vidiko/vmafx/issues/2430)); engine, model loading, predict and pooling, generated ABI shells ([#2575](https://github.com/vidiko/vmafx/issues/2575)). The encode job moved to its own repository, [vidiko/torcul](https://github.com/vidiko/torcul) ([ADR-3382](adr/3382-encode-service-leaves-vmafx.md)) |
+| 0.7.0 | [0.7.0](https://github.com/vidiko/vmafx/milestone/4) | New metrics with exact twins: the RC5 metric package ([#2496](https://github.com/vidiko/vmafx/issues/2496)), [#2165](https://github.com/vidiko/vmafx/issues/2165), [#2167](https://github.com/vidiko/vmafx/issues/2167), the artefact detectors ([#2272](https://github.com/vidiko/vmafx/issues/2272)), ST-GREED ([#2394](https://github.com/vidiko/vmafx/issues/2394)), foveated scoring ([#2419](https://github.com/vidiko/vmafx/issues/2419)), device-targeted scoring ([#2276](https://github.com/vidiko/vmafx/issues/2276)), feed alignment, interlaced video, region masks and container input ([#2354](https://github.com/vidiko/vmafx/issues/2354), [#2361](https://github.com/vidiko/vmafx/issues/2361), [#2362](https://github.com/vidiko/vmafx/issues/2362), [#2363](https://github.com/vidiko/vmafx/issues/2363)), and the HDR checks ([#2145](https://github.com/vidiko/vmafx/issues/2145), [#2157](https://github.com/vidiko/vmafx/issues/2157)) |
+| 0.8.0 | [0.8.0](https://github.com/vidiko/vmafx/milestone/8) | Metric comparison, tuning and more data: [#2240](https://github.com/vidiko/vmafx/issues/2240), [#2241](https://github.com/vidiko/vmafx/issues/2241), estimator calibration ([#2143](https://github.com/vidiko/vmafx/issues/2143)), bits per pixel and BD-rate ([#2284](https://github.com/vidiko/vmafx/issues/2284)), the encoder tuning profiles ([#3169](https://github.com/vidiko/vmafx/issues/3169)) |
+| 0.9.0 | [0.9.0](https://github.com/vidiko/vmafx/milestone/9) | The next model generation and no-reference models: the RC9 retraining ([#1246](https://github.com/vidiko/vmafx/issues/1246)), [#2242](https://github.com/vidiko/vmafx/issues/2242), our own no-reference models ([#2415](https://github.com/vidiko/vmafx/issues/2415)), no-reference mode in the plugins ([#2413](https://github.com/vidiko/vmafx/issues/2413)), AI-generated video scoring ([#2418](https://github.com/vidiko/vmafx/issues/2418)) |
+| 0.10.0 | [0.10.0](https://github.com/vidiko/vmafx/milestone/2) | Integrations and live quality: the OBS Studio plugin ([#2239](https://github.com/vidiko/vmafx/issues/2239)), the live P.1204 monitor ([#2417](https://github.com/vidiko/vmafx/issues/2417)), WebRTC, VapourSynth and streaming outputs, and the rest of the milestone |
 | 0.11.0 | [0.11.0](https://github.com/vidiko/vmafx/milestone/5) | Breaking changes only: the `libvmaf.h` compatibility library removed ([ADR-1852](adr/1852-vmafx-api-redesign.md)), the rest of [#1254](https://github.com/vidiko/vmafx/issues/1254) |
-| 1.0.0 | [1.0.0](https://github.com/vidiko/vmafx/milestone/13) | First stable: Rust P3, CLI, tools, MCP server, ONNX Runtime host and host glue ([#2576](https://github.com/vidiko/vmafx/issues/2576), [#2581](https://github.com/vidiko/vmafx/issues/2581)), and a frozen interface; candidates from `v1.0.0-rc.4` |
-| 1.1.0 | [1.1.0](https://github.com/vidiko/vmafx/milestone/14) | Rust P4 and P5: GPU host runtimes and the kernel verdict per backend ([#2577](https://github.com/vidiko/vmafx/issues/2577), [#2578](https://github.com/vidiko/vmafx/issues/2578)) |
-| 1.2.0 | [1.2.0](https://github.com/vidiko/vmafx/milestone/15) | Host C and C++ removed outside the exception list ([#2579](https://github.com/vidiko/vmafx/issues/2579)) |
-| 1.3.0 | [1.3.0](https://github.com/vidiko/vmafx/milestone/16) | Open subjective studies |
+| 1.0.0 | [1.0.0](https://github.com/vidiko/vmafx/milestone/13) | First stable: Rust P3, CLI, tools, MCP server, ONNX Runtime host and host glue ([#2576](https://github.com/vidiko/vmafx/issues/2576), [#2581](https://github.com/vidiko/vmafx/issues/2581)), the integrator pack with licence notices and signatures ([#2146](https://github.com/vidiko/vmafx/issues/2146)), and a frozen interface; candidates from `v1.0.0-rc.4` |
+| 1.1.0 | [1.1.0](https://github.com/vidiko/vmafx/milestone/14) | Delivery encoders and Rust P4 and P5: every planned delivery encoder in `vmaf-tune` ([#3122](https://github.com/vidiko/vmafx/issues/3122)); GPU host runtimes and the kernel verdict per backend ([#2577](https://github.com/vidiko/vmafx/issues/2577), [#2578](https://github.com/vidiko/vmafx/issues/2578)) |
+| 1.2.0 | [1.2.0](https://github.com/vidiko/vmafx/milestone/15) | Mezzanine and lossless encoders ([#3148](https://github.com/vidiko/vmafx/issues/3148)), HandBrake support ([#2407](https://github.com/vidiko/vmafx/issues/2407)), open subjective studies ([#2669](https://github.com/vidiko/vmafx/issues/2669)), and host C and C++ removed outside the exception list ([#2579](https://github.com/vidiko/vmafx/issues/2579)) |
+
+A release milestone holds at most 30 open issues. Most findings, coverage
+notes, CI checks, tests and refactoring go to the rolling Code health milestone
+instead.
+The milestones were rebalanced to that limit on 2026-12-24, and the open
+subjective studies, planned for 1.3.0 until then, joined 1.2.0.
 
 After `0.1.0` every `0.x` release is a plain minor release; only `1.0.0` runs
 release candidates, starting at `v1.0.0-rc.4` so that no published tag is
@@ -70,7 +75,7 @@ changed is which release ships each stage.
 
 - **Use the newest release.** The withdrawn candidates are not a supported
   line; from `0.1.0` on, each release keeps the Netflix golden scores.
-- **No performance claims before the RC8 package of 0.2.0.** Speed numbers are
+- **No performance claims before the RC8 package in 0.3.0.** Speed numbers are
   measured and tuned after the capability tables.
 - **Model retraining comes in 0.9.0**, after the RC8 evidence.
 - **Help test.** Results from hardware the project does not own count as
@@ -83,16 +88,17 @@ changed is which release ships each stage.
 | **RC1** | withdrawn `v1.0.0-rc.1` | correctness and tester readiness | — |
 | **RC2** | withdrawn `v1.0.0-rc.2` | stabilisation and repair | — |
 | **RC3** | withdrawn `v1.0.0-rc.3`; carry-over in 0.2.0 | twin exactness, overflow audit at 8K and 16K | [#1721](https://github.com/vidiko/vmafx/issues/1721) |
-| **RC4** | 0.1.0 | first full Rust metric, zero-copy device-frame import, new VMAFx API and its bindings, FFmpeg filters and series redesign, GStreamer element, provenance, input formats, scoring API contract, engineering principles, OBS-ready API | [#1723](https://github.com/vidiko/vmafx/issues/1723) |
-| **RC5** | 0.2.0 (metrics: 0.7.0; deployment: 0.10.0) | deduplication, tool consolidation, device-targeted scoring; the new metrics and the cloud-native deployment moved out | [#1724](https://github.com/vidiko/vmafx/issues/1724) |
-| **RC6** | 0.2.0 | GPU capability source of truth, GPU format envelope, legacy GPU build variants | [#1725](https://github.com/vidiko/vmafx/issues/1725) |
+| **RC4** | 0.1.0 (the rest: 0.3.0; integrations: 0.4.0; platform: 0.6.0) | first full Rust metric, zero-copy device-frame import, new VMAFx API and its bindings, FFmpeg filters and series redesign, GStreamer element, provenance, input formats, scoring API contract, engineering principles, OBS-ready API | [#1723](https://github.com/vidiko/vmafx/issues/1723) |
+| **RC5** | 0.2.0 (deployment: 0.6.0; metrics, device targets, feed alignment, interlace, masks and container input: 0.7.0; bits per pixel and BD-rate: 0.8.0; provenance workflow: 1.0.0; HandBrake: 1.2.0; Vulkan experiment ([#2466](https://github.com/vidiko/vmafx/issues/2466)): no release, in the research milestone) | deduplication and tool consolidation; the parts named under Release moved out | [#1724](https://github.com/vidiko/vmafx/issues/1724) |
+| **RC6** | 0.2.0 (legacy build variants: 0.4.0) | GPU capability source of truth, GPU format envelope, legacy GPU build variants | [#1725](https://github.com/vidiko/vmafx/issues/1725) |
 | **RC7** | 0.2.0 | CPU capability source of truth, CPU format envelope | [#1885](https://github.com/vidiko/vmafx/issues/1885) |
-| **RC8** | 0.2.0 | benchmark and tune, throughput per resolution, training readiness | [#1245](https://github.com/vidiko/vmafx/issues/1245) |
+| **RC8** | 0.3.0 (training readiness: 0.2.0, 0.7.0 and 0.8.0; throughput across nodes: 0.6.0) | benchmark and tune, throughput per resolution, training readiness | [#1245](https://github.com/vidiko/vmafx/issues/1245) |
 | **RC9** | 0.9.0 | real retraining | [#1246](https://github.com/vidiko/vmafx/issues/1246) |
 | **First stable `v1.0.0`** | 1.0.0 | Rust P3 and a frozen interface | [#2576](https://github.com/vidiko/vmafx/issues/2576), [#2581](https://github.com/vidiko/vmafx/issues/2581) |
 
-The sections below keep each stage's scope as its ADRs set it; where the
-milestone moves above put part of a stage in another release, the table wins.
+The sections below keep each stage's scope as its ADRs set it. The milestone of
+an issue decides which release ships it, also where a section still lists the
+issue under its first stage.
 
 #### RC1 — correctness and tester readiness
 
@@ -164,7 +170,7 @@ Also in RC4 since 2026-10-05 (ADR-1868): provenance on every score
   older-glibc binaries and the package-manager channels
   ([#2437](https://github.com/vidiko/vmafx/issues/2437)); the cloud-native
   platform ([#2431](https://github.com/vidiko/vmafx/issues/2431), now in
-  0.10.0): state out of
+  0.6.0): state out of
   the processes (PostgreSQL, a job queue, a two-tier cache, object storage, OCI
   artifacts), scaling on queue depth, and CRDs, proto, OpenAPI and the Helm
   schema generated from the definition; conformance of SVT Encore's VMAF
@@ -204,7 +210,7 @@ Also in RC4 since 2026-10-05 (ADR-1868): provenance on every score
   Helm chart and a kind plus kuttl test setup
   ([#1252](https://github.com/vidiko/vmafx/issues/1252)); the operator, the
   controller / node split and the GPU pool arbiter in `libgpudispatch`
-  ([#1253](https://github.com/vidiko/vmafx/issues/1253)); both now in 0.10.0.
+  ([#1253](https://github.com/vidiko/vmafx/issues/1253)); both now in 0.6.0.
   Since 2026-10-07
   ([ADR-2342](adr/2342-rc-map-amendment-2026-10.md)) the tool consolidation
   also carries live alignment of two feeds with timecode

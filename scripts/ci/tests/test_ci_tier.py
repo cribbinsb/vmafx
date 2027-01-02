@@ -458,6 +458,15 @@ class ChangedPaths(unittest.TestCase):
         self.assertEqual(paths[0], "docs/p0.md")
         self.assertEqual(paths[-1], "scripts/ci/ci_tier.py")
 
+    def test_a_renamed_file_counts_with_its_old_path(self) -> None:
+        old, new = "docs/state.d/bug.md", "docs/changelog-archive/bug.md"
+        rows: list[object] = [
+            {"filename": "CHANGELOG.md", "status": "modified"},
+            {"filename": new, "status": "renamed", "previous_filename": old},
+        ]
+        paths = ci_tier.changed_paths(_page_fetcher(rows), REPO, "7")
+        self.assertEqual(paths, ["CHANGELOG.md", new, old])
+
     def test_malformed_file_rows_raise_tier_error_and_select_full(self) -> None:
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory, True)
@@ -466,6 +475,8 @@ class ChangedPaths(unittest.TestCase):
             [{"filename": "docs/usage/cli.md"}, {"status": "modified"}],
             [{"filename": "docs/usage/cli.md"}, "scripts/lib/safe_subprocess.py"],
             [{"filename": None}],
+            [{"filename": "docs/new.md", "status": "renamed"}],
+            [{"filename": "docs/new.md", "status": "renamed", "previous_filename": None}],
         )
         base_env = {
             "EVENT_NAME": "pull_request",

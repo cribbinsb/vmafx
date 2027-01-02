@@ -58,6 +58,23 @@ expect() { # $1=label $2=expected-exit $3=dir
   fi
 }
 
+# A failed scan must not look like a clean tree. Keep the stub outside
+# the scratch repository and forward all other Git commands unchanged.
+mkdir "$work/bin"
+export REAL_GIT
+REAL_GIT=$(command -v git)
+cat >"$work/bin/git" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = "$FAILED_SCAN" ]; then
+  exit 128
+fi
+exec "$REAL_GIT" "$@"
+STUB
+chmod +x "$work/bin/git"
+for scan in ls-files grep; do
+  PATH="$work/bin:$PATH" FAILED_SCAN="$scan" expect "git $scan failure propagates" 128 "$d"
+done
+
 # 1. the tree as it stands must pass
 expect "clean tree passes" 0 "$d"
 

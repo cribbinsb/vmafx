@@ -77,10 +77,8 @@ REQUIRED_REVIEW_RULES = {
     "dev-image pinned deps",
     "numpy (all managers)",
     "uv (lock generator, all managers)",
-    "CUDA_VERSION resolves from NVIDIA's official redist HTML index, which exposes versions "
-    "but no release timestamps. Keep the global three-day age policy for timestamped "
-    "dependencies, but permit this manually reviewed source to update instead of leaving "
-    "every CUDA release pending forever.",
+    "CUDA toolkit (coordinated pin)",
+    "OpenTelemetry collector (all pins)",
     "Propose the latest Monday at least seven days old as Ubuntu archive date; image rebuild "
     "and manual review required (ADR-3541).",
 }

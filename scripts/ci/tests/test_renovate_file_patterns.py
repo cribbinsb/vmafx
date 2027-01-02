@@ -16,10 +16,13 @@ import os
 import re
 import shutil
 import sys
+import tomllib
 import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar
+
+import yaml  # type: ignore[import-untyped]  # hook environments omit PyYAML stubs
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
@@ -32,6 +35,7 @@ GIT = shutil.which("git") or "/usr/bin/git"
 CONFIG = "build-config.env"
 CONFIG_LINE = re.compile(r'^([A-Z][A-Z0-9_]*)="([^"]*)"', re.MULTILINE)
 DOCKERFILE = re.compile(r"^(?:Dockerfile[^/]*|docker/Dockerfile[^/]*|dev/Containerfile[^/]*)$")
+MAX_CHART_NODES = 20_000
 CUDA_COMPAT = "docker/dev/ubuntu-26.04-cuda.Dockerfile"
 # The controller store tests' PostgreSQL images (#2656): Go string constants
 # of the form postgres:<tag>@sha256:<digest>, read by a custom manager.
@@ -492,6 +496,45 @@ def _rule_matches(index: int, rule: dict[str, Any], dependency: dict[str, str]) 
     return True
 
 
+def chart_images(values: str) -> list[tuple[str, str]]:
+    """(image, tag) of every image of the chart values; "" for no tag.
+
+    Reads the forms of Renovate's helm-values manager: a mapping with `repository`
+    and an optional `registry` and `tag`, and a one-line `image: name:tag`, for every key
+    that ends in `image`, in any case."""
+    images: list[tuple[str, str]] = []
+    pending: list[Any] = [yaml.safe_load(values)]
+    for _ in range(MAX_CHART_NODES):
+        if not pending:
+            return images
+        node = pending.pop()
+        if isinstance(node, list):
+            pending.extend(reversed(node))
+        elif isinstance(node, dict):
+            images.extend(_node_images(node))
+            pending.extend(reversed(list(node.values())))
+    raise AssertionError(f"the chart values hold more than {MAX_CHART_NODES} nodes")
+
+
+def _node_images(node: dict[Any, Any]) -> list[tuple[str, str]]:
+    """The images one mapping names itself."""
+    found: list[tuple[str, str]] = []
+    if isinstance(node.get("repository"), str):
+        registry = node.get("registry")
+        prefix = f"{registry}/" if registry else ""
+        tag = node.get("tag")
+        found.append((prefix + node["repository"], "" if tag is None else str(tag)))
+    for key, value in node.items():
+        if not str(key).lower().endswith("image") or not isinstance(value, str):
+            continue
+        name, digest_mark, digest = value.partition("@")
+        head, colon, tag_text = name.rpartition(":")
+        if not colon or "/" in tag_text:
+            head, tag_text = name, ""
+        found.append((head, tag_text + digest_mark + digest))
+    return found
+
+
 def matching_package_rules(config: dict[str, Any], dependency: dict[str, str]) -> list[int]:
     """Find matching rules for these concrete fixtures in their configured order
     (Renovate main 208cd854196d, lib/util/package-rules/index.ts:64-137)."""
@@ -553,6 +596,166 @@ class CoupledPinGroups(unittest.TestCase):
                     ),
                     group,
                 )
+
+    def test_python_floor_and_lock_share_a_group(self) -> None:
+        """Renovate reads the dependencies of pyproject.toml with its poetry manager
+        and the .in inputs with pip_requirements. A lock resolves only when both move
+        in one pull request, so every Python manager must reach the same group."""
+        cases = (
+            ("numpy", "minor", "numpy (all managers)"),
+            ("numpy", "patch", "numpy (all managers)"),
+            ("requests", "minor", "Python (minor)"),
+            ("requests", "patch", "Python (patch)"),
+        )
+        for package, update_type, group in cases:
+            for manager in ("poetry", "pep621", "pip_requirements"):
+                with self.subTest(package=package, update_type=update_type, manager=manager):
+                    dep = {
+                        "matchManagers": manager,
+                        "matchDatasources": "pypi",
+                        "matchPackageNames": package,
+                        "matchDepNames": package,
+                        "matchUpdateTypes": update_type,
+                    }
+                    self.assertEqual(self.group(dep), group)
+
+    def test_cuda_release_travels_alone(self) -> None:
+        """check-cuda-pin-lockstep.py fails a CUDA_VERSION bump until a person moves the
+        coupled pins, so the bump must not hold the catch-all group back."""
+        for update_type in ("minor", "patch"):
+            with self.subTest(update_type=update_type):
+                dep = {
+                    "matchManagers": "custom.regex",
+                    "matchDatasources": "custom.nvidia-cuda-redist",
+                    "matchPackageNames": "nvidia-cuda-redist",
+                    "matchDepNames": "nvidia-cuda-redist",
+                    "matchUpdateTypes": update_type,
+                }
+                self.assertEqual(self.group(dep), "CUDA toolkit (coordinated pin)")
+
+    def test_empty_chart_tags_are_left_alone(self) -> None:
+        """An empty image tag means v<Chart.AppVersion>; a digest pinned into it breaks
+        the image reference. Images with a real tag stay under Renovate."""
+        values = (ROOT / "deploy/helm/vmafx/values.yaml").read_text(encoding="utf-8")
+        images = chart_images(values)
+        empty = {name for name, tag in images if name and not tag}
+        tagged = {name for name, tag in images if tag}
+        self.assertTrue(empty)
+        self.assertTrue(tagged)
+        for name in sorted(empty | tagged):
+            for update_type in ("pinDigest", "digest", "minor", "patch"):
+                with self.subTest(image=name, update_type=update_type):
+                    dep = {
+                        "matchManagers": "helm-values",
+                        "matchDatasources": "docker",
+                        "matchPackageNames": name,
+                        "matchDepNames": name,
+                        "matchUpdateTypes": update_type,
+                    }
+                    states = [
+                        self.config["packageRules"][index]["enabled"]
+                        for index in matching_package_rules(self.config, dep)
+                        if "enabled" in self.config["packageRules"][index]
+                    ]
+                    self.assertEqual(bool(states) and states[-1] is False, name in empty)
+
+    def test_chart_images_reads_every_tag_form(self) -> None:
+        """No spelling of an image may hide it from the check of the empty tags."""
+        cases = (
+            ("a:\n  repository: one\n  tag: ''\n", ("one", "")),
+            ("a:\n  repository: one\n  # note\n  tag:   # default\n", ("one", "")),
+            ('a:\n  repository: "one"\n  tag: "1.2"  # note\n', ("one", "1.2")),
+            ("a:\n  repository: one\n  pullPolicy: Always\n", ("one", "")),
+            ("a:\n  tag: '1.2'\n  repository: one\n", ("one", "1.2")),
+            ("a:\n  - repository: one\n    tag: ''\n", ("one", "")),
+            ("a:\n  registry: ghcr.io\n  repository: x/one\n", ("ghcr.io/x/one", "")),
+            ("a: {repository: one, tag: ''}\n", ("one", "")),
+            ("a:\n  image: one:1.2\n", ("one", "1.2")),
+            ("a:\n  image: host:5000/one\n", ("host:5000/one", "")),
+            ("a:\n  image: one:1.2@sha256:ab\n", ("one", "1.2@sha256:ab")),
+            ("a:\n  sidecarImage: one\n", ("one", "")),
+        )
+        for text, image in cases:
+            with self.subTest(text=text):
+                self.assertEqual(chart_images(text), [image])
+
+    def test_derived_requirements_move_with_their_owner(self) -> None:
+        """python/requirements.txt repeats the floors of python/pyproject.toml, and
+        check-python-requirements-single-source.sh fails when only one of them moves."""
+        copy = "python/requirements.txt"
+        self.assertIs(_is_ignored_by_renovate(copy, self.config["ignorePaths"]), False)
+        self.assertEqual(self.config["rangeStrategy"], "bump")
+        patterns = self.config["pip_requirements"]["managerFilePatterns"]
+        self.assertTrue(any(re.search(to_python(p.strip("/")), copy) for p in patterns))
+        floors = tomllib.loads((ROOT / "python/pyproject.toml").read_text(encoding="utf-8"))
+        names = [
+            re.split(r"[^A-Za-z0-9._-]", line, maxsplit=1)[0]
+            for line in floors["project"]["dependencies"]
+        ]
+        self.assertTrue(names)
+        for name in names:
+            for update_type in ("minor", "patch", "major"):
+                with self.subTest(package=name, update_type=update_type):
+                    dep = {
+                        "matchDatasources": "pypi",
+                        "matchPackageNames": name,
+                        "matchDepNames": name,
+                        "matchUpdateTypes": update_type,
+                    }
+                    owner = {
+                        "matchManagers": "poetry",
+                        "matchFileNames": "python/pyproject.toml",
+                    }
+                    derived = {"matchManagers": "pip_requirements", "matchFileNames": copy}
+                    self.assertEqual(self.group(dep | derived), self.group(dep | owner))
+
+    def test_tester_black_keeps_the_python_floor(self) -> None:
+        """black dropped Python 3.10 after 26.10.1; without a marker its next bump makes
+        the 3.10 floor of the tester package unresolvable."""
+        text = (ROOT / "tools/rc1-tester/pyproject.toml").read_text(encoding="utf-8")
+        project = tomllib.loads(text)["project"]
+        self.assertTrue(project["requires-python"].startswith(">=3.10,"))
+        pins = [
+            line for line in project["optional-dependencies"]["dev"] if line.startswith("black==")
+        ]
+        self.assertEqual(len(pins), 1)
+        self.assertEqual(pins[0].partition(";")[2].strip(), "python_version >= '3.11'")
+
+    def test_collector_pins_move_together(self) -> None:
+        """api/vmafx-platform.toml generates the chart value, so the chart test fails when
+        a bump moves only one of them; the compose stack runs the same image."""
+        name = "otel/opentelemetry-collector-contrib"
+        for manager in ("custom.regex", "helm-values", "docker-compose"):
+            for update_type in ("major", "minor", "patch", "digest"):
+                with self.subTest(manager=manager, update_type=update_type):
+                    dep = {
+                        "matchManagers": manager,
+                        "matchDatasources": "docker",
+                        "matchPackageNames": name,
+                        "matchDepNames": name,
+                        "matchUpdateTypes": update_type,
+                    }
+                    self.assertEqual(self.group(dep), "OpenTelemetry collector (all pins)")
+
+    def test_collector_manager_reads_the_chart_source(self) -> None:
+        """The manager finds the one collector tag, and all three files carry it."""
+        name = "otel/opentelemetry-collector-contrib"
+        managers = [m for m in self.config["customManagers"] if m.get("depNameTemplate") == name]
+        self.assertEqual(len(managers), 1)
+        self.assertEqual(managers[0]["datasourceTemplate"], "docker")
+        self.assertEqual(managers[0]["managerFilePatterns"], [r"/^api/vmafx-platform\.toml$/"])
+        source = (ROOT / "api/vmafx-platform.toml").read_text(encoding="utf-8")
+        found = [
+            match.group("currentValue", "currentDigest")
+            for pattern in managers[0]["matchStrings"]
+            for match in re.finditer(to_python(pattern), source)
+        ]
+        self.assertEqual(len(found), 1)
+        pin = "@".join(found[0])
+        values = (ROOT / "deploy/helm/vmafx/values.yaml").read_text(encoding="utf-8")
+        self.assertIn((name, pin), chart_images(values))
+        compose = (ROOT / "deploy/compose/observability/compose.yaml").read_text(encoding="utf-8")
+        self.assertIn(f"image: {name}:{pin}\n", compose)
 
     def test_rust_custom_group_and_actions_exclusion(self) -> None:
         dep = {
@@ -2170,6 +2373,59 @@ def shellcheck_hook_findings(config: dict[str, Any], read: Callable[[str], str])
         if finding not in findings:
             findings.append(finding)
     return findings
+
+
+def kubernetes_hold_findings(config: dict[str, Any], go_mod: str) -> list[str]:
+    """Check that one rule holds every released k8s.io module of go.mod."""
+    released = dict(re.findall(r"^\s*(k8s\.io/\S+) v0\.(\d+)\.\d+(?= |$)", go_mod, re.MULTILINE))
+    limits: dict[str, int] = {}
+    for rule in config["packageRules"]:
+        bound = re.fullmatch(r"<0\.(\d+)\.0", rule.get("allowedVersions", ""))
+        if bound and rule.get("matchDatasources") == ["go"]:
+            limits.update(dict.fromkeys(rule["matchPackageNames"], int(bound[1])))
+    findings = [f"{name} has no limit" for name in sorted(released.keys() - limits.keys())]
+    for name in sorted(released.keys() & limits.keys()):
+        if int(released[name]) >= limits[name]:
+            findings.append(f"{name} 0.{released[name]} is at or above its limit")
+    if not released:
+        findings.append("go.mod names no released k8s.io module")
+    if limits and "sigs.k8s.io/structured-merge-diff/v6 " not in go_mod:
+        findings.append("the limit is obsolete: structured-merge-diff v6 is gone")
+    return findings
+
+
+class KubernetesModuleHold(unittest.TestCase):
+    """Hold k8s.io at the minor that controller-runtime is built against."""
+
+    def setUp(self) -> None:
+        RenovateFilePatterns.setUpClass()
+        self.config = json.loads(json.dumps(RenovateFilePatterns.config))
+        self.go_mod = (Path(__file__).resolve().parents[3] / "go.mod").read_text(encoding="utf-8")
+
+    def test_checked_in_limit_covers_every_released_module(self) -> None:
+        self.assertEqual(kubernetes_hold_findings(self.config, self.go_mod), [])
+
+    def test_a_module_without_a_limit_fails(self) -> None:
+        for rule in self.config["packageRules"]:
+            if "k8s.io/api" in rule.get("matchPackageNames", []):
+                rule["matchPackageNames"].remove("k8s.io/client-go")
+        self.assertEqual(
+            kubernetes_hold_findings(self.config, self.go_mod), ["k8s.io/client-go has no limit"]
+        )
+
+    def test_a_version_at_the_limit_fails(self) -> None:
+        go_mod = re.sub(r"(k8s\.io/api) v0\.\d+\.\d+", r"\1 v0.38.0", self.go_mod)
+        self.assertEqual(
+            kubernetes_hold_findings(self.config, go_mod),
+            ["k8s.io/api 0.38 is at or above its limit"],
+        )
+
+    def test_the_limit_ends_with_structured_merge_diff_v6(self) -> None:
+        go_mod = self.go_mod.replace("structured-merge-diff/v6", "structured-merge-diff/v7")
+        self.assertEqual(
+            kubernetes_hold_findings(self.config, go_mod),
+            ["the limit is obsolete: structured-merge-diff v6 is gone"],
+        )
 
 
 class ShellCheckPreCommitPin(unittest.TestCase):

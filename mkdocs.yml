@@ -22,6 +22,7 @@ site_dir: build-docs/site
 exclude_docs: |
   adr/_index_fragments/*
   rebase-notes.d/*
+  state.d/*
   /changelog.d/
   /figures/
 

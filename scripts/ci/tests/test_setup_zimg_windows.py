@@ -6,13 +6,14 @@ script bounds each vcpkg install attempt and tries a stopped or failed one again
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import shutil
 import signal
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -26,8 +27,12 @@ from scripts.lib.safe_subprocess import run as run_command
 REPO = Path(__file__).resolve().parents[3]
 WORKFLOWS = REPO / ".github" / "workflows"
 SCRIPT = REPO / "scripts" / "ci" / "setup-zimg-windows.ps1"
+GIT = shutil.which("git") or "/usr/bin/git"
 TRIPLET = "x64-windows-static-md"
 CALL = re.compile(r"setup-zimg-windows\.ps1 -Triplet (\S+)")
+ACTION_TRIPLET = re.compile(
+    r"uses:\s+\./\.github/actions/zimg-windows\n(?:\s+[^\n]+\n)*?\s+with:\n\s+triplet:\s+(\S+)"
+)
 DIRECT_INSTALL = re.compile(r"vcpkg install [\"']?zimg:")
 EXPECTED_CALLS = {
     "build.yml": ["x64-windows-static-md"],
@@ -35,6 +40,11 @@ EXPECTED_CALLS = {
     "libvmaf-build-matrix.yml": ["x64-windows-static-md", "arm64-windows-static-md"],
     "windows-tester-bundle.yml": ["$env:ZIMG_TRIPLET"],
 }
+
+
+def workflow_triplets(text: str) -> list[str]:
+    """Return every Windows zimg triplet configured via the action or direct script call."""
+    return [*ACTION_TRIPLET.findall(text), *CALL.findall(text)]
 
 
 def direct_installs(text: str) -> list[str]:
@@ -59,8 +69,9 @@ def test_a_script_call_is_not_a_direct_install() -> None:
 
 
 def test_each_windows_workflow_names_its_runtime_triplet() -> None:
+    """Verify every Windows workflow configures its expected C-runtime triplet."""
     found = {
-        workflow: CALL.findall((WORKFLOWS / workflow).read_text(encoding="utf-8"))
+        workflow: workflow_triplets((WORKFLOWS / workflow).read_text(encoding="utf-8"))
         for workflow in EXPECTED_CALLS
     }
     assert found == EXPECTED_CALLS
@@ -91,12 +102,21 @@ def test_the_tester_zip_triplet_follows_the_zip_runtime() -> None:
 # exits 10, so a retry next to the attempt before it fails. Call n reads its mode from line n of
 # $STUB_DIR/modes: `hang` starts a child process that outlives a kill of the stand-in alone and
 # waits for it, `hang3` starts three, and `orphan` keeps waiting after its helper leaves a child
-# behind at 10 s. `fail` exits 7, `failchild` starts a child and exits 7 after 10 s, and `ok`
+# behind at 10 s. `outage` answers 503 until $STUB_DIR/outage seconds after the first call and
+# installs afterwards. `fail` exits 7, `failchild` starts a child and exits 7 after 10 s, and `ok`
 # installs a pkgconf stand-in and a zimg.pc that names libstdc++. $STUB_DIR/child<n> lists the
 # processes that call n started and that must not outlive the attempt.
 VCPKG_STAND_IN = r"""#!/usr/bin/env bash
 n=$(($(cat "$STUB_DIR/calls" 2>/dev/null || echo 0) + 1))
-echo "$n" >"$STUB_DIR/calls"
+# Rename, so a kill between truncate and write never leaves an empty count.
+echo "$n" >"$STUB_DIR/calls.new"
+mv "$STUB_DIR/calls.new" "$STUB_DIR/calls"
+if [ "${VCPKG_BINARY_SOURCES+set}" = set ]; then
+    printf '%s' "$VCPKG_BINARY_SOURCES" >"$STUB_DIR/binary_sources.$n"
+fi
+if [ "${X_VCPKG_ASSET_SOURCES+set}" = set ]; then
+    printf '%s' "$X_VCPKG_ASSET_SOURCES" >"$STUB_DIR/asset_sources.$n"
+fi
 if [ "$#" -ne 3 ] || [ "$1" != install ] || [ "$2" != "zimg:$STUB_TRIPLET" ] ||
     [ "$3" != "pkgconf:$STUB_TRIPLET" ]; then
     echo "vcpkg stand-in call $n: unexpected arguments: $*"
@@ -113,6 +133,15 @@ for pid in $(cat "$STUB_DIR"/child* 2>/dev/null); do
 done
 mode=$(sed -n "${n}p" "$STUB_DIR/modes")
 echo "vcpkg stand-in call $n: $mode"
+if [ "$mode" = outage ]; then
+    now=$(date +%s)
+    [ -f "$STUB_DIR/first" ] || echo "$now" >"$STUB_DIR/first"
+    if [ $((now - $(cat "$STUB_DIR/first"))) -lt "$(cat "$STUB_DIR/outage")" ]; then
+        echo "error: https://raw.githubusercontent.com/mesonbuild/meson/COPYING: failed: status code 503"
+        exit 1
+    fi
+    mode=ok
+fi
 case "$mode" in
 hang)
     sleep 300 </dev/null >/dev/null 2>&1 &
@@ -209,6 +238,8 @@ class ScriptRun:
     children: tuple[int, ...]
     exports: tuple[str, ...]
     roots: tuple[int, ...]
+    binary_sources: tuple[str | None, ...] = ()
+    asset_sources: tuple[str | None, ...] = ()
 
     @property
     def diagnostic(self) -> str:
@@ -297,15 +328,23 @@ def recorded_children(stub_dir: Path) -> tuple[int, ...]:
     )
 
 
-def run_script(
+def recorded_env_values(stub_dir: Path, prefix: str, call_count: int) -> tuple[str | None, ...]:
+    """Read per-call environment values recorded by the vcpkg stand-in, or None when unset."""
+    values: list[str | None] = []
+    for index in range(1, call_count + 1):
+        marker = stub_dir / f"{prefix}.{index}"
+        values.append(marker.read_text(encoding="utf-8") if marker.exists() else None)
+    return tuple(values)
+
+
+def _prepare_stub_env(
     tmp_path: Path,
     modes: tuple[str, ...],
-    *args: str,
-    script: Path = SCRIPT,
-    timeout_seconds: float = 60.0,
-) -> ScriptRun:
-    """Run one script against a fresh vcpkg fixture within an outer deadline."""
-    pwsh = pwsh_or_skip()
+    outage_seconds: int,
+    triplet: str,
+    vcpkg_root: Path | None,
+) -> tuple[Path, Path, dict[str, str]]:
+    """Materialize the vcpkg stand-in directory and isolated runner environment."""
     bin_dir = tmp_path / "bin"
     stub_dir = tmp_path / "stub"
     bin_dir.mkdir()
@@ -313,21 +352,49 @@ def run_script(
     vcpkg = bin_dir / "vcpkg"
     vcpkg.write_text(VCPKG_STAND_IN, encoding="utf-8")
     vcpkg.chmod(0o755)
+    (stub_dir / "outage").write_text(f"{outage_seconds}\n", encoding="utf-8")
     (stub_dir / "modes").write_text("".join(f"{mode}\n" for mode in modes), encoding="utf-8")
     env_file = tmp_path / "github-env"
     env_file.write_text("", encoding="utf-8")
+    resolved_vcpkg_root = tmp_path / "vcpkg" if vcpkg_root is None else vcpkg_root
     env = {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
         "HOME": str(tmp_path),
         "STUB_DIR": str(stub_dir),
-        "STUB_TRIPLET": TRIPLET,
-        "VCPKG_INSTALLATION_ROOT": str(tmp_path / "vcpkg"),
+        "STUB_TRIPLET": triplet,
+        "VCPKG_INSTALLATION_ROOT": str(resolved_vcpkg_root),
         "GITHUB_ENV": str(env_file),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
         "POWERSHELL_TELEMETRY_OPTOUT": "1",
         "POWERSHELL_UPDATECHECK": "Off",
         "NO_COLOR": "1",
     }
-    argv = [pwsh, "-NoProfile", "-NonInteractive", "-File", str(script), "-Triplet", TRIPLET]
+    return stub_dir, env_file, env
+
+
+def run_script(
+    tmp_path: Path,
+    modes: tuple[str, ...],
+    *args: str,
+    script: Path = SCRIPT,
+    timeout_seconds: float = 60.0,
+    retry_pause: int | None = 0,
+    outage_seconds: int = 0,
+    triplet: str = TRIPLET,
+    vcpkg_root: Path | None = None,
+) -> ScriptRun:
+    """Run one script against a fresh vcpkg fixture within an outer deadline.
+
+    Retries follow without a pause unless `retry_pause` says otherwise.
+    """
+    pwsh = pwsh_or_skip()
+    stub_dir, env_file, env = _prepare_stub_env(
+        tmp_path, modes, outage_seconds, triplet, vcpkg_root
+    )
+    argv = [pwsh, "-NoProfile", "-NonInteractive", "-File", str(script), "-Triplet", triplet]
+    if retry_pause is not None:
+        argv += ["-RetryPauseSeconds", str(retry_pause)]
     result = run_command(
         [*argv, *args],
         allowed_executables=[pwsh],
@@ -338,15 +405,18 @@ def run_script(
         timeout_seconds=timeout_seconds,
     )
     calls = stub_dir / "calls"
+    call_count = int(calls.read_text(encoding="utf-8")) if calls.exists() else 0
     return ScriptRun(
         returncode=result.returncode,
         output=str(result.stdout),
-        calls=int(calls.read_text(encoding="utf-8")) if calls.exists() else 0,
+        calls=call_count,
         children=recorded_children(stub_dir),
         exports=tuple(env_file.read_text(encoding="utf-8").splitlines()),
         roots=tuple(
             int(path.read_text(encoding="utf-8")) for path in sorted(stub_dir.glob("root*"))
         ),
+        binary_sources=recorded_env_values(stub_dir, "binary_sources", call_count),
+        asset_sources=recorded_env_values(stub_dir, "asset_sources", call_count),
     )
 
 
@@ -381,7 +451,7 @@ def test_a_hung_attempt_is_stopped_with_its_children_and_tried_again(
     run = run_script(tmp_path, ("hang", "ok"), "-AttemptSeconds", "2")
     try:
         assert (run.returncode, run.calls, len(run.children)) == (0, 2, 1), run.output
-        assert "attempt 1 of 2" in run.output
+        assert "attempt 1 of 4" in run.output
         assert "ran past 2 s; stopped it and its child processes" in run.output
         # The stand-in's second call found the child of the first one gone.
         assert not running(run.children[0])
@@ -394,9 +464,11 @@ def test_a_hung_attempt_is_stopped_with_its_children_and_tried_again(
 
 
 def child_left_behind(work: Path, script: Path = SCRIPT) -> ScriptRun:
+    # Two attempts, as in every plant whose second call fails: the count is part of the proof.
     # Keep the helper alive for several polls, then let it exit at 10 s before the 16 s limit.
     # After reparenting, only an earlier poll can have recorded the child.
-    return run_script(work, ("orphan", "ok"), "-AttemptSeconds", "16", script=script)
+    limits = ("-AttemptSeconds", "16", "-Attempts", "2")
+    return run_script(work, ("orphan", "ok"), *limits, script=script)
 
 
 def test_a_child_left_behind_by_its_exited_parent_is_stopped(tmp_path: Path) -> None:
@@ -462,7 +534,8 @@ def test_a_retry_next_to_a_live_child_of_the_attempt_before_fails(
     )
     work = tmp_path / "work"
     work.mkdir()
-    run = run_script(work, ("hang", "ok"), "-AttemptSeconds", "2", script=script)
+    limits = ("-AttemptSeconds", "2", "-Attempts", "2")
+    run = run_script(work, ("hang", "ok"), *limits, script=script)
     try:
         assert (run.calls, len(run.children), run.exports) == (2, 1, ()), run.output
         assert run.returncode != 0
@@ -545,6 +618,24 @@ def test_a_poll_after_the_attempt_expired_does_not_cost_the_retry(tmp_path: Path
         stop_children(run)
 
 
+def test_a_hung_first_attempt_is_tried_again_without_a_pause(tmp_path: Path) -> None:
+    run = run_script(tmp_path, ("hang", "ok"), "-AttemptSeconds", "2", retry_pause=5)
+    try:
+        assert (run.returncode, run.calls, len(run.children)) == (0, 2, 1), run.output
+        assert "Waiting " not in run.output
+    finally:
+        stop_children(run)
+
+
+def test_a_hung_later_attempt_is_not_tried_again(tmp_path: Path) -> None:
+    run = run_script(tmp_path, ("fail", "hang", "ok"), "-AttemptSeconds", "2")
+    try:
+        assert (run.calls, len(run.children), run.exports) == (2, 1, ()), run.output
+        assert run.returncode != 0
+    finally:
+        stop_children(run)
+
+
 def test_two_hung_attempts_fail_the_step(tmp_path: Path) -> None:
     run = run_script(tmp_path, ("hang", "hang", "ok"), "-AttemptSeconds", "2")
     try:
@@ -560,7 +651,7 @@ def test_two_hung_attempts_fail_the_step(tmp_path: Path) -> None:
 def test_a_failed_attempt_is_tried_again(tmp_path: Path) -> None:
     run = run_script(tmp_path, ("fail", "ok"))
     assert (run.returncode, run.calls) == (0, 2), run.output
-    assert "attempt 1 of 2 for x64-windows-static-md exited 7" in run.output
+    assert "attempt 1 of 4 for x64-windows-static-md exited 7" in run.output
 
 
 STOP_OF_A_FAILED_ATTEMPT = (
@@ -575,7 +666,7 @@ def test_a_failed_attempt_is_stopped_with_the_child_it_left_before_the_retry(
     run = run_script(tmp_path, ("failchild", "ok"))
     try:
         assert (run.returncode, run.calls, len(run.children)) == (0, 2, 1), run.output
-        assert "attempt 1 of 2 for x64-windows-static-md exited 7" in run.output
+        assert "attempt 1 of 4 for x64-windows-static-md exited 7" in run.output
         assert "still runs" not in run.output
         assert not running(run.children[0])
     finally:
@@ -667,7 +758,7 @@ def test_a_retry_next_to_the_child_of_a_failed_attempt_fails(tmp_path: Path) -> 
     script = mutant(tmp_path, *STOP_OF_A_FAILED_ATTEMPT)
     work = tmp_path / "work"
     work.mkdir()
-    run = run_script(work, ("failchild", "ok"), script=script)
+    run = run_script(work, ("failchild", "ok"), "-Attempts", "2", script=script)
     try:
         assert (run.calls, len(run.children), run.exports) == (2, 1, ()), run.output
         assert run.returncode != 0
@@ -714,10 +805,48 @@ def test_pkgconf_version_failure_prevents_exports(tmp_path: Path) -> None:
 
 
 def test_attempts_stop_at_the_bound(tmp_path: Path) -> None:
-    run = run_script(tmp_path, ("fail", "fail", "ok"))
+    run = run_script(tmp_path, ("fail", "fail", "fail", "fail", "ok"))
+    assert (run.calls, run.exports) == (4, ()), run.output
+    assert run.returncode != 0
+    assert f"vcpkg install failed for {TRIPLET} after 4 attempt(s)" in run.output
+
+
+MIN_OUTAGE_ATTEMPTS = 3
+RETRY_SLEEP = ("        Start-Sleep -Seconds $pause\n", "")
+
+
+def test_the_retries_outlast_a_download_server_that_answers_503(tmp_path: Path) -> None:
+    run = run_script(tmp_path, ("outage",) * 4, retry_pause=2, outage_seconds=15)
+    assert (run.returncode, len(run.exports)) == (0, 2), run.output
+    assert run.calls >= MIN_OUTAGE_ATTEMPTS, run.output
+    assert "status code 503" in run.output
+    waits = [f"Waiting {seconds} s before vcpkg install attempt" for seconds in (2, 6)]
+    assert all(wait in run.output for wait in waits), run.output
+
+
+def test_retries_without_a_pause_do_not_outlast_the_503(tmp_path: Path) -> None:
+    script = mutant(tmp_path, *RETRY_SLEEP)
+    run = run_script(tmp_path, ("outage",) * 4, script=script, retry_pause=2, outage_seconds=15)
+    assert (run.calls, run.exports) == (4, ()), run.output
+    assert run.returncode != 0
+
+
+def test_a_late_failure_is_not_tried_a_third_time(tmp_path: Path) -> None:
+    """The time already used counts: 39 s fits the 40 s limit, but not after the first 13 s."""
+    limits = ("-AttemptSeconds", "20", "-StopSeconds", "20")
+    run = run_script(tmp_path, ("fail", "fail", "ok"), *limits, retry_pause=13)
     assert (run.calls, run.exports) == (2, ()), run.output
     assert run.returncode != 0
-    assert f"vcpkg install failed for {TRIPLET} after 2 attempt(s)" in run.output
+    assert "Waiting 13 s before vcpkg install attempt 2 of 4" in run.output
+
+
+def test_the_first_pause_is_cut_to_the_time_left(tmp_path: Path) -> None:
+    seconds = 5
+    limits = ("-AttemptSeconds", str(seconds), "-StopSeconds", str(seconds))
+    run = run_script(tmp_path, ("fail", "ok"), *limits, retry_pause=300)
+    assert (run.returncode, run.calls) == (0, 2), run.output
+    wait = re.search(r"Waiting (\d+) s before vcpkg install attempt 2 of 4", run.output)
+    assert wait is None or int(wait.group(1)) < 2 * seconds, run.output
 
 
 def test_one_attempt_is_not_tried_again(tmp_path: Path) -> None:
@@ -730,7 +859,9 @@ def test_one_attempt_is_not_tried_again(tmp_path: Path) -> None:
 def test_bounds_outside_their_range_are_refused_by_name(tmp_path: Path) -> None:
     for name, value in (
         ("Attempts", "0"),
-        ("Attempts", "4"),
+        ("Attempts", "6"),
+        ("RetryPauseSeconds", "-1"),
+        ("RetryPauseSeconds", "301"),
         ("AttemptSeconds", "0"),
         ("AttemptSeconds", "3601"),
         ("StopSeconds", "0"),
@@ -738,7 +869,7 @@ def test_bounds_outside_their_range_are_refused_by_name(tmp_path: Path) -> None:
     ):
         case = tmp_path / f"{name}-{value}"
         case.mkdir()
-        run = run_script(case, ("ok",), f"-{name}", value)
+        run = run_script(case, ("ok",), f"-{name}", value, retry_pause=None)
         assert (run.calls, run.exports) == (0, ()), (name, value, run.output)
         assert run.returncode != 0, (name, value)
         assert f"Cannot validate argument on parameter '{name}'" in run.output, run.output
@@ -746,7 +877,9 @@ def test_bounds_outside_their_range_are_refused_by_name(tmp_path: Path) -> None:
 
 def test_bounds_at_the_edge_of_their_range_are_accepted(tmp_path: Path) -> None:
     for name, value in (
-        ("Attempts", "3"),
+        ("Attempts", "5"),
+        ("RetryPauseSeconds", "0"),
+        ("RetryPauseSeconds", "300"),
         ("AttemptSeconds", "1"),
         ("AttemptSeconds", "3600"),
         ("StopSeconds", "1"),
@@ -754,7 +887,7 @@ def test_bounds_at_the_edge_of_their_range_are_accepted(tmp_path: Path) -> None:
     ):
         case = tmp_path / f"{name}-{value}"
         case.mkdir()
-        run = run_script(case, ("ok",), f"-{name}", value)
+        run = run_script(case, ("ok",), f"-{name}", value, retry_pause=None)
         assert (run.returncode, run.calls, len(run.exports)) == (0, 1, 2), (
             name,
             run.output,
@@ -765,10 +898,11 @@ def test_bounds_at_the_edge_of_their_range_are_accepted(tmp_path: Path) -> None:
     assert "Cannot validate argument on parameter 'AttemptSeconds'" in run.output
 
 
-def test_the_defaults_are_two_attempts_of_900_seconds_and_a_60_second_stop() -> None:
+def test_the_defaults_of_the_limits_and_the_pause() -> None:
     script = SCRIPT.read_text(encoding="utf-8")
     assert "[int]$AttemptSeconds = 900," in script
-    assert "[int]$Attempts = 2," in script
+    assert "[int]$Attempts = 4," in script
+    assert "[int]$RetryPauseSeconds = 30," in script
     assert "[int]$StopSeconds = 60\n" in script
     assert "$PollMilliseconds = 2000\n" in script
 
@@ -1476,7 +1610,7 @@ def test_an_install_without_the_triplet_on_pkgconf_fails(tmp_path: Path) -> None
     script = mutant(tmp_path, '"pkgconf:$Triplet"', "'pkgconf'")
     work = tmp_path / "work"
     work.mkdir()
-    run = run_script(work, ("ok", "ok"), script=script)
+    run = run_script(work, ("ok", "ok"), "-Attempts", "2", script=script)
     assert (run.calls, run.exports) == (2, ()), run.output
     assert run.returncode != 0
     assert f"unexpected arguments: install zimg:{TRIPLET} pkgconf\n" in run.output
@@ -1693,6 +1827,18 @@ STOP_ABORTS = (
     '        $Stop.Errors.Add("$Phase process table read failed: $($_.Exception.Message)")',
     '        throw "$Phase process table read failed: $($_.Exception.Message)"',
 )
+# Ends the attempt right after its first complete poll read, whatever the clock says.
+ONE_POLL = (
+    """            Add-ProcessTree -Root $Root -Seen $Seen -Unidentified $Unidentified
+        }
+        catch {
+            throw "poll process table read failed""",
+    """            Add-ProcessTree -Root $Root -Seen $Seen -Unidentified $Unidentified
+            return $false
+        }
+        catch {
+            throw "poll process table read failed""",
+)
 DETACH_OUTPUT = (
     " -NoNewWindow -PassThru",
     " -PassThru -RedirectStandardOutput (Join-Path $env:STUB_DIR 'vcpkg-out')"
@@ -1703,9 +1849,11 @@ DETACH_OUTPUT = (
 def test_process_table_read_failure_still_stops_the_tree(tmp_path: Path) -> None:
     # A plant that aborts cleanup leaves vcpkg live. Keep its pipes separate
     # so the harness can observe the step's error and then tear down the stand-in.
-    # The final case leaves room for one poll read (at 2 s) before the attempt expires: the
-    # attempt then gives up without another poll, so the planted second read is the stop's.
-    for phase, seconds, abort in (("poll", "5", POLL_ABORTS), ("final", "3", STOP_ABORTS)):
+    # The second read is the planted one. The final case ends the attempt after one poll read,
+    # so its second read is the stop's. Neither case depends on how fast the machine is: the
+    # attempt limit is far above the two polls.
+    seconds = "60"
+    for phase, abort, ending in (("poll", POLL_ABORTS, ()), ("final", STOP_ABORTS, (ONE_POLL,))):
         for cleanup in (True, False):
             case = tmp_path / f"{phase}-{cleanup}"
             case.mkdir()
@@ -1716,7 +1864,13 @@ def test_process_table_read_failure_still_stops_the_tree(tmp_path: Path) -> None
                 "if ($member -eq $Root.Process) { $member.Kill() } else { $member.Kill($true) }",
             )
             script = mutant(
-                case, *SECOND_READ_THROWS, READ_COUNTER, root_only, DETACH_OUTPUT, *plant
+                case,
+                *SECOND_READ_THROWS,
+                READ_COUNTER,
+                root_only,
+                DETACH_OUTPUT,
+                *ending,
+                *plant,
             )
             run = run_mutant_attempt(case, script, "-AttemptSeconds", seconds, mode="hang3")
             try:
@@ -1759,25 +1913,33 @@ LINUX_READ = "            return Read-LinuxProcessRecord -Id $Process.Id"
 
 
 def test_a_reaped_launched_root_allows_retry(tmp_path: Path) -> None:
-    """Wait for the failed root to be reaped before reading its stat record."""
-    script = mutant(
-        tmp_path,
-        LINUX_READ,
-        """            if ($HoldHandle -and $attempt -eq 1) {
+    """Reap the failed root before its stat record is opened, or before it is read."""
+    for name in ("before-open", "between-open-and-read"):
+        opened = name == "between-open-and-read"
+        case = tmp_path / name
+        case.mkdir()
+        hold = '$early = [IO.File]::OpenRead("/proc/$($Process.Id)/stat")' if opened else ""
+        read = "$null = $early.ReadByte()" if opened else ""
+        script = mutant(
+            case,
+            LINUX_READ,
+            f"""            if ($HoldHandle -and $attempt -eq 1) {{
+                {hold}
                 New-Item -ItemType File -Path (Join-Path $env:STUB_DIR 'release-fail') | Out-Null
-                if (!$Process.WaitForExit(5000)) { throw "fixture root did not exit" }
-            }
+                if (!$Process.WaitForExit(5000)) {{ throw "fixture root did not exit" }}
+                {read}
+            }}
 """ + LINUX_READ,
-        (
-            ATTEMPT_LOOP,
-            "New-Item -ItemType File -Path (Join-Path $env:STUB_DIR 'hold-fail') | Out-Null\n"
-            + ATTEMPT_LOOP,
-        ),
-    )
-    run = run_mutant_attempt(tmp_path, script, mode="fail")
-    assert (run.returncode, run.calls) == (0, 2), run.output
-    assert "exited 7" in run.diagnostic
-    assert "could not verify identity" not in run.diagnostic
+            (
+                ATTEMPT_LOOP,
+                "New-Item -ItemType File -Path (Join-Path $env:STUB_DIR 'hold-fail') | Out-Null\n"
+                + ATTEMPT_LOOP,
+            ),
+        )
+        run = run_mutant_attempt(case, script, mode="fail")
+        assert (run.returncode, run.calls) == (0, 2), f"{name}: {run.output}"
+        assert "exited 7" in run.diagnostic, name
+        assert "could not verify identity" not in run.diagnostic, name
 
 
 MISSING_ROOT_STAT = (
@@ -1791,15 +1953,25 @@ MISSING_ROOT_STAT = (
 
 def test_a_missing_stat_for_a_live_launched_root_withholds_retry(tmp_path: Path) -> None:
     """Keep the identity failure when a missing stat record cannot confirm exit."""
-    script = mutant(tmp_path, *MISSING_ROOT_STAT)
-    run = run_mutant_attempt(tmp_path, script, "-AttemptSeconds", "2", mode="rootonly")
-    try:
-        assert (run.returncode, run.calls) == (1, 1), run.output
-        assert len(run.roots) == 1, run.output
-        assert f"could not verify identity of vcpkg process {run.roots[0]}" in run.diagnostic
-        assert "planted missing proc entry" in run.diagnostic
-    finally:
-        stop_children(run)
+    anchor, plant = MISSING_ROOT_STAT
+    planted = '[System.IO.DirectoryNotFoundException]::new("planted missing proc entry")'
+    assert planted in plant
+    errors = {
+        "no-directory": planted,
+        "no-such-process": '[System.IO.IOException]::new("planted missing proc entry", 3)',
+    }
+    for name, error in errors.items():
+        case = tmp_path / name
+        case.mkdir()
+        script = mutant(case, anchor, plant.replace(planted, error))
+        run = run_mutant_attempt(case, script, "-AttemptSeconds", "2", mode="rootonly")
+        try:
+            assert (run.returncode, run.calls) == (1, 1), f"{name}: {run.output}"
+            assert len(run.roots) == 1, f"{name}: {run.output}"
+            assert f"could not verify identity of vcpkg process {run.roots[0]}" in run.diagnostic
+            assert "planted missing proc entry" in run.diagnostic, name
+        finally:
+            stop_children(run)
 
 
 def test_a_missing_stat_and_status_error_are_reported_together(tmp_path: Path) -> None:
@@ -1953,7 +2125,8 @@ def test_strict_mode_still_stops_the_root_when_its_start_time_read_fails(tmp_pat
         )
         wrapper = case / "strict.ps1"
         wrapper.write_text(
-            "param([string]$Triplet, [int]$AttemptSeconds, [int]$StopSeconds)\n"
+            "param([string]$Triplet, [int]$AttemptSeconds, [int]$StopSeconds, "
+            "[int]$RetryPauseSeconds)\n"
             "Set-StrictMode -Version Latest\n"
             f'& "$PSScriptRoot/{script.name}" @PSBoundParameters\n',
             encoding="utf-8",
@@ -2004,7 +2177,7 @@ def test_strict_mode_walks_and_stops_a_child_tree(tmp_path: Path) -> None:
         script = mutant(case, old, new)
         wrapper = case / "strict.ps1"
         wrapper.write_text(
-            "param([string]$Triplet, [int]$Attempts)\n"
+            "param([string]$Triplet, [int]$Attempts, [int]$RetryPauseSeconds)\n"
             "Set-StrictMode -Version Latest\n"
             f'& "$PSScriptRoot/{script.name}" @PSBoundParameters\n',
             encoding="utf-8",
@@ -2406,3 +2579,275 @@ def test_missing_candidate_still_requires_final_scan(tmp_path: Path) -> None:
     run = run_script(work, ("ok",), script=script)
     assert run.returncode != 0 and not run.exports, run.output
     assert "final process table read failed: planted final scan failure" in run.diagnostic
+
+
+def _isolated_git_env() -> dict[str, str]:
+    """Build a Git subprocess environment isolated from caller, global, and system configs."""
+    return {
+        **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t",
+    }
+
+
+def _write_port_manifest(
+    vcpkg_root: Path, port: str, payload: Mapping[str, object] | str | None
+) -> None:
+    """Write or omit one vcpkg port manifest under ports/<port>/vcpkg.json."""
+    if payload is None:
+        return
+    port_dir = vcpkg_root / "ports" / port
+    port_dir.mkdir(parents=True, exist_ok=True)
+    raw = payload if isinstance(payload, str) else json.dumps(payload)
+    (port_dir / "vcpkg.json").write_text(raw, encoding="utf-8")
+
+
+def init_vcpkg_repo(
+    vcpkg_root: Path,
+    zimg_manifest: Mapping[str, object] | str | None,
+    pkgconf_manifest: Mapping[str, object] | str | None,
+    *,
+    extra_commit: bool = False,
+) -> str:
+    """Create an isolated vcpkg Git repository with port manifests and return HEAD."""
+    env = _isolated_git_env()
+    vcpkg_root.mkdir(parents=True, exist_ok=True)
+    _write_port_manifest(vcpkg_root, "zimg", zimg_manifest)
+    _write_port_manifest(vcpkg_root, "pkgconf", pkgconf_manifest)
+    (vcpkg_root / "README").write_text("vcpkg fixture\n", encoding="utf-8")
+    for git_args in (
+        ("init", "-q"),
+        ("add", "-A"),
+        ("commit", "-q", "-m", "init"),
+    ):
+        run_command(
+            [GIT, "-C", str(vcpkg_root), *git_args],
+            allowed_executables=(GIT,),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout_seconds=30,
+        )
+    if extra_commit:
+        (vcpkg_root / "README").write_text("vcpkg fixture v2\n", encoding="utf-8")
+        run_command(
+            [GIT, "-C", str(vcpkg_root), "commit", "-qam", "second"],
+            allowed_executables=(GIT,),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout_seconds=30,
+        )
+    head = run_command(
+        [GIT, "-C", str(vcpkg_root), "rev-parse", "HEAD"],
+        allowed_executables=(GIT,),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout_seconds=30,
+    ).stdout
+    return str(head).strip()
+
+
+def test_cache_root_creates_folders_and_sets_exact_vcpkg_cache_variables(
+    tmp_path: Path,
+) -> None:
+    """With -CacheRoot, both directories exist, file counts print, and vcpkg receives exact sources."""
+    empty_case = tmp_path / "empty"
+    empty_case.mkdir()
+    cache_root = tmp_path / "vcpkg-cache"
+    expected_binary = f"clear;files,{cache_root / 'binary'},readwrite"
+    expected_assets = f"clear;x-azurl,file://{(cache_root / 'assets').as_posix()}/,,readwrite"
+    run = run_script(empty_case, ("ok",), "-CacheRoot", str(cache_root))
+    assert (run.returncode, run.calls) == (0, 1), run.output
+    assert (cache_root / "binary").is_dir()
+    assert (cache_root / "assets").is_dir()
+    assert run.binary_sources == (expected_binary,)
+    assert run.asset_sources == (expected_assets,)
+    assert "x-block-origin" not in (run.asset_sources[0] or "")
+    assert "x-gha" not in (run.binary_sources[0] or "")
+    assert f"vcpkg cache at {cache_root}: 0 binary file(s), 0 asset file(s)" in run.output
+    assert all(
+        not line.startswith(("VCPKG_BINARY_SOURCES=", "X_VCPKG_ASSET_SOURCES="))
+        for line in run.exports
+    )
+
+    seeded_case = tmp_path / "seeded"
+    seeded_case.mkdir()
+    (cache_root / "binary" / "ab").mkdir(parents=True, exist_ok=True)
+    (cache_root / "binary" / "ab" / "pkg.zip").write_bytes(b"z")
+    (cache_root / "assets" / "sha512-a").write_bytes(b"a")
+    (cache_root / "assets" / "sha512-b").write_bytes(b"b")
+    seeded = run_script(seeded_case, ("ok",), "-CacheRoot", str(cache_root))
+    assert (seeded.returncode, seeded.calls) == (0, 1), seeded.output
+    assert f"vcpkg cache at {cache_root}: 1 binary file(s), 2 asset file(s)" in seeded.output
+
+
+def test_without_cache_root_neither_vcpkg_cache_variable_is_set(tmp_path: Path) -> None:
+    """Without -CacheRoot, the script sets neither VCPKG_BINARY_SOURCES nor X_VCPKG_ASSET_SOURCES."""
+    guard = "if ($PSBoundParameters.ContainsKey('CacheRoot')) {\n    Initialize-VcpkgCache -RootPath $CacheRoot\n}"
+    unconditional = f"Initialize-VcpkgCache -RootPath '{tmp_path / 'forced'}'"
+    for force_cache in (False, True):
+        case = tmp_path / str(force_cache)
+        case.mkdir()
+        script = mutant(case, guard, unconditional) if force_cache else SCRIPT
+        run = run_script(case, ("ok",), script=script)
+        assert (run.returncode, run.calls) == (0, 1), run.output
+        if force_cache:
+            assert run.binary_sources != (None,)
+            assert run.asset_sources != (None,)
+        else:
+            assert run.binary_sources == (None,)
+            assert run.asset_sources == (None,)
+            assert "vcpkg cache at " not in run.output
+
+
+def test_print_cache_key_formats_commit_triplet_and_port_versions(tmp_path: Path) -> None:
+    """-PrintCacheKey combines triplet, vcpkg HEAD, and port versions including port-version."""
+    base_case = tmp_path / "base"
+    base_case.mkdir()
+    commit = init_vcpkg_repo(
+        base_case / "vcpkg",
+        {"name": "zimg", "version": "3.0.6"},
+        {"name": "pkgconf", "version-semver": "2.4.3", "port-version": 2},
+    )
+    base = run_script(base_case, (), "-PrintCacheKey")
+    assert (base.returncode, base.calls, base.exports) == (0, 0, ()), base.output
+    assert base.output.strip() == f"vmaf-zimg-vcpkg-v1-{TRIPLET}-{commit}-3.0.6-2.4.3-2"
+
+
+def test_print_cache_key_changes_with_triplet_commit_and_port_versions(tmp_path: Path) -> None:
+    """Changing triplet, vcpkg commit, or either port version produces a distinct cache key."""
+    base_case = tmp_path / "base"
+    base_case.mkdir()
+    commit = init_vcpkg_repo(
+        base_case / "vcpkg",
+        {"name": "zimg", "version": "3.0.6"},
+        {"name": "pkgconf", "version-semver": "2.4.3", "port-version": 2},
+    )
+    base_key = run_script(base_case, (), "-PrintCacheKey").output.strip()
+
+    alt_triplet_case = tmp_path / "triplet"
+    alt_triplet_case.mkdir()
+    alt_triplet = run_script(
+        alt_triplet_case,
+        (),
+        "-PrintCacheKey",
+        triplet="arm64-windows-static-md",
+        vcpkg_root=base_case / "vcpkg",
+    )
+    assert alt_triplet.returncode == 0, alt_triplet.output
+    assert alt_triplet.output.strip() != base_key
+    assert "arm64-windows-static-md" in alt_triplet.output.strip()
+
+    new_commit_case = tmp_path / "commit"
+    new_commit_case.mkdir()
+    commit2 = init_vcpkg_repo(
+        new_commit_case / "vcpkg",
+        {"name": "zimg", "version": "3.0.6"},
+        {"name": "pkgconf", "version-semver": "2.4.3", "port-version": 2},
+        extra_commit=True,
+    )
+    assert commit2 != commit
+    moved_commit = run_script(new_commit_case, (), "-PrintCacheKey")
+    assert moved_commit.returncode == 0, moved_commit.output
+    assert moved_commit.output.strip() != base_key
+
+    for slug, zimg_manifest, pkgconf_manifest, expected_tail in (
+        (
+            "zimg-ver",
+            {"name": "zimg", "version-date": "2026-12-01"},
+            {"name": "pkgconf", "version-semver": "2.4.3", "port-version": 2},
+            "-2026-12-01-2.4.3-2",
+        ),
+        (
+            "pkgconf-ver",
+            {"name": "zimg", "version": "3.0.6#1"},
+            {"name": "pkgconf", "version-string": "2.5.0"},
+            "-3.0.6-1-2.5.0",
+        ),
+    ):
+        case = tmp_path / slug
+        case.mkdir()
+        init_vcpkg_repo(case / "vcpkg", zimg_manifest, pkgconf_manifest)
+        moved = run_script(case, (), "-PrintCacheKey")
+        assert moved.returncode == 0, moved.output
+        assert moved.output.strip().endswith(expected_tail)
+        assert moved.output.strip() != base_key
+
+
+def test_print_cache_key_exits_nonzero_on_missing_or_unreadable_manifest(
+    tmp_path: Path,
+) -> None:
+    """-PrintCacheKey fails closed when vcpkg.json is missing or holds an unreadable version."""
+    cases: tuple[tuple[str, dict[str, object] | str | None, dict[str, object] | None, str], ...] = (
+        ("missing-zimg", None, {"name": "pkgconf", "version": "2.4.3"}, "missing vcpkg port"),
+        ("missing-pkgconf", {"name": "zimg", "version": "3.0.6"}, None, "missing vcpkg port"),
+        (
+            "no-version",
+            {"name": "zimg"},
+            {"name": "pkgconf", "version": "2.4.3"},
+            "missing version",
+        ),
+        (
+            "empty-ver",
+            {"name": "zimg", "version": "  "},
+            {"name": "pkgconf", "version": "2.4.3"},
+            "unreadable version",
+        ),
+        ("bad-json", "{unclosed", {"name": "pkgconf", "version": "2.4.3"}, "Conversion from JSON"),
+        (
+            "bad-port-ver",
+            {"name": "zimg", "version": "3.0.6", "port-version": ""},
+            {"name": "pkgconf", "version": "2.4.3"},
+            "unreadable port-version",
+        ),
+    )
+    for name, zimg_manifest, pkgconf_manifest, expected_error in cases:
+        case = tmp_path / name
+        case.mkdir()
+        init_vcpkg_repo(case / "vcpkg", zimg_manifest, pkgconf_manifest)
+        run = run_script(case, (), "-PrintCacheKey")
+        assert (run.calls, run.exports) == (0, ()), (name, run.output)
+        assert run.returncode != 0, (name, run.output)
+        assert expected_error in run.diagnostic, (name, run.diagnostic)
+        assert not run.output.strip().startswith("vmaf-zimg-vcpkg-v1-"), (name, run.output)
+
+
+def test_print_cache_key_exits_nonzero_on_git_failure(tmp_path: Path) -> None:
+    """-PrintCacheKey exits non-zero when VCPKG_INSTALLATION_ROOT is not a Git repository."""
+    git_fail = tmp_path / "no-git"
+    git_fail.mkdir()
+    _write_port_manifest(git_fail / "vcpkg", "zimg", {"name": "zimg", "version": "3.0.6"})
+    _write_port_manifest(git_fail / "vcpkg", "pkgconf", {"name": "pkgconf", "version": "2.4.3"})
+    no_git_run = run_script(git_fail, (), "-PrintCacheKey")
+    assert (no_git_run.calls, no_git_run.exports) == (0, ()), no_git_run.output
+    assert no_git_run.returncode != 0, no_git_run.output
+    assert "git rev-parse HEAD failed" in no_git_run.diagnostic, no_git_run.diagnostic
+
+
+def test_vcpkg_always_failing_with_cache_root_still_exits_nonzero_after_all_attempts(
+    tmp_path: Path,
+) -> None:
+    """A persistent failure with -CacheRoot runs all bounded attempts and fails the step."""
+    cache_root = tmp_path / "vcpkg-cache"
+    run = run_script(
+        tmp_path,
+        ("fail", "fail", "fail", "fail", "ok"),
+        "-CacheRoot",
+        str(cache_root),
+    )
+    assert (run.calls, run.exports) == (4, ()), run.output
+    assert run.returncode != 0
+    assert f"vcpkg install failed for {TRIPLET} after 4 attempt(s)" in run.output
+    expected_binary = f"clear;files,{cache_root / 'binary'},readwrite"
+    expected_assets = f"clear;x-azurl,file://{(cache_root / 'assets').as_posix()}/,,readwrite"
+    assert run.binary_sources == (expected_binary,) * 4
+    assert run.asset_sources == (expected_assets,) * 4

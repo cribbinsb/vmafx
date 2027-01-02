@@ -287,6 +287,66 @@ class DcoPrePushHookContractTest(unittest.TestCase):
         self.assertIs(hook["always_run"], True)
         self.assertIs(hook["pass_filenames"], False)
 
+    def test_missing_signoff_stops_the_push_before_the_test_suites(self) -> None:
+        """The check is the first hook of the stage and ends the run when it fails.
+
+        pre-commit runs the hooks in the order of the file. On #3602 the suites
+        ran for 31 minutes before a missing sign-off was reported.
+        """
+        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        first = config["repos"][0]["hooks"][0]
+        self.assertEqual(first["id"], "dco-sign-off")
+        self.assertIs(first["fail_fast"], True)
+        for signoff in (False, True):
+            with self.subTest(signoff=signoff):
+                self.assertIs(self.later_hook_ran(first, signoff=signoff), signoff)
+
+    def later_hook_ran(self, first: dict[str, object], *, signoff: bool) -> bool:
+        """Run pre-commit's push stage with ``first`` and a stand-in for the suites after it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout = Path(tmp) / "repo"
+            checkout.mkdir()
+            repo = fx.Repo(checkout)
+            repo.git(["checkout", "-q", "-b", "feature"])
+            repo.commit("fix: one", fx.HUMAN, signoff=signoff)
+            marker = Path(tmp) / "suite-ran"
+            entry = shlex.join([sys.executable, "-I", str(fx.GATE), "--merge-base", "main"])
+            touch = f"import pathlib; pathlib.Path({str(marker)!r}).touch()"
+            suite = {
+                **first,
+                "id": "suite",
+                "name": "suite",
+                "entry": shlex.join([sys.executable, "-c", touch]),
+            }
+            hooks = [{**first, "entry": entry}, suite]
+            config = Path(tmp) / "config.yaml"
+            config.write_text(
+                yaml.safe_dump({"repos": [{"repo": "local", "hooks": hooks}]}), encoding="utf-8"
+            )
+            stage = ["run", "--config", str(config), "--hook-stage", "pre-push"]
+            refs = ["--from-ref", "main", "--to-ref", "HEAD"]
+            done = run(
+                [sys.executable, "-m", "pre_commit", *stage, *refs],
+                allowed_executables=(sys.executable,),
+                cwd=repo.path,
+                env={**fx.clean_env(), "PRE_COMMIT_HOME": str(Path(tmp) / "cache")},
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout_seconds=fx.SCRIPT_TIMEOUT_S,
+            )
+            self.assertEqual(done.returncode, 0 if signoff else 1, done.stdout + done.stderr)
+            self.assertIn("DCO sign-off on outgoing commits", done.stdout)
+            return marker.exists()
+
+    def test_lefthook_runs_the_framework_stage_before_the_audits(self) -> None:
+        """Only the two quick ref checks run before the stage that starts with the DCO check."""
+        config = yaml.safe_load((ROOT / "lefthook.yml").read_text(encoding="utf-8"))
+        commands = config["pre-push"]["commands"]
+        ranked = {name: c["priority"] for name, c in commands.items() if "priority" in c}
+        self.assertEqual(ranked, {"tag-guard": 1, "adr-body-freeze": 2, "framework-hooks": 3})
+        self.assertIs(config["pre-push"]["parallel"], False)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@ paths:
   - core/test/test.h
   - core/test/mu_table.h
   - core/test/meson.build
+  - core/test/test_win32_pthread_shim_contract.py
 invariant: Tests follow test.h; readability-function-size 15 branches, HISS-04 60-line cap; clean up before asserting.
 ---
 <!-- markdownlint-disable MD013 -->

@@ -59,3 +59,14 @@ serialize arbitrary editors or Git operations that ignore the lock.
 - [ADR-1142](1142-whole-codebase-standards.md).
 - [Thread-pool research](../research/2041-thread-pool-backpressure.md).
 - `req` (2026-09-08): “we are getting close to rc1, it must be close to perfect”.
+
+### Status update 2027-01-01: `tus` counts the measured source list
+
+The 2026-09-08 consequence that scoped writes retain the original `tus` no
+longer holds. `tus` has one meaning: the number of translation units listed in
+`measured_sources`. Full and scoped baseline writers derive it from that list,
+so adding a source or dropping a deleted source updates the list and `tus`
+together. The checked-in baselines and a regression test enforce
+`tus == len(measured_sources)`, and loading a baseline with a mismatched count
+fails closed. Generator and tool metadata still describe the last full
+measurement.

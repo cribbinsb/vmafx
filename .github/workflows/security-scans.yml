@@ -64,7 +64,7 @@ jobs:
       # pull limit failed this job, run 37989639868). Same digest as on
       # Docker Hub; scripts/ci/tests/test_docker_hub_mirror.py refuses a
       # job container, service or docker:// step on Docker Hub.
-      image: mirror.gcr.io/semgrep/semgrep:latest@sha256:6e1b04340e60e910fbb4ddbf3c857ab0918f064417ad5ac530014ccb3cf8c8f1
+      image: mirror.gcr.io/semgrep/semgrep:latest@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Run semgrep (local rules — gate on ERRORs)

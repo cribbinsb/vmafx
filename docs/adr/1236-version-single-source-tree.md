@@ -85,3 +85,12 @@ is unchanged; read the corrections here.
   declared 0.0.1 while src/vmaftune/__init__.py decl`: Path
   `src/vmaftune/__init__.py` does not exist on origin/master; the file is
   located at `tools/vmaf-tune/src/vmaftune/__init__.py.`.
+
+### Status update 2026-12-25: Renovate reads both copies of the floors
+
+`renovate.json` no longer lists `python/requirements.txt` in `ignorePaths`. The
+entry kept Renovate from opening two pull requests for one floor, but it also
+left the derived file behind on every bump, and the single-source gate then
+failed. The Python groups now name every Python manager, so one pull request
+moves both files. `python/pyproject.toml` stays the owner, and
+`make python-deps-sync` still derives the copy.

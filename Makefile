@@ -319,6 +319,7 @@ docs-render:
 	@bash scripts/docs/generate-adr-by-tag.sh --write
 	@python3 scripts/docs/generate-record-titles.py --write
 	@bash scripts/docs/concat-rebase-notes.sh --write
+	@python3 scripts/docs/state_fragments.py --write
 
 docs-render-check:
 	@echo "--- changelog.d/ vs CHANGELOG.md ---"
@@ -329,6 +330,8 @@ docs-render-check:
 	@python3 scripts/docs/generate-record-titles.py --check
 	@echo "--- docs/rebase-notes.d/ vs docs/rebase-notes.md ---"
 	@bash scripts/docs/concat-rebase-notes.sh --check
+	@echo "--- docs/state.d/ vs docs/state.md ---"
+	@python3 scripts/docs/state_fragments.py --check
 
 # Fragment-tree check (ADR-0221, ADR-2197). Verifies the fragments themselves
 # (changelog sections, ADR index rows, rebase-note headings) but not the
@@ -355,6 +358,8 @@ docs-fragments-check:
 	@python3 scripts/docs/check-adr-index.py
 	@echo "--- docs/rebase-notes.d/ fragments ---"
 	@bash scripts/docs/concat-rebase-notes.sh --lint
+	@echo "--- docs/state.d/ fragments (ADR-3668) ---"
+	@python3 scripts/docs/state_fragments.py --lint
 	@echo "--- scripts/ci/exact_twins.d/ vs docs/development/cross-backend-exact-twins.md ---"
 	@python3 scripts/docs/generate-exact-twins.py --check
 	@echo "--- scripts/ci/exact_twins.d/ vs core/src/vmafx/exactness_gen.c (ADR-2073) ---"

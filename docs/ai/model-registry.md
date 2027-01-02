@@ -51,7 +51,7 @@ schema rejects unknown properties (`additionalProperties: false`).
 | --- | --- | --- |
 | `id` | yes | Stable identifier, `^[a-z0-9][a-z0-9_-]*$`, at most 64 characters. |
 | `kind` | yes | `fr`, `nr` or `filter`. |
-| `onnx` | yes | ONNX path relative to `model/tiny/`. |
+| `onnx` | yes | ONNX file name in `model/tiny/`, with no directory part. |
 | `sha256` | yes | Lowercase hex, 64 characters, of the exact ONNX bytes. A mismatch against the on-disk file is a hard error. |
 | `teacher` | yes | VMAF model id under `model/`; `none` = trained without a VMAF teacher; `unknown` = the tree holds no record of one. |
 | `opset` | non-smoke | ONNX opset of the default domain, 7 to 21, as the graph's `opset_import` declares it; the sidecar `opset` carries the same value. The validator checks both against the file and its int8 sibling. |
@@ -62,7 +62,7 @@ schema rejects unknown properties (`additionalProperties: false`).
 | `quant_accuracy_budget_plcc` | no | Maximum PLCC drop versus fp32; the CI `ai-quant-accuracy` job fails a quantised model beyond it. Default 0.01. |
 | `license` | schema version 1 | SPDX identifier. Fork-trained models use `BSD-2-Clause-Patent`, matching libvmaf. Upstream-derived models keep the upstream license verbatim (LPIPS-Sq is `BSD-2-Clause`). |
 | `license_url` | no | URL of the license text. |
-| `sigstore_bundle` | no | Path relative to `model/tiny/`, ending in `.sigstore.json`. |
+| `sigstore_bundle` | no | The ONNX file name plus `.sigstore.json`, with no directory component. The bundle lives beside the registry. |
 | `description` | no | One-line summary, distinct from `notes`. |
 | `notes` | no | Free-text provenance and training recipe, at most 512 characters. |
 | `release_url` | no | HTTPS URL of a release attachment holding the ONNX bytes, for a model not tracked in git; `scripts/ai/fetch-tiny-blobs.sh` downloads it and checks `sha256`. No shipped entry sets it, see [tiny-blob-storage.md](tiny-blob-storage.md). |
@@ -120,14 +120,34 @@ vmaf -r ref.y4m -d dis.y4m \
 
 The loader runs these steps:
 
-1. Look up the model's basename in `model/tiny/registry.json` (alongside the
-   `.onnx` by default).
-2. Read the entry's `sigstore_bundle` path.
-3. Spawn `cosign verify-blob --bundle=<path> --certificate-identity-regexp …
-   --certificate-oidc-issuer https://token.actions.githubusercontent.com <onnx>`
-   with `posix_spawnp(3p)` and an explicit argv array, no shell.
-4. Refuse to load on a non-zero exit, a missing `cosign`, a missing bundle or a
-   missing registry entry.
+1. Parse the full `model/tiny/registry.json` (alongside the `.onnx` by
+   default) and look up the model's basename among the direct elements of the
+   top-level `models` array. Malformed JSON, a repeated or non-array `models`
+   field, or a repeated or non-string `onnx` or `sigstore_bundle` entry field
+   returns `-EBADMSG` — except an `onnx` key missing `:` before any matching
+   entry closes, which still fails closed with `-ENOENT`. Other entry fields
+   are skipped as raw JSON values; run `validate_model_registry.py` for full
+   schema validation.
+2. Append `.sigstore.json` to the caller's ONNX file name. Require
+   `sigstore_bundle` to match that name exactly (`-EINVAL` on mismatch),
+   then resolve the derived name inside the registry directory.
+3. Require the v0.3 Sigstore bundle format and check its one signing
+   certificate: the identity must be the supply-chain workflow on a release
+   tag (or `master`) and the owner ID
+   `340303765` of the `vidiko` organisation
+   ([security.md](security.md#layer-4-signature-verification-opt-in)).
+4. Create a private copy in a mode 0700 temporary directory and spawn
+   `cosign verify-blob` with `--bundle=<private copy>`,
+   `--certificate-identity-regexp …`,
+   `--certificate-oidc-issuer https://token.actions.githubusercontent.com` and
+   the `.onnx` path, through `posix_spawnp(3p)` with an explicit argv array, no
+   shell. The expression is anchored at both ends. `TMPDIR` must be an absolute
+   directory path whose resolved directories from `/` down belong to root or
+   the effective user, and a shared writable directory must have the sticky
+   bit. That check reads owner UID and mode bits only; extended ACLs set by
+   the trusted owner or root are trusted like their mode bits.
+5. Refuse to load on a non-zero exit, a missing `cosign`, a missing bundle, a
+   missing registry entry, or a certificate of another identity or owner.
 
 The flag is off by default for dev-friendliness; production deployments should
 set it. `cosign` must be on `$PATH`; install a prebuilt binary from the

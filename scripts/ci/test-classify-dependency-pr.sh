@@ -500,6 +500,28 @@ DIFF
 expect_exit "human author editing .node-version is NOT exempt" 1 "developer" \
   "feat/node-pin" "${work}/case43_human_node_version.diff"
 
+# Renovate's collector group moves the tag in its source, the generated chart
+# value and the compose stack in one pull request.
+cat >"${work}/case44_collector_group.diff" <<'DIFF'
+api/vmafx-platform.toml
+deploy/compose/observability/compose.yaml
+deploy/helm/vmafx/values.yaml
+DIFF
+expect_exit "OpenTelemetry collector group is exempt" 0 "renovate[bot]" \
+  "renovate/opentelemetry-collector-(all-pins)" "${work}/case44_collector_group.diff"
+
+cat >"${work}/case45_api_sibling.diff" <<'DIFF'
+api/other.toml
+DIFF
+expect_exit "sibling file under api/ is NOT exempt" 1 "renovate[bot]" \
+  "renovate/opentelemetry-collector-(all-pins)" "${work}/case45_api_sibling.diff"
+
+cat >"${work}/case46_human_platform.diff" <<'DIFF'
+api/vmafx-platform.toml
+DIFF
+expect_exit "human author editing api/vmafx-platform.toml is NOT exempt" 1 "developer" \
+  "feat/platform" "${work}/case46_human_platform.diff"
+
 echo ""
 echo "test-classify-dependency-pr: ${pass_count} passed, ${fail_count} failed"
 

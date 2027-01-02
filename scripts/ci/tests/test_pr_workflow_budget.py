@@ -68,13 +68,31 @@ class BudgetTest(unittest.TestCase):
     # --- positive -------------------------------------------------------
 
     def test_checked_in_workflows_fit(self) -> None:
+        """All checked-in pull_request workflows, path-filtered included, fit the budget."""
         names = budget.pr_workflows(budget.WORKFLOW_DIR)
         self.assertLessEqual(len(names), budget.BUDGET, names)
 
     # --- boundary -------------------------------------------------------
 
     def test_exactly_the_budget_passes(self) -> None:
+        """Exactly BUDGET pull_request workflows pass."""
         self.fill(budget.BUDGET)
+        self.assertEqual(len(budget.pr_workflows(self.dir)), budget.BUDGET)
+        self.assertEqual(run(self.dir, budget.BUDGET), 0)
+
+    def test_path_filtered_workflow_counts_at_budget_boundary(self) -> None:
+        """BUDGET - 1 unfiltered workflows plus one path-filtered workflow equal BUDGET."""
+        self.fill(budget.BUDGET - 1)
+        write(
+            self.dir,
+            "tester-image-owner-check.yml",
+            "on:\n  pull_request:\n    paths:\n"
+            '      - "docs/usage/tester-image.md"\n'
+            '      - "scripts/ci/check_tester_image_owner_id.ps1"\n'
+            '      - ".github/workflows/tester-image-owner-check.yml"\n',
+        )
+        self.assertIn("tester-image-owner-check.yml", budget.pr_workflows(self.dir))
+        self.assertEqual(len(budget.pr_workflows(self.dir)), budget.BUDGET)
         self.assertEqual(run(self.dir, budget.BUDGET), 0)
 
     def test_other_events_do_not_count(self) -> None:
@@ -92,6 +110,21 @@ class BudgetTest(unittest.TestCase):
 
     def test_one_over_the_budget_fails(self) -> None:
         self.fill(budget.BUDGET + 1)
+        self.assertEqual(run(self.dir, budget.BUDGET), 1)
+
+    def test_planted_path_filtered_workflow_over_budget_fails(self) -> None:
+        """A path-filtered workflow added on top of BUDGET workflows still exceeds the limit."""
+        self.fill(budget.BUDGET)
+        write(
+            self.dir,
+            "tester-image-owner-check.yml",
+            "on:\n  pull_request:\n    paths:\n"
+            '      - "docs/usage/tester-image.md"\n'
+            '      - "scripts/ci/check_tester_image_owner_id.ps1"\n'
+            '      - ".github/workflows/tester-image-owner-check.yml"\n',
+        )
+        self.assertIn("tester-image-owner-check.yml", budget.pr_workflows(self.dir))
+        self.assertEqual(len(budget.pr_workflows(self.dir)), budget.BUDGET + 1)
         self.assertEqual(run(self.dir, budget.BUDGET), 1)
 
     def test_unreadable_workflow_exits_2(self) -> None:

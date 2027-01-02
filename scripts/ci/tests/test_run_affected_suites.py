@@ -929,7 +929,10 @@ class RunTests(unittest.TestCase):
         self.assertIn("time cap", result.stderr)
 
     def test_load_scaled_slow_suite_passes(self) -> None:
-        self.build({"pkg/tests/test_slow.py": "import time\ndef test_slow():\n    time.sleep(3)\n"})
+        # The suite outlasts the 10 s base cap; the scaled cap leaves 19 s for a slow start.
+        self.build(
+            {"pkg/tests/test_slow.py": "import time\ndef test_slow():\n    time.sleep(11)\n"}
+        )
         output = io.StringIO()
         with patch.object(runner, "read_host_load", return_value=(32.0, 32.0, 16), create=True):
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
@@ -940,13 +943,13 @@ class RunTests(unittest.TestCase):
                         "--python-exe",
                         sys.executable,
                         "--time-cap",
-                        "2",
+                        "10",
                         "--files",
                         "pkg/tests/test_slow.py",
                     ]
                 )
         self.assertEqual(status, 0, output.getvalue())
-        self.assertIn("time cap 6 s", output.getvalue())
+        self.assertIn("time cap 30 s", output.getvalue())
 
     def test_per_test_timeout_stops_hang(self) -> None:
         spec = importlib.util.find_spec("pytest_timeout")

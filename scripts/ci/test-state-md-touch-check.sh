@@ -147,6 +147,43 @@ make_commit "docs(state): record fix" "docs/state.md" "Recently closed row"
 got=$(run_gate "fix: real fix that closes a bug" "Body with no opt-out.")
 expect "3. fix: title + docs/state.md in diff" "PASS" "$got"
 
+# State fragments (ADR-3668) -----------------------------------------
+reset_repo
+make_commit "docs(state): record fix" "docs/state.d/fix.md" "| **T-X** | fixed |"
+got=$(run_gate "fix: real fix that closes a bug" "Body with no opt-out.")
+expect "F1. fix: title + added state fragment" "PASS" "$got"
+
+reset_repo
+make_commit "docs(state): guide" "docs/state.d/_README.md" "guide"
+got=$(run_gate "fix: real fix that closes a bug" "Body with no opt-out.")
+expect "F2. the fragment directory's README is no state delta" "FAIL" "$got"
+
+reset_repo
+make_commit "docs(state): record fix" "docs/state.d/fix.md" "| **T-X** | closed by this PR |"
+got=$(run_gate "fix: real fix that closes a bug" "Body with no opt-out.")
+expect "F3. placeholder ref in a fragment" "FAIL" "$got"
+
+reset_repo
+make_commit "docs(state): record fix" "docs/state.d/sub/fix.md" "| **T-X** | fixed |"
+got=$(run_gate "fix: real fix that closes a bug" "Body with no opt-out.")
+expect "F5. a file in a subdirectory is no fragment" "FAIL" "$got"
+
+reset_repo
+make_commit "docs(state): landed" "docs/state.d/old.md" "| **T-X** | fixed |"
+fragment_base="$BASE_SHA"
+BASE_SHA="$(git -C "$REPO" rev-parse HEAD)"
+git -C "$REPO" rm -q docs/state.d/old.md
+git -C "$REPO" commit -q -m "drop fragment"
+got=$(run_gate "fix: real fix that closes a bug" "Body with no opt-out.")
+expect "F4. a deleted fragment alone is no state delta" "FAIL" "$got"
+
+git -C "$REPO" reset -q --hard "$BASE_SHA"
+git -C "$REPO" mv docs/state.d/old.md docs/state.d/renamed.md
+git -C "$REPO" commit -q -m "rename fragment"
+got=$(run_gate "fix: real fix that closes a bug" "Body with no opt-out.")
+expect "F6. a renamed fragment alone is no state delta" "FAIL" "$got"
+BASE_SHA="$fragment_base"
+
 # Case 4: neutral title, UNCHECKED Bug-status checkbox → FAIL --------
 reset_repo
 make_commit "feat: refactor X" "core/src/feature/feature_x.c" "ref"

@@ -3,6 +3,7 @@ paths:
   - core/test/test_framesync_init_failure.c
   - core/test/test_framesync.c
   - core/test/meson.build
+  - core/test/test_win32_pthread_shim_contract.py
 invariant: Framesync initializer failures recompile framesync.c into test executable; target keeps LTO off on Darwin.
 ---
 <!-- markdownlint-disable MD013 -->

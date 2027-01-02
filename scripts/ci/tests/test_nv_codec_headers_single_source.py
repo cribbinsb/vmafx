@@ -193,13 +193,17 @@ class NvCodecHeadersFetchScript(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", "c", cwd=repo)
         return self.git("rev-parse", "HEAD", cwd=repo)
 
-    def run_script(self, commit: str, remotes: str) -> TextCommandResult:
+    def run_script(
+        self, commit: str, remotes: str, *, dest: Path | None = None, path: str | None = None
+    ) -> TextCommandResult:
         config = self.tmp / "build-config.env"
         config.write_text(f'NV_CODEC_HEADERS_COMMIT="{commit}"\n', encoding="utf-8")
-        dest = self.tmp / "dest"
-        shutil.rmtree(dest, ignore_errors=True)
+        if dest is None:
+            dest = self.tmp / "dest"
+            shutil.rmtree(dest, ignore_errors=True)
         env = {
             **self.env,
+            "PATH": path or self.env.get("PATH", os.defpath),
             "NV_CODEC_HEADERS_REMOTES": remotes,
             "NV_CODEC_HEADERS_RETRY_DELAY": "0",
         }
@@ -237,6 +241,36 @@ class NvCodecHeadersFetchScript(unittest.TestCase):
         result = self.run_script(bare, f"file://{self.remote}")
         self.assertEqual(result.returncode, 1)
         self.assertIn("dynlink_loader.h", result.stderr)
+
+    def test_a_failing_init_is_named(self) -> None:
+        blocker = self.tmp / "blocker"
+        blocker.write_text("a file, so no directory fits below it\n", encoding="utf-8")
+        result = self.run_script(self.pin, f"file://{self.remote}", dest=blocker / "dest")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("fetch-nv-codec-headers: git init failed for", result.stderr)
+        self.assertNotIn("no remote served commit", result.stderr)
+
+    def run_with_failing_git(self, command: str) -> TextCommandResult:
+        """Run the script with a git whose one COMMAND fails without a word."""
+        stub = self.tmp / "bin/git"
+        stub.parent.mkdir()
+        stub.write_text(
+            f'#!{BASH}\ncase " $* " in *" {command} "*) exit 128 ;; esac\nexec "{GIT}" "$@"\n',
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        path = f"{stub.parent}{os.pathsep}{self.env.get('PATH', os.defpath)}"
+        return self.run_script(self.pin, f"file://{self.remote}", path=path)
+
+    def test_a_failing_checkout_is_named(self) -> None:
+        result = self.run_with_failing_git("checkout")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"fetch-nv-codec-headers: checkout of {self.pin} in", result.stderr)
+
+    def test_a_failing_read_back_is_named(self) -> None:
+        result = self.run_with_failing_git("rev-parse")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("fetch-nv-codec-headers: cannot read the checked-out commit", result.stderr)
 
     def test_a_config_without_a_full_commit_is_refused(self) -> None:
         result = self.run_script(self.pin[:12], f"file://{self.remote}")

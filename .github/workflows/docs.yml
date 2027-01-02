@@ -188,6 +188,7 @@ jobs:
       contents: read
     outputs:
       selected: ${{ steps.impact.outputs.doxygen }}
+      owner-id-check: ${{ steps.impact.outputs.tester_image_owner_check }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -344,3 +345,44 @@ jobs:
             true:success|false:skipped) ;;
             *) echo "::error::invalid Doxygen gate state selected=$SELECTED work=$WORK_RESULT"; exit 1 ;;
           esac
+
+  # Folded from tester-image-owner-check.yml to stay inside the 27 pull-request
+  # workflow budget (ADR-3314; scripts/ci/pr_workflow_budget.py). Runs the two
+  # Windows PowerShell attestation owner-ID blocks of docs/usage/tester-image.md
+  # under Windows PowerShell 5.1 (`shell: powershell`, issue 3636).
+  owner-id-check:
+    concurrency:
+      group: tester-image-owner-check-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+    needs: impact
+    if: >-
+      needs.impact.outputs.owner-id-check == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    name: Owner-ID Check (PS 5.1)
+    runs-on: windows-2025
+    # 10-minute cap: hosted Windows runner provisioning, sparse checkout, and stubbed PS 5.1 run.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            docs/usage/tester-image.md
+            scripts/ci/check_tester_image_owner_id.ps1
+          sparse-checkout-cone-mode: false
+
+      - name: Verify attestation owner-ID blocks in Windows PowerShell 5.1
+        run: |
+          Write-Host ("PowerShell {0} ({1})" -f $PSVersionTable.PSVersion, $PSVersionTable.PSEdition)
+          if ($PSVersionTable.PSEdition -ne 'Desktop') {
+              throw "Expected Windows PowerShell 5.1 (Desktop), got PSEdition '$($PSVersionTable.PSEdition)'."
+          }
+          & .\scripts\ci\check_tester_image_owner_id.ps1
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+          }

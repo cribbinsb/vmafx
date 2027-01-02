@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/test-classify-dependency-pr.sh
+  - scripts/ci/tests/test_cuda_pin_single_source.py
   - renovate.json
   - scripts/ci/tests/test_renovate_file_patterns.py
   - docs/development/dependency-bot.md
@@ -40,6 +42,20 @@ package rule disables dep `python` there. Owner: `custom.regex` manager,
 together with `PYTHON_CI_VERSION`, group "CI Python interpreter", `<3.15.0` until
 1.0.0. Fixture: `PythonCiVersionGroup` in
 `scripts/ci/tests/test_renovate_file_patterns.py`.
+
+## Python, CUDA and chart image rules
+
+- Python group rules list `poetry` beside `pep621`: Renovate reads
+  `pyproject.toml` dependencies with `poetry`. Without it floor and lock split
+  over two PRs, lock job red.
+- `python/requirements.txt` stays out of `ignorePaths`: copy of
+  `python/pyproject.toml` floors, single-source gate red when one moves alone.
+- `nvidia-cuda-redist` has own group; needs coupled pins by hand.
+- `helm-values`: images with empty tag disabled; empty tag = `v<Chart.AppVersion>`.
+- `api/vmafx-platform.toml` generates chart values: image tag there needs custom
+  manager plus one group with `helm-values` copy. Collector tag has both.
+- Fixtures: `CoupledPinGroups` in
+  `scripts/ci/tests/test_renovate_file_patterns.py`.
 
 ## Review label: manual-review, never hold
 

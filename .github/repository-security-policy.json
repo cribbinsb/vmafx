@@ -9,7 +9,9 @@
     "bypass_actors": [
       {"actor_id": 6750258, "actor_type": "User", "bypass_mode": "pull_request"}
     ],
-    "conditions": {"ref_name": {"include": ["refs/heads/master"], "exclude": []}},
+    "conditions": {
+      "ref_name": {"include": ["refs/heads/master", "refs/heads/release-0.1.x"], "exclude": []}
+    },
     "rules": [
       {"type": "deletion"},
       {"type": "non_fast_forward"},

@@ -182,6 +182,25 @@ class RepositorySecurityTests(unittest.TestCase):
         self.assertIn("enforcement", errors)
         self.assertIn("conditions", errors)
 
+    def test_master_and_the_maintenance_line_are_protected(self) -> None:
+        """The ruleset covers master and release-0.1.x; the live order carries no meaning."""
+        include = self.rule["conditions"]["ref_name"]["include"]
+        self.assertEqual(sorted(include), ["refs/heads/master", "refs/heads/release-0.1.x"])
+        include.reverse()
+        self.assertEqual(self.inspect(), [])
+
+    def test_a_live_ruleset_with_another_branch_list_is_detected(self) -> None:
+        for include in (
+            ["refs/heads/master"],
+            ["refs/heads/release-0.1.x"],
+            ["refs/heads/master", "refs/heads/release-0.1.x", "refs/heads/extra"],
+            ["refs/heads/master", "refs/heads/release-0.2.x"],
+        ):
+            with self.subTest(include=include):
+                self.setUp()
+                self.rule["conditions"]["ref_name"]["include"] = include
+                self.assertIn("ref_name.include", " ".join(self.inspect()))
+
     def test_missing_effective_rule_is_detected(self) -> None:
         self.responses["/repos/vidiko/vmafx/rules/branches/master?per_page=100"].pop()
         self.assertIn("effective_rules", " ".join(self.inspect()))

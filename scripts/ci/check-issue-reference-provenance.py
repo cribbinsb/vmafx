@@ -27,6 +27,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.docs.state_fragments import (
+    LEDGER,
+    FragmentError,
+    ledger_view,
+)
+
 
 @dataclass(frozen=True)
 class ProvenanceContract:
@@ -356,9 +364,14 @@ def released_changelog_text(root: Path) -> str | None:
 
 
 def contract_text(root: Path, relative: str) -> str | None:
-    """Read a contract's file, following changelog prose a release cut moved."""
+    """Read a contract's file, following changelog prose a release cut moved.
+
+    The state ledger is read with its pending fragments applied (ADR-3668).
+    """
 
     path = root / relative
+    if relative == LEDGER and path.is_file():
+        return ledger_view(root)
     changelog_owned = relative == "CHANGELOG.md" or relative.startswith("changelog.d/")
     released = released_changelog_text(root) if changelog_owned else None
     if path.is_file():
@@ -376,7 +389,12 @@ def check_root(root: Path, contracts: Sequence[ProvenanceContract] = CONTRACTS) 
     texts: dict[str, str | None] = {}
     for contract in contracts:
         if contract.path not in texts:
-            texts[contract.path] = contract_text(root, contract.path)
+            try:
+                texts[contract.path] = contract_text(root, contract.path)
+            except FragmentError as exc:
+                texts[contract.path] = None
+                findings.append(f"{contract.path}: {exc}")
+                continue
             if texts[contract.path] is None:
                 findings.append(f"{contract.path}: file not found")
         text = texts[contract.path]

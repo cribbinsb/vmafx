@@ -96,7 +96,7 @@ required and which ADR owns it, see
 | [`ffmpeg-patch-stack.yml`](../../.github/workflows/ffmpeg-patch-stack.yml) | Replays the cumulative FFmpeg patch series (see [FFmpeg patch automation](ffmpeg-patch-automation.md)). |
 | [`ffmpeg-integration.yml`](../../.github/workflows/ffmpeg-integration.yml) job `consumers` | Unpatched upstream FFmpeg and GStreamer against the installed compat `libvmaf.so.3`, scores compared with the CLI and the base commit (full tier; see [upstream consumers](upstream-consumers.md)). |
 | [`sycl-parity.yml`](../../.github/workflows/sycl-parity.yml) | SYCL parity on the self-hosted Intel Arc A380 runner (ADR-1177; see the [runbook](ci-self-hosted-sycl.md)). |
-| [`docs.yml`](../../.github/workflows/docs.yml) | Docs build, and the Doxygen build of the public C API (required since ADR-1297). |
+| [`docs.yml`](../../.github/workflows/docs.yml) | Docs build, the Doxygen build of the public C API (required since ADR-1297), and the path-selected Windows PowerShell 5.1 check of the two attestation owner-ID blocks in [`docs/usage/tester-image.md`](../usage/tester-image.md) (issue 3636). |
 | [`docker-image.yml`](../../.github/workflows/docker-image.yml) | Docker image build. |
 | [`release-dry-run.yml`](../../.github/workflows/release-dry-run.yml) | Builds the release images and the `vmaf-mcp` distribution and SBOM without publishing (ADR-1595); required context `Release Dry Run` on pull requests ([ADR-1687](../adr/1687-required-release-dry-run-legs.md)). |
 | [`windows-tester-bundle.yml`](../../.github/workflows/windows-tester-bundle.yml) | The Windows tester zips: the x64 zip on a pull request, all four on a push, published on dispatch; required context `Windows Tester Zip` (ADR-1687). |
@@ -882,6 +882,20 @@ image architectures and all four Windows zips, and a red push leg turns it red.
 That is intended (ADR-1687, confirmed in ADR-1700): a broken tester package on
 `master` is visible in the same place as every other red check.
 
+Job `owner-id-check` (`Owner-ID Check (PS 5.1)`) in
+[`docs.yml`](../../.github/workflows/docs.yml) runs
+[`check_tester_image_owner_id.ps1`](../../scripts/ci/check_tester_image_owner_id.ps1)
+on `windows-2025` under `shell: powershell` (Windows PowerShell 5.1) whenever
+[`docs/usage/tester-image.md`](../usage/tester-image.md), the script or
+`docs.yml` changes (selector `tester_image_owner_check`, issue 3636; folded into
+`docs.yml` to stay within the 27 pull-request workflow budget of ADR-3314). In Windows
+PowerShell 5.1, `ConvertFrom-Json` emits a JSON array as one object, so
+single-parenthesis `@(gh ... | ConvertFrom-Json)` wraps `[]` as `Count` 1 and
+silently passes when it must throw. Alongside four stubbed `gh` cases per
+extracted `@((...))` block, the script runs a planted
+`@(gh ... | ConvertFrom-Json)` variant on `[]` and requires it not to throw on
+5.1 (`Desktop`), proving the job sees the regression.
+
 ### Go checks
 
 The `go vet + go test` job is required under
@@ -1399,12 +1413,36 @@ nothing more until GitHub cancelled it at its 120-minute limit (job
 The script runs each `vcpkg install` attempt as a child process. An attempt
 that runs past `-AttemptSeconds` (default 900) or exits with an error or
 unreadable status goes through the same cleanup before the next attempt, up
-to `-Attempts` in all (default 2). The error for the last attempt gives its
-reason and any available
-exit code. With the defaults, a hung attempt takes about 16 minutes before the
-retry, and two hung attempts take about 32 minutes, plus time to read the
-process table and issue the stops. The step can fail within seconds if both
-attempts exit promptly and cleanup finishes promptly.
+to `-Attempts` in all (default 4). The error for the last attempt gives its
+reason and any available exit code.
+
+A first attempt that hung is tried again once, at once; a later one that hung
+is not tried again. An attempt that exited with an error is tried again after a
+pause of `-RetryPauseSeconds` (default 30), and each further pause is three
+times as long: 30, 90 and 270 seconds. On 2026-12-25 a download server answered
+503 and both attempts of that time failed within seconds (workflow run
+51758540137); four attempts now cover an outage of about six and a half
+minutes. An error that no retry can cure therefore fails the job that much
+later. A third or fourth attempt starts only inside the time that one hung
+attempt and its stop may take (`-AttemptSeconds` plus `-StopSeconds`). The
+longest failure is therefore still two hung attempts: about 32 minutes, plus
+time to read the process table and issue the stops.
+
+The CI build legs (`build.yml`, `ffmpeg-integration.yml` and both MSVC jobs of
+`libvmaf-build-matrix.yml`) wrap the script in
+`.github/actions/zimg-windows/action.yml`. It restores and, after a cache miss
+whose install succeeded, saves `${{ runner.temp }}/vcpkg-cache` under the exact
+key `vmaf-zimg-vcpkg-v1-<triplet>-<vcpkg commit>-<zimg>-<pkgconf>` from
+`-PrintCacheKey` (no `restore-keys`). Passing `-CacheRoot` gives `vcpkg` a
+local binary cache (`binary`, `VCPKG_BINARY_SOURCES`) and asset cache
+(`assets`, `X_VCPKG_ASSET_SOURCES`, without `x-block-origin`), so a cache hit
+serves the stored downloads and packages, and a miss still fetches from upstream
+with the same retry limits. The key does not name the compiler: when the runner
+image brings a new one, vcpkg builds the packages again from the stored
+downloads. `windows-tester-bundle.yml` calls the script directly without a
+cache: it builds a bundle that is handed out, and such builds do not restore
+layers another workflow wrote
+([ADR-1346](../adr/1346-hosted-slim-container-release-build.md)).
 
 While an attempt runs, the script waits up to 2 seconds between reads of the
 process table. The time between observations also includes the time to read

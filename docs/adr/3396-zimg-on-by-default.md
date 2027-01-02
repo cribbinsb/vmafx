@@ -44,3 +44,17 @@ The Meson option `enable_zimg` is now `true` by default:
 - Maintainer decision: `vmafx-zimg-default-20261031` (paraphrased: maintainer decided `enable_zimg` on by default, missing zimg halts `meson setup`, all images carry libzimg, WTFPL accepted in licensing gate, superseding ADR-1822's opt-in bullet).
 - Prior ADR: [ADR-1822](1822-additive-picture-convert.md) (`vmaf_picture_convert` ships additively, with the source colour as an argument).
 - CLI HDR auto-selection: `core/tools/cli_parse.cpp:1367-1375`.
+
+### Status update 2026-12-27 (vcpkg cache)
+
+- `.github/actions/zimg-windows/action.yml` wraps `scripts/ci/setup-zimg-windows.ps1` for the Windows CI build legs (`build.yml`, `ffmpeg-integration.yml`, and both MSVC jobs of `libvmaf-build-matrix.yml`), restoring and (on a miss after a successful install) saving `${{ runner.temp }}/vcpkg-cache` under `vmaf-zimg-vcpkg-v1-<triplet>-<vcpkg commit>-<zimg port version>-<pkgconf port version>` (`-PrintCacheKey`, no `restore-keys`).
+- `-CacheRoot` configures `VCPKG_BINARY_SOURCES` (`binary`) and `X_VCPKG_ASSET_SOURCES` (`assets`, `x-azurl` `file://` without `x-block-origin`) for the `vcpkg` child process while keeping the existing attempt and retry limits on a miss (`scripts/ci/tests/test_setup_zimg_windows.py`, `scripts/ci/tests/test_zimg_in_ci_jobs.py`).
+- `windows-tester-bundle.yml` keeps the direct `setup-zimg-windows.ps1` call without `-CacheRoot`, because distributed bundles do not restore cached layers written by other workflows ([ADR-1346](1346-hosted-slim-container-release-build.md)).
+
+| Option for a download server that answers 503 | Outlives a short outage | Outlives a long outage | Cost | Decision |
+| --- | --- | --- | --- | --- |
+| Two attempts without a pause (before) | no | no | none | replaced: failed in workflow runs 51758540137 and 51919474702 |
+| Up to four attempts with growing pauses | yes | no | up to 390 s of pauses in a failing job | taken |
+| Cache of vcpkg downloads and packages, next to the pauses | yes | yes, on a hit | one cache entry per triplet and vcpkg commit | taken |
+| Cache with `x-block-origin` | yes, on a hit | yes, on a hit | the first run on a new key can never fill the cache | rejected |
+| Compiler version in the cache key | no difference | no difference | a new key for each runner image although the stored downloads still serve | rejected |

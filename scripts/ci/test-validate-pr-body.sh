@@ -12,6 +12,10 @@
 
 set -euo pipefail
 
+# A hook's GIT_DIR must not reach the fixtures below; case 13 sets its own.
+# shellcheck source=scripts/lib/clean-git-env.sh disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/clean-git-env.sh"
+
 repo_root="$(git rev-parse --show-toplevel)"
 validator="${repo_root}/scripts/ci/validate-pr-body.sh"
 
@@ -33,7 +37,7 @@ Test PR body for the validator harness.
 
 ## Deep-dive deliverables
 
-- [x] **Research digest** — `docs/research/0001-foo.md`.
+- [x] **Research digest** — `docs/research/0001-bisect-model-quality-cache.md`.
 - [x] **Decision matrix** — captured in the ADR.
 - [x] **`AGENTS.md` invariant note** — added.
 - [x] **Reproducer / smoke-test command** — pasted below.
@@ -71,12 +75,24 @@ expect_exit() {
 # ---------- Case 1: ticked + all referenced files in diff -> pass ----------
 canonical_body >"${work}/case1.body"
 {
-  echo "docs/research/0001-foo.md"
+  echo "docs/research/0001-bisect-model-quality-cache.md"
   echo "docs/rebase-notes.d/foo.md"
   echo "changelog.d/added/foo.md"
   echo "src/foo.c"
 } >"${work}/case1.diff"
 expect_exit "ticked + files present in diff" 0 "${work}/case1.body" "${work}/case1.diff"
+
+# ---------- Case 1b: listed digest missing at head -> fail ----------
+sed 's/0001-bisect-model-quality-cache\.md/0001-missing-digest.md/' \
+  "${work}/case1.body" >"${work}/case1b.body"
+{
+  echo "docs/research/0001-missing-digest.md"
+  echo "docs/rebase-notes.d/foo.md"
+  echo "changelog.d/added/foo.md"
+  echo "src/foo.c"
+} >"${work}/case1b.diff"
+expect_exit "ticked Research digest listed in diff but missing at head" 1 \
+  "${work}/case1b.body" "${work}/case1b.diff"
 
 # ---------- Case 2: ticked Research digest BUT no docs/research/* in diff -> fail ----------
 canonical_body >"${work}/case2.body"
@@ -91,7 +107,7 @@ expect_exit "ticked Research digest, no file in diff" 1 "${work}/case2.body" "${
 cat >"${work}/case3.body" <<'EOF'
 ## Deep-dive deliverables
 
-1. **Research digest** — `docs/research/0001-foo.md`.
+1. **Research digest** — `docs/research/0001-bisect-model-quality-cache.md`.
 2. **Decision matrix** — captured in the ADR.
 3. **`AGENTS.md` invariant note** — added.
 4. **Reproducer / smoke-test command** — pasted below.
@@ -99,7 +115,7 @@ cat >"${work}/case3.body" <<'EOF'
 6. **Rebase note** — `docs/rebase-notes.d/foo.md`.
 EOF
 {
-  echo "docs/research/0001-foo.md"
+  echo "docs/research/0001-bisect-model-quality-cache.md"
   echo "docs/rebase-notes.d/foo.md"
   echo "changelog.d/added/foo.md"
 } >"${work}/case3.diff"
@@ -127,7 +143,7 @@ expect_exit "unticked, no opt-out sentinel" 1 "${work}/case4.body" "${work}/case
 cat >"${work}/case5.body" <<'EOF'
 ## Deep-dive deliverables
 
-- [x] **Research digest** — `docs/research/0001-foo.md`.
+- [x] **Research digest** — `docs/research/0001-bisect-model-quality-cache.md`.
 - [x] **Decision matrix** — in ADR.
 - [x] **`AGENTS.md` invariant note** — added.
 - [x] **Reproducer / smoke-test command** — below.
@@ -137,7 +153,7 @@ cat >"${work}/case5.body" <<'EOF'
 no rebase impact: still ticked, parser accepts the tick.
 EOF
 {
-  echo "docs/research/0001-foo.md"
+  echo "docs/research/0001-bisect-model-quality-cache.md"
   echo "docs/rebase-notes.d/foo.md"
   echo "changelog.d/added/foo.md"
 } >"${work}/case5.diff"
@@ -160,7 +176,7 @@ expect_exit "all six opted-out via sentinels" 0 "${work}/case6.body" "${work}/ca
 # ---------- Case 7: ticked CHANGELOG without changelog.d/* in diff -> fail ----------
 canonical_body >"${work}/case7.body"
 {
-  echo "docs/research/0001-foo.md"
+  echo "docs/research/0001-bisect-model-quality-cache.md"
   echo "docs/rebase-notes.d/foo.md"
   # no changelog.d/* file
   echo "src/foo.c"
@@ -170,7 +186,7 @@ expect_exit "ticked CHANGELOG, no fragment in diff" 1 "${work}/case7.body" "${wo
 # ---------- Case 8: ticked Rebase note without a docs/rebase-notes.d fragment in diff -> fail ----------
 canonical_body >"${work}/case8.body"
 {
-  echo "docs/research/0001-foo.md"
+  echo "docs/research/0001-bisect-model-quality-cache.md"
   echo "changelog.d/added/foo.md"
 } >"${work}/case8.diff"
 expect_exit "ticked Rebase note, no rebase-notes.d fragment in diff" 1 "${work}/case8.body" "${work}/case8.diff"
@@ -184,7 +200,7 @@ for rendered in CHANGELOG.md docs/adr/README.md docs/adr/titles.md docs/adr/by-t
   slug="$(printf '%s' "${rendered}" | tr '/.' '__')"
   canonical_body >"${work}/render-${slug}.body"
   {
-    echo "docs/research/0001-foo.md"
+    echo "docs/research/0001-bisect-model-quality-cache.md"
     echo "changelog.d/added/foo.md"
     echo "docs/rebase-notes.d/foo.md"
     echo "${rendered}"
@@ -194,7 +210,7 @@ for rendered in CHANGELOG.md docs/adr/README.md docs/adr/titles.md docs/adr/by-t
 done
 canonical_body >"${work}/render-ok.body"
 {
-  echo "docs/research/0001-foo.md"
+  echo "docs/research/0001-bisect-model-quality-cache.md"
   echo "changelog.d/added/foo.md"
   echo "docs/rebase-notes.d/foo.md"
   echo "docs/adr/_index_fragments/2000-foo.md"
@@ -288,11 +304,15 @@ fi
 # the render check, it moved git's work-tree root for
 # scripts/docs/fragment-order.py and the ADR index rendered in another
 # landing order, so a correctly rendered head was refused. The fixture is a
-# commit of `make docs-render` on HEAD (plumbing only, no hooks run); the
-# validator must accept it with and without GIT_DIR.
+# commit of `make docs-render` on the staged tree (plumbing only, no hooks
+# run); the validator must accept it with and without GIT_DIR. The staged tree
+# is HEAD in CI and the commit under test in a pre-commit hook, where HEAD may
+# not carry docs/state.d/ yet.
 render_fixture="${work}/render-fixture"
+staged_tree="$(git write-tree)"
 git worktree add --quiet --detach "${render_fixture}" HEAD
 trap 'git worktree remove --force "${render_fixture}" >/dev/null 2>&1 || true; rm -rf "${work}"' EXIT
+git -C "${render_fixture}" read-tree --reset -u "${staged_tree}"
 # The validator runs the deliverables check of the checkout it is called in:
 # give the fixture the scripts under test, not the ones HEAD committed.
 cp "${repo_root}/scripts/ci/validate-pr-body.sh" "${repo_root}/scripts/ci/deliverables-check.sh" \
@@ -325,6 +345,62 @@ for git_dir_mode in unset hook; do
     fail_count=$((fail_count + 1))
   fi
 done
+
+# ---------- Case 14: a rendered state fragment is judged on real commits ----------
+# ADR-3668: the gate reads the deleted fragments and the ledger of the base from
+# the commit range. The validator's sentinels name no commit, so a render of
+# docs/state.md must reach the gate as the real pair. The fixture is a
+# repository of its own on this one's objects: its origin/master carries one
+# pending fragment, its HEAD is the render of it.
+state_fixture="${work}/state-fixture"
+object_store="$(git rev-parse --path-format=absolute --git-path objects)"
+exit14=0
+(
+  git init -q "${state_fixture}"
+  cd "${state_fixture}"
+  printf '%s\n' "${object_store}" >.git/objects/info/alternates
+  git checkout --quiet --detach "${fixture_commit}"
+  printf '%s\n' '---' 'section: open' '---' '' \
+    '| **T-VALIDATOR-CASE** | Fixture row. | 2026-01-01 | none | fixture | OPEN |' \
+    >docs/state.d/validator-case.md
+  git add docs/state.d/validator-case.md
+  git commit --quiet -m 'fixture: one pending fragment'
+  git update-ref refs/remotes/origin/master HEAD
+  make -s docs-render
+  git add -A
+  git commit --quiet -m 'fixture: render the ledger'
+) >"${work}/case14.log" 2>&1 || exit14=$?
+
+# state_case <expected exit> <expected text> <label>
+state_case() {
+  local got=0 out
+  out="$(cd "${state_fixture}" && "${validator}" --body "${work}/case12.body" 2>&1)" || got=$?
+  if [ "${got}" -eq "$1" ] && grep -qF -- "$2" <<<"${out}"; then
+    echo "PASS: $3"
+    pass_count=$((pass_count + 1))
+  else
+    echo "FAIL: $3 (exit=${got}, expected $1)"
+    printf '%s\n' "${out}" | tail -20
+    fail_count=$((fail_count + 1))
+  fi
+}
+
+if [ "${exit14}" -ne 0 ]; then
+  echo "FAIL: the state render fixture could not be built (exit=${exit14})"
+  tail -20 "${work}/case14.log"
+  fail_count=$((fail_count + 1))
+else
+  state_case 0 'make docs-render-check passed' "ledger render with its consumed fragment accepted"
+  (
+    cd "${state_fixture}"
+    sed -i.bak 's/Fixture row\./Edited by hand./' docs/state.md
+    rm docs/state.md.bak
+    git add docs/state.md
+    git commit --quiet -m 'fixture: a hand edit on top of the render'
+  )
+  state_case 1 'docs/state.md is not what the consumed fragments render to' \
+    "hand edit beside a consumed fragment refused"
+fi
 
 # ---------- Summary ----------
 echo ""

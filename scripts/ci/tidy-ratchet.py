@@ -39,7 +39,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts.ci import lint_exceptions, pelorus_mirror
+from scripts.ci import lint_exceptions, pelorus_mirror, tidy_baseline
 from scripts.lib.safe_subprocess import run as run_command
 
 if os.name == "posix":
@@ -107,7 +107,6 @@ class Measurement:
     """Per-file counts for one lane."""
 
     lane: str
-    tus: int = 0
     warnings: dict[str, int] = field(default_factory=dict)
     nolint_uncited: dict[str, int] = field(default_factory=dict)
     compile_failures: list[str] = field(default_factory=list)
@@ -122,6 +121,11 @@ class Measurement:
     # but not why, which turns any delta you cannot reproduce locally into a
     # dead end (PR #1392).
     diagnostics: list[str] = field(default_factory=list)
+
+    @property
+    def tus(self) -> int:
+        """Translation units measured by the lane: always derived from sources."""
+        return len(self.sources)
 
     @property
     def total_warnings(self) -> int:
@@ -165,10 +169,19 @@ class Measurement:
         def counts(key: str) -> dict[str, int]:
             return {str(path): int(count) for path, count in data.get(key, {}).items()}
 
+        sources = tidy_baseline.measured_sources(data)
+        stored_tus = data.get("tus")
+        if (
+            not isinstance(stored_tus, int)
+            or isinstance(stored_tus, bool)
+            or stored_tus != len(sources)
+        ):
+            raise ValueError(
+                f"baseline tus {stored_tus!r} does not match {len(sources)} measured_sources"
+            )
         return cls(
             lane=str(data.get("lane", "")),
-            tus=int(data.get("tus", 0)),
-            sources=[str(path) for path in data.get("measured_sources", [])],
+            sources=sources,
             compile_failures=list(data.get("compile_failures", [])),
             warnings=counts("warnings"),
             nolint_uncited=counts("nolint_uncited"),
@@ -470,7 +483,7 @@ def measure(
     """
     binary = resolve_clang_tidy(binary, repo_root)
     units = select_units(load_compile_commands(build_dir, repo_root), repo_root, only, select)
-    result = Measurement(lane=lane, tus=len(units))
+    result = Measurement(lane=lane)
     result.sources = sorted(source.relative_to(repo_root).as_posix() for source, _ in units)
     result.clang_tidy_version = clang_tidy_version(binary, repo_root)
     result.cc_version = cc_version(build_dir)
@@ -656,14 +669,12 @@ def record_measured_sources(
     enters it, so the coverage check (follow-up pull request) sees
     it without a full rewrite.
     """
-    if "measured_sources" not in original:
-        return
     known = set(original["measured_sources"])
     added = sorted(wanted - known)
     if added:
         result["measured_sources"] = sorted(known | wanted)
-        result["tus"] = int(original.get("tus", 0)) + len(added)
         changes.setdefault("measured_sources", {})["added"] = added
+    result["tus"] = len(result["measured_sources"])
 
 
 def drop_deleted_entries(
@@ -688,8 +699,8 @@ def drop_deleted_entries(
         gone = [p for p in sources if not (repo_root / p).exists()]
         if gone:
             result["measured_sources"] = [p for p in sources if p not in set(gone)]
-            result["tus"] = max(0, int(result.get("tus", 0)) - len(gone))
             dropped.update(gone)
+        result["tus"] = len(result["measured_sources"])
     if dropped:
         changes.setdefault("dropped_deleted_files", {})["paths"] = sorted(dropped)
     return sorted(dropped)
@@ -743,7 +754,6 @@ def merge_scoped_baseline(
         not wanted
         or set(measured.sources) != wanted
         or len(measured.sources) != len(wanted)
-        or measured.tus != len(wanted)
         or measured.compile_failures
     ):
         raise ValueError("scoped write requires exact, nonempty, successful TU coverage")

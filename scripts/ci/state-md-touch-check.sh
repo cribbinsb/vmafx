@@ -8,7 +8,7 @@
 # Promotes the `docs/state.md` update discipline from reviewer-
 # enforced to CI-enforced. The gate trips when a PR looks like it
 # closes / opens / rules-out a bug AND the diff does not touch
-# `docs/state.md` AND the PR body does not carry the explicit
+# `docs/state.md` or add a `docs/state.d/*.md` fragment (ADR-3668) AND the PR body does not carry the explicit
 # opt-out sentinel `no state delta: <REASON>`.
 #
 # The script intentionally has the same shape as
@@ -174,9 +174,13 @@ echo "state-md-touch-check: triggered (${trigger_reason})."
 
 # ---------- 4. Pass conditions ----------
 
-# 4a. docs/state.md appears in the diff → check for placeholder refs first,
-# then PASS if none were found.
-if grep -qxF 'docs/state.md' "$tmp_diff"; then
+# 4a. docs/state.md, or an added or edited state fragment (docs/state.d/*.md,
+# ADR-3668), appears in the diff → check for placeholder refs first, then PASS
+# if none were found. A fragment that is only deleted or renamed is no state delta.
+state_paths=(docs/state.md ':(glob)docs/state.d/*.md' ':(exclude)docs/state.d/_*')
+fragments="$(git diff -M100% --diff-filter=AM --name-only "${diff_base}..${diff_head}" \
+  -- "${state_paths[@]:1}")"
+if grep -qxF 'docs/state.md' "$tmp_diff" || [ -n "$fragments" ]; then
   # ----- 4a-i. Placeholder-ref hardening (ADR-0334 status update 2026-05-09).
   #
   # PR #541's row audit found that the dominant staleness mode is NOT
@@ -215,7 +219,7 @@ if grep -qxF 'docs/state.md' "$tmp_diff"; then
   tmp_state_diff="$(mktemp)"
   # shellcheck disable=SC2064  # we want $tmp_state_diff resolved now
   trap "rm -f \"$tmp_body\" \"${tmp_diff:-}\" \"$tmp_state_diff\"" EXIT
-  git diff -U0 "${diff_base}..${diff_head}" -- docs/state.md >"$tmp_state_diff"
+  git diff -U0 "${diff_base}..${diff_head}" -- "${state_paths[@]}" >"$tmp_state_diff"
 
   # Inserted-line predicate: starts with single `+`, not `+++`. Strip
   # the leading `+` so subsequent regex doesn't have to anchor around
@@ -248,7 +252,7 @@ if grep -qxF 'docs/state.md' "$tmp_diff"; then
 
   if [ -n "$placeholder_hits" ]; then
     cat <<EOF
-::error title=ADR-0165 docs/state.md placeholder ref::Inserted lines in docs/state.md still carry a placeholder PR/commit reference. Per ADR-0334 (status update 2026-05-09), state.md rows must cite the merged numeric PR (e.g. \`PR #432\`) or commit SHA (e.g. \`commit \`f809ce09\`\`), not a "this PR" / "this commit" / "TBD" placeholder.
+::error title=ADR-0165 docs/state.md placeholder ref::Inserted lines in docs/state.md or docs/state.d/ still carry a placeholder PR/commit reference. Per ADR-0334 (status update 2026-05-09), state.md rows must cite the merged numeric PR (e.g. \`PR #432\`) or commit SHA (e.g. \`commit \`f809ce09\`\`), not a "this PR" / "this commit" / "TBD" placeholder.
 
 PR #541's row audit found that the dominant state.md staleness pattern
 is post-merge backfill drift: a closing PR's branch writes "this PR"
@@ -271,7 +275,7 @@ EOF
     exit 1
   fi
 
-  echo "state-md-touch-check: PASS — docs/state.md is in the diff (no placeholder refs in inserted lines)."
+  echo "state-md-touch-check: PASS — docs/state.md or a state fragment is in the diff (no placeholder refs in inserted lines)."
   exit 0
 fi
 
@@ -293,7 +297,7 @@ fi
 # ---------- 5. Fail ----------
 
 cat <<'EOF'
-::error title=ADR-0165 docs/state.md drift::This PR looks bug-shaped (fix: prefix, 'bug' in title, closes/fixes/resolves #N, or the Bug-status-hygiene checkbox is unchecked) but neither updates docs/state.md nor carries the 'no state delta: REASON' opt-out.
+::error title=ADR-0165 docs/state.md drift::This PR looks bug-shaped (fix: prefix, 'bug' in title, closes/fixes/resolves #N, or the Bug-status-hygiene checkbox is unchecked) but neither adds a docs/state.d/ fragment, updates docs/state.md nor carries the 'no state delta: REASON' opt-out.
 
 Per CLAUDE.md §12 rule 13 / ADR-0165, every PR that closes a bug,
 opens a bug, or rules a Netflix upstream report not-affecting-the-
@@ -311,7 +315,8 @@ in the appropriate section:
 
 Either:
 
-  1. Add a row under the appropriate section in docs/state.md, OR
+  1. Add a state fragment docs/state.d/<slug>.md with the row and its section
+     (format: docs/state.d/_README.md), OR
   2. Add 'no state delta: REASON' to the PR description (legitimate
      for pure feat / refactor / infra PRs with no bug-status impact).
 EOF

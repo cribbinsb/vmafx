@@ -16,6 +16,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 GATE="$SCRIPT_DIR/../release-pr-exempt.sh"
+# shellcheck source=scripts/lib/clean-git-env.sh
+. "$SCRIPT_DIR/../../lib/clean-git-env.sh"
 
 if [[ ! -f "$GATE" ]]; then
   printf 'ERROR: %s not found\n' "$GATE" >&2
@@ -130,6 +132,42 @@ docs/changelog-archive/1.0.0-rc.1.md
 release-please-config.json
 EOF
 
+# The cut's `make docs-render` also puts pending state fragments into the ledger
+# and deletes them (ADR-3668). The guide beside them is not part of a render.
+DIFF_STATE="$TMPDIR_TESTS/diff_state.txt"
+cat <<'EOF' >"$DIFF_STATE"
+CHANGELOG.md
+docs/state.d/some-bug.md
+docs/state.md
+EOF
+
+DIFF_STATE_ONLY="$TMPDIR_TESTS/diff_state_only.txt"
+cat <<'EOF' >"$DIFF_STATE_ONLY"
+CHANGELOG.md
+docs/state.d/some-bug.md
+EOF
+
+# The merge queue replays a ledger only when a rendered file changed with it, so
+# without CHANGELOG.md a deleted fragment could be missing from the ledger unseen.
+DIFF_STATE_UNREPLAYED="$TMPDIR_TESTS/diff_state_unreplayed.txt"
+cat <<'EOF' >"$DIFF_STATE_UNREPLAYED"
+core/meson.build
+docs/state.d/some-bug.md
+docs/state.md
+EOF
+
+DIFF_LEDGER_ONLY="$TMPDIR_TESTS/diff_ledger_only.txt"
+cat <<'EOF' >"$DIFF_LEDGER_ONLY"
+core/meson.build
+docs/state.md
+EOF
+
+DIFF_GUIDE="$TMPDIR_TESTS/diff_guide.txt"
+cat <<'EOF' >"$DIFF_GUIDE"
+CHANGELOG.md
+docs/state.d/_README.md
+EOF
+
 DIFF_DIRTY="$TMPDIR_TESTS/diff_dirty.txt"
 cat <<'EOF' >"$DIFF_DIRTY"
 .release-please-manifest.json
@@ -143,6 +181,16 @@ expect "release branch, PAT author with valid release diff" true \
   "$RP_REF" "lusoris" "User" "$DIFF_VALID"
 expect "release branch, PAT author with changelog cut diff" true \
   "$RP_REF" "lusoris" "User" "$DIFF_CUT"
+expect "release branch, PAT author with rendered state fragments" true \
+  "$RP_REF" "lusoris" "User" "$DIFF_STATE"
+expect "release branch, PAT author with a state fragment and no ledger" false \
+  "$RP_REF" "lusoris" "User" "$DIFF_STATE_ONLY"
+expect "release branch, PAT author with a state change the queue does not replay" false \
+  "$RP_REF" "lusoris" "User" "$DIFF_STATE_UNREPLAYED"
+expect "release branch, PAT author with a ledger edit the queue does not replay" false \
+  "$RP_REF" "lusoris" "User" "$DIFF_LEDGER_ONLY"
+expect "release branch, PAT author editing the state fragment guide" false \
+  "$RP_REF" "lusoris" "User" "$DIFF_GUIDE"
 expect "release branch, PAT author with dirty non-release diff" false \
   "$RP_REF" "lusoris" "User" "$DIFF_DIRTY"
 expect "release branch, PAT author with empty diff" false \
@@ -153,6 +201,48 @@ expect "ordinary branch, PAT author with valid release diff" false \
   "fix/release-please-setup" "lusoris" "User" "$DIFF_VALID"
 expect "release branch, custom PAT user with valid release diff" true \
   "$RP_REF" "custom-bot" "User" "$DIFF_VALID" "custom-bot"
+
+# Without DIFF_FILE the gate asks Git for the paths. A fragment that is moved to
+# an allowed path must still count as gone from docs/state.d/.
+#
+# moved_fragment <label> <want-exempt> <scratch name> [ledger row]
+moved_fragment() {
+  local label="$1" want="$2" repo="$TMPDIR_TESTS/$3" row="${4:-}"
+  local out_file="$TMPDIR_TESTS/out" base head source
+  git init -q "$repo"
+  mkdir -p "$repo/docs/state.d" "$repo/docs/changelog-archive"
+  printf 'ledger\n' >"$repo/docs/state.md"
+  printf 'a pending row\nand its second line\n' >"$repo/docs/state.d/some-bug.md"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m base
+  base="$(git -C "$repo" rev-parse HEAD)"
+  git -C "$repo" update-ref refs/remotes/origin/master "$base"
+  mv "$repo/docs/state.d/some-bug.md" "$repo/docs/changelog-archive/some-bug.md"
+  [[ -z "$row" ]] || printf '%s\n' "$row" >>"$repo/docs/state.md"
+  printf 'cut\n' >"$repo/CHANGELOG.md"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m cut
+  head="$(git -C "$repo" rev-parse HEAD)"
+  for source in event checkout; do
+    [[ "$source" == event ]] || base="" head=""
+    : >"$out_file"
+    if (
+      cd "$repo" &&
+        BASE_SHA="$base" HEAD_SHA="$head" DIFF_FILE="" HEAD_REF="$RP_REF" \
+          PR_AUTHOR=lusoris PR_AUTHOR_TYPE=User RELEASE_BOT_PAT_USER=lusoris \
+          GITHUB_OUTPUT="$out_file" bash "$GATE"
+    ) >"$TMPDIR_TESTS/log" 2>&1 && grep -qx "exempt=${want}" "$out_file"; then
+      printf 'PASS %s (%s)\n' "$label" "$source"
+      pass=$((pass + 1))
+    else
+      printf 'FAIL %s (%s): want exempt=%s\n' "$label" "$source" "$want"
+      sed 's/^/      /' "$TMPDIR_TESTS/log"
+      fail=$((fail + 1))
+    fi
+  done
+}
+moved_fragment "release PR moves a state fragment, ledger untouched" false moved
+moved_fragment "release PR moves a state fragment, ledger rendered" true rendered "a pending row"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]

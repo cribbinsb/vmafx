@@ -398,18 +398,40 @@ class Compare(unittest.TestCase):
         self.assertNotIn("::", printed)
 
     def test_baseline_round_trip(self) -> None:
-        m = self._m({"b.c": 1, "a.c": 2}, {"a.c": 1})
-        m.tus = 2
+        m = self._m({"b.c": 1, "a.c": 2}, {"a.c": 1}, sources=["a.c", "b.c"])
         data = json.loads(json.dumps(m.to_json()))
         back = ratchet.Measurement.from_json(data)
         self.assertEqual(back.warnings, {"a.c": 2, "b.c": 1})
         self.assertEqual(back.nolint_uncited, {"a.c": 1})
+        self.assertEqual(data["tus"], 2)
         self.assertEqual(back.tus, 2)
         self.assertEqual(list(data["warnings"]), ["a.c", "b.c"])
 
     def test_schema_mismatch_rejected(self) -> None:
         with self.assertRaises(ValueError):
             ratchet.Measurement.from_json({"schema": 99})
+
+    def test_tus_must_match_measured_sources(self) -> None:
+        with self.assertRaisesRegex(ValueError, "measured_sources"):
+            ratchet.Measurement.from_json(
+                {"schema": 1, "lane": "cpu", "tus": 2, "measured_sources": ["a.c"]}
+            )
+        with self.assertRaisesRegex(ValueError, "measured_sources"):
+            ratchet.Measurement.from_json({"schema": 1, "lane": "cpu", "tus": 2})
+        for bad in ("a.c", ["a.c", 1], ["a.c", None], [""], [{"path": "a.c"}]):
+            with self.subTest(measured_sources=bad):
+                with self.assertRaisesRegex(ValueError, "measured_sources"):
+                    ratchet.Measurement.from_json(
+                        {"schema": 1, "lane": "cpu", "tus": len(bad), "measured_sources": bad}
+                    )
+
+    def test_every_checked_in_baseline_counts_its_measured_sources(self) -> None:
+        baselines = sorted((HERE.parent).glob("tidy-baseline-*.json"))
+        self.assertGreaterEqual(len(baselines), 4)
+        for path in baselines:
+            baseline = json.loads(path.read_text(encoding="utf-8"))
+            with self.subTest(baseline=path.name):
+                self.assertEqual(baseline["tus"], len(baseline["measured_sources"]))
 
 
 @unittest.skipUnless(os.name == "posix", SKIP_WINDOWS_REASON)
@@ -894,7 +916,7 @@ class SyclMotionAddUvParityTidyContract(unittest.TestCase):
         self.assertFalse(failed)
         self.assertEqual(len(diags), 2)
 
-        measured = ratchet.Measurement(lane="sycl", tus=self.baseline.tus)
+        measured = ratchet.Measurement(lane="sycl", sources=list(self.baseline.sources))
         for path, _line, _col, _check in diags:
             measured.warnings[path] = measured.warnings.get(path, 0) + 1
 

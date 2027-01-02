@@ -115,15 +115,92 @@ certificate + Rekor entry) emitted by `cosign sign-blob` v3+.
 
 ## 5. How to verify the signature
 
-This step is **mandatory** before the binary is loaded by any
-production pipeline. The verify-blob check gates on Sigstore's
-keyless OIDC identity, so a tampered or wrong-origin binary
-fails verification:
+Verification is **mandatory** before the binary is loaded by any
+production pipeline, and it takes two checks on one private copy of the
+bundle. `cosign verify-blob` checks the signature, the workflow identity
+and the OIDC issuer, yet it also accepts legacy bundles (`cert`) and does
+not check the signer's GitHub owner ID: the identity pattern matches the
+repository path, which a new account under the same name would also
+produce ([ADR-2985](../adr/2985-signer-owner-id-binding.md)). Run a
+preflight first in Python 3 (with `pyasn1` and `pyasn1-modules`) that
+rejects legacy, duplicate-key and mixed-format bundles, requires a single
+Sigstore v0.3 `verificationMaterial.certificate.rawBytes` certificate —
+the exact certificate `cosign verify-blob` verifies for a v0.3 bundle —
+and checks Fulcio extension `1.3.6.1.4.1.57264.1.17` (source repository
+owner identifier) for `340303765`, the numeric ID of `vidiko`.
+
+Run the commands in steps 5 and 6 from the download directory of step 4.
+Copy `u2netp_mirror_v1.onnx.bundle` once into a private directory from
+`mktemp -d` in a base directory you own whose path other users cannot
+rename or write to, preflight its v0.3 bundle format and owner ID, and
+then run `cosign verify-blob` on that same copy:
 
 ```bash
+cd ~/Downloads/u2netp-mirror
+work=$(mktemp -d "${XDG_RUNTIME_DIR:-$HOME}/u2netp-verify.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT
+cp u2netp_mirror_v1.onnx.bundle "$work/u2netp_mirror_v1.onnx.bundle"
+if python3 - "$work/u2netp_mirror_v1.onnx.bundle" <<'PY'; then
+import base64, json, pathlib, sys
+from pyasn1.codec.der.decoder import decode
+from pyasn1.type.char import UTF8String
+from pyasn1_modules.rfc5280 import Certificate
+
+def no_dups(pairs):
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError(f"duplicate key: {k}")
+        obj[k] = v
+    return obj
+
+try:
+    raw = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+    doc = json.loads(raw, object_pairs_hook=no_dups)
+except (OSError, UnicodeDecodeError, ValueError):
+    sys.exit(1)
+if not isinstance(doc, dict):
+    sys.exit(1)
+if set(doc) - {"mediaType", "verificationMaterial", "messageSignature", "dsseEnvelope"}:
+    sys.exit(1)
+if ("messageSignature" in doc) == ("dsseEnvelope" in doc):
+    sys.exit(1)
+if doc.get("mediaType") not in {
+    "application/vnd.dev.sigstore.bundle.v0.3+json",
+    "application/vnd.dev.sigstore.bundle+json;version=0.3",
+}:
+    sys.exit(1)
+vm = doc.get("verificationMaterial")
+if not isinstance(vm, dict) or "certificate" not in vm:
+    sys.exit(1)
+if set(vm) - {"certificate", "tlogEntries", "timestampVerificationData"}:
+    sys.exit(1)
+cert_obj = vm["certificate"]
+if not isinstance(cert_obj, dict) or set(cert_obj) != {"rawBytes"}:
+    sys.exit(1)
+raw_b64 = cert_obj["rawBytes"]
+if not isinstance(raw_b64, str) or not raw_b64.isascii():
+    sys.exit(1)
+try:
+    der = base64.b64decode(raw_b64, validate=True)
+except ValueError:
+    sys.exit(1)
+cert, rest = decode(der, asn1Spec=Certificate())
+owners = [ext["extnValue"].asOctets() for ext in cert["tbsCertificate"]["extensions"]
+          if str(ext["extnID"]) == "1.3.6.1.4.1.57264.1.17"]
+if rest or len(owners) != 1:
+    sys.exit(1)
+owner, rest = decode(owners[0], asn1Spec=UTF8String())
+sys.exit(bool(rest) or str(owner) != "340303765")
+PY
+  echo "owner ID OK"
+else
+  echo "bundle format or owner ID mismatch: do not load" >&2
+  false
+fi &&
 cosign verify-blob \
-  --bundle u2netp_mirror_v1.onnx.bundle \
-  --certificate-identity-regexp '^https://github\.com/vidiko/vmafx' \
+  --bundle "$work/u2netp_mirror_v1.onnx.bundle" \
+  --certificate-identity-regexp '^https://github\.com/vidiko/vmafx/\.github/workflows/supply-chain\.yml@refs/(heads/master|tags/v[0-9][0-9A-Za-z.+-]*)$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   u2netp_mirror_v1.onnx
 ```
@@ -131,11 +208,21 @@ cosign verify-blob \
 Expected output on success:
 
 ```text
+owner ID OK
 Verified OK
 ```
 
-Any other output (especially `Error: failed to verify`) means
-the binary is not the one this fork released. Do not load it.
+The preflight exits with a nonzero status via `false` on a legacy or
+mixed-format bundle or an owner mismatch, skipping `cosign verify-blob`.
+Any nonzero status or output other than `owner ID OK` followed by
+`Verified OK` means the binary or bundle is not the v0.3-signed asset
+released from the `vidiko` account. Do not load the model. libvmaf's
+`--tiny-model-verify` runs both checks itself for a model listed with its
+`sigstore_bundle` in a `registry.json` next to the model; the download in
+step 4 has no such entry (see step 7). The
+[release guide](../development/release.md#check-the-signers-owner-id)
+describes the same v0.3 format and owner-ID preflight for every release
+bundle.
 
 ## 6. How to verify the expected hash
 

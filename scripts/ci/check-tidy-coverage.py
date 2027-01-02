@@ -16,13 +16,13 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import json
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lint_exceptions  # noqa: E402 -- the shared exception list reader
+import tidy_baseline  # noqa: E402 -- the shared baseline source-list reader
 
 UNIT_SUFFIXES = (".c", ".cc", ".cpp", ".cxx", ".cu", ".hip", ".mm", ".metal")
 # Data fragments named like sources (one file per declared exact twin).
@@ -41,7 +41,7 @@ def tracked_units(root: Path) -> list[str]:
 def measured(root: Path) -> set[str]:
     seen: set[str] = set()
     for path in sorted((root / "scripts/ci").glob("tidy-baseline-*.json")):
-        seen.update(json.loads(path.read_text(encoding="utf-8")).get("measured_sources", []))
+        seen.update(tidy_baseline.load_measured_sources(path))
     return seen
 
 

@@ -28,6 +28,34 @@ git push --force-with-lease
 field; a sign-off for somebody else does not count. The line must sit in the
 last block of the message, as git writes it.
 
+### Add a missing sign-off without rewriting the branch
+
+When the branch is already published, the author of the unsigned commit can push
+one more commit instead of rebasing. Its message names the commit with its full
+40-digit id:
+
+```bash
+git commit --allow-empty -s -m "docs: add the missing sign-off" \
+  -m "I, Your Name <you@example.org>, hereby add my Signed-off-by to this commit: FULL_COMMIT_ID"
+git push
+```
+
+A failed check prints this line for every unsigned commit, ready to copy. The
+line counts when all of these hold:
+
+- The name and address in the line are those of the unsigned commit's author,
+  and the new commit has the same author. Upper and lower case do not matter.
+- The id is complete. A short id is refused.
+- The line starts at the first column. Several lines cover several commits.
+- The new commit carries its own sign-off with the same address.
+- The new commit is an ordinary commit. The check does not read merge commits.
+
+This is the individual remediation commit of the
+[DCO app](https://github.com/dcoapp/app#individual-remediation-commit-support).
+The app's third-party form ("On behalf of ...") is refused: nobody signs for
+somebody else. A remediation commit adds a sign-off only; a commit refused for
+attribution still has to be changed.
+
 ## Check when committing
 
 The `dco-sign-off-commit-msg` hook checks each message when a commit is made.
@@ -94,7 +122,9 @@ Limits:
 ## Check before you push
 
 The `dco-sign-off` pre-push hook in `.pre-commit-config.yaml` runs the check on
-every push, so a push that would turn the DCO job red stops locally:
+every push, so a push that would turn the DCO job red stops locally. It is the
+first hook of the stage and ends the stage when it fails, so a missing sign-off
+shows before the test suites start:
 
 ```bash
 python3 scripts/ci/check-dco.py --merge-base origin/master

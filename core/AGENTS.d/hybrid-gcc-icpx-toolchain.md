@@ -2,6 +2,7 @@
 paths:
   - core/src/meson.build
   - core/test/meson.build
+  - core/test/test_win32_pthread_shim_contract.py
   - dev/Containerfile
   - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: CC=gcc CXX=icpx builds give icpx C++ the strict spelling and link SYCL-on tests as C++.

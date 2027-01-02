@@ -195,6 +195,19 @@ cases:
 - the `github-actions` or `nodenv` rule is turned back on;
 - the group rule is removed.
 
+### Kubernetes modules held with controller-runtime
+
+A package rule holds the `k8s.io` modules below 0.38.0. controller-runtime
+0.25 is built against `structured-merge-diff` v6, and k8s.io 0.38 moved to v7,
+so the operator does not compile with both. The Go group merges by itself, and
+without the rule each run would propose the update that breaks it. Raise the
+limit together with the controller-runtime release that requires k8s.io 0.38.
+
+`KubernetesModuleHold` in `scripts/ci/tests/test_renovate_file_patterns.py`
+fails when `go.mod` names a released `k8s.io` module the rule does not list,
+when a module reaches the limit, and when `structured-merge-diff` v6 leaves
+`go.mod` while the rule is still there.
+
 ### Images pinned in Go source
 
 The controller store tests start PostgreSQL from two Go constants in
@@ -223,6 +236,59 @@ stops matching the oldest image.
 `scripts/ci/classify-dependency-pr.sh` (ADR-1152), so automated Renovate pull
 requests bumping these image digests qualify for the dependency-only
 deliverables checklist exemption without admitting other Go files under `cmd/`.
+
+### Python floors and their locks
+
+Renovate reads the dependencies in a `pyproject.toml` with its
+[`poetry` manager](https://docs.renovatebot.com/modules/manager/poetry/) and the
+`.in` inputs of the locks with `pip_requirements`. The rules `Python (patch)`,
+`Python (minor)` and `numpy (all managers)` name both, so the floor in a
+`pyproject.toml` and the pin in the lock move in one pull request. When a rule
+names only one of them, the floor goes to `Other dependencies (minor + patch)`
+without its lock, and the lock job fails with "No solution found".
+
+Patch updates in `Python (patch)` merge by themselves once their checks pass.
+This now includes the floors of a `pyproject.toml`, such as `torch` or
+`onnxruntime`. Minor updates and every numpy update need a review.
+
+`python/requirements.txt` repeats the floors of `python/pyproject.toml`, and
+`scripts/ci/check-python-requirements-single-source.sh` fails when only one of
+them moves. Renovate therefore reads both files, and the same groups move them
+together.
+
+`tools/rc1-tester` still supports Python 3.10, but newer black releases need
+3.11. The marker on its black pin limits black to Python 3.11 and later, so an
+update leaves the 3.10 floor resolvable.
+
+`test_python_floor_and_lock_share_a_group` in
+`scripts/ci/tests/test_renovate_file_patterns.py` checks the groups;
+`test_derived_requirements_move_with_their_owner` and
+`test_tester_black_keeps_the_python_floor` check the other two.
+
+### CUDA release
+
+A new `CUDA_VERSION` gets its own reviewed pull request, group
+`CUDA toolkit (coordinated pin)`. Its checks stay red until a maintainer moves
+the coupled pins, as [Base images](base-images.md) describes. In its own group it
+does not hold back other updates.
+
+### Image tags of the chart
+
+`deploy/helm/vmafx/values.yaml` leaves the tag of the project's own images empty,
+which means `v<Chart.AppVersion>`. A package rule turns Renovate off for these
+images, because it would pin a digest into the empty tag and break the image
+reference. When you add an image with an empty tag, add its name to that
+rule; `test_empty_chart_tags_are_left_alone` fails until you do.
+
+The OpenTelemetry collector has a tag of its own. `api/vmafx-platform.toml` owns
+that tag and generates the value in the chart, and
+`deploy/compose/observability/compose.yaml` runs the same image. A custom manager
+reads the TOML file, and the group `OpenTelemetry collector (all pins)` moves all
+three in one reviewed pull request. `test_collector_pins_move_together` checks
+the group. An image tag that you add to `api/vmafx-platform.toml` needs the same
+two parts: a manager and a group. The file is allowlisted by its exact path in
+`scripts/ci/classify-dependency-pr.sh` (ADR-1152), so the group qualifies for the
+dependency-only deliverables exemption; other files under `api/` do not.
 
 ### Helm subchart archives
 

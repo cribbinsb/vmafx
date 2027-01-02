@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_cuda_pin_single_source.py
   - scripts/ci/classify-dependency-pr.sh
   - scripts/ci/test-classify-dependency-pr.sh
   - scripts/ci/tests/test_renovate_file_patterns.py
@@ -41,6 +42,10 @@ pre-commit revs (#1588). Nested Makefiles, `*.mk` stay gated.
 path match (#3039): Renovate's custom regex manager updates PostgreSQL
 `Image` and `OldestImage` digest constants there (#2656). Sibling Go files
 and other code under `cmd/` stay gated.
+
+`api/vmafx-platform.toml` allowance = exact path match: Renovate's custom
+regex manager moves the OpenTelemetry collector tag there together with
+generated chart value and compose stack. Other files under `api/` stay gated.
 
 CI Python interpreter = one group PR across `build-config.env` +
 `.github/workflows/*` (ADR-3312); both paths already allowlisted, group PR

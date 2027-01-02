@@ -31,9 +31,13 @@ test_op_allowlist = executable('test_op_allowlist',
 test_model_loader = executable('test_model_loader',
     ['../test.c', 'test_model_loader.c',
      '../../src/dnn/model_loader.c',
+     '../../src/dnn/signer_identity.c',
      '../../src/dnn/onnx_scan.c',
      '../../src/dnn/op_allowlist.c',
      '../../src/compat/path_utf8.c'],
+    objects : log_cpp23_test_objects,
+    link_with : pdjson_default_impl,
+    dependencies : [pthread_dependency, thread_lib],
     include_directories : dnn_test_inc,
     c_args : dnn_defines,
 )
@@ -41,13 +45,48 @@ test_model_loader = executable('test_model_loader',
 # T6-9 / ADR-0209 — Sigstore-bundle verification failure modes. Compiles
 # model_loader.c directly so the test binary exercises the in-tree
 # vmaf_dnn_verify_signature() implementation; does NOT require `cosign`
-# on the host because every covered branch fails before posix_spawnp().
+# on the host because spawn tests supply a fake cosign executable.
 test_tiny_model_verify = executable('test_tiny_model_verify',
     ['../test.c', 'test_tiny_model_verify.c',
      '../../src/dnn/model_loader.c',
+     '../../src/dnn/signer_identity.c',
      '../../src/dnn/onnx_scan.c',
      '../../src/dnn/op_allowlist.c',
      '../../src/compat/path_utf8.c'],
+    objects : log_cpp23_test_objects,
+    link_with : pdjson_default_impl,
+    dependencies : [pthread_dependency, thread_lib],
+    include_directories : dnn_test_inc,
+    # Inject allocator failures into the registry stream only. The separately
+    # compiled pdjson_default_impl still supplies the real json_open_buffer.
+    c_args : dnn_defines + ['-Djson_open_buffer=vmafx_test_json_open_buffer'],
+)
+
+# Dedicated restrictive-umask build of test_tiny_model_verify.c. The flawfinder
+# gate flags every in-C umask() call with no suppression mechanism, so a POSIX
+# shell wrapper sets umask 0400 before exec'ing this single-case binary.
+# Windows has no POSIX umask, so the binary is built off Windows only.
+if host_machine.system() != 'windows'
+    test_tiny_model_verify_umask = executable('test_tiny_model_verify_umask',
+        ['../test.c', 'test_tiny_model_verify.c',
+         '../../src/dnn/model_loader.c',
+         '../../src/dnn/signer_identity.c',
+         '../../src/dnn/onnx_scan.c',
+         '../../src/dnn/op_allowlist.c',
+         '../../src/compat/path_utf8.c'],
+        objects : log_cpp23_test_objects,
+        link_with : pdjson_default_impl,
+        dependencies : [pthread_dependency, thread_lib],
+        include_directories : dnn_test_inc,
+        c_args : dnn_defines + ['-DTINY_VERIFY_UMASK_ONLY=1'],
+    )
+endif
+
+# ADR-2985 — the signing certificate of a tiny-model bundle must name the
+# supply-chain workflow of vidiko/vmafx and carry the vidiko GitHub owner ID. Fixtures:
+# signer_fixtures.h, written by gen_signer_fixtures.py.
+test_signer_identity = executable('test_signer_identity',
+    ['../test.c', 'test_signer_identity.c', '../../src/dnn/signer_identity.c'],
     include_directories : dnn_test_inc,
     c_args : dnn_defines,
 )
@@ -133,6 +172,7 @@ test('test_tensor_io',       test_tensor_io,       suite : 'dnn')
 test('test_op_allowlist',    test_op_allowlist,    suite : 'dnn')
 test('test_model_loader',    test_model_loader,    suite : 'dnn')
 test('test_tiny_model_verify', test_tiny_model_verify, suite : 'dnn')
+test('test_signer_identity', test_signer_identity, suite : ['dnn', 'fast'])
 test('test_onnx_scan',       test_onnx_scan,       suite : 'dnn')
 test('test_dnn_session_api', test_dnn_session_api,
      workdir : meson.project_source_root() / '..',
@@ -190,6 +230,17 @@ if bash_prog.found() and host_machine.system() == 'windows' \
     bash_prog = find_program('C:/Program Files/Git/bin/bash.exe', required : false)
 endif
 if bash_prog.found()
+    if host_machine.system() != 'windows' and not meson.is_cross_build()
+        # Set umask 0400 here instead of calling umask() in C, because the
+        # flawfinder gate rejects every umask() call and allows no suppression.
+        # Native builds only: bash execs the binary directly, bypassing
+        # meson's exe_wrapper, as test_cli below also notes.
+        test('test_tiny_model_verify_umask',
+             bash_prog,
+             args : ['-c', 'umask 0400 && exec "$0"', test_tiny_model_verify_umask],
+             suite : 'dnn')
+    endif
+
     # test_cli shells out to the built `vmaf` CLI binary, which only
     # exists when -Denable_tools=true. Skip the CLI-level smoke test
     # when tools are disabled (e.g. on the Windows MSVC build-only

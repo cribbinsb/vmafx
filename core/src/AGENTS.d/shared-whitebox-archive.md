@@ -2,6 +2,7 @@
 paths:
   - core/src/meson.build
   - core/test/meson.build
+  - core/test/test_win32_pthread_shim_contract.py
   - core/test/fuzz/meson.build
   - core/test/dnn/meson.build
 invariant: shared-only vmaf_test_link uses uninstalled static vmafx_test/vmaf_test archives; both stay build_by_default false.

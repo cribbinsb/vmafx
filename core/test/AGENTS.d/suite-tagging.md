@@ -1,6 +1,7 @@
 ---
 paths:
   - core/test/meson.build
+  - core/test/test_win32_pthread_shim_contract.py
   - core/test/test_gpu_serialization_contract.py
 invariant: Every test() in meson.build MUST carry suite: argument; every test carrying gpu suite tag MUST set is_parallel : false.
 ---

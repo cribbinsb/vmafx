@@ -16,12 +16,21 @@
 # static link reads it: `link` then stops at LNK1181 on stdc++.lib. MSVC has no
 # such library and its own C++ runtime links on its own, so the name is removed.
 #
-# Usage: pwsh -File scripts/ci/setup-zimg-windows.ps1 -Triplet <vcpkg triplet>
+# Usage:
+#   pwsh -File scripts/ci/setup-zimg-windows.ps1 -Triplet <vcpkg triplet> [-CacheRoot <dir>]
+#   pwsh -File scripts/ci/setup-zimg-windows.ps1 -Triplet <vcpkg triplet> -PrintCacheKey
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [string]$Triplet,
+
+    # Optional directory holding `binary` (VCPKG_BINARY_SOURCES) and `assets`
+    # (X_VCPKG_ASSET_SOURCES) caches for this vcpkg run.
+    [string]$CacheRoot,
+
+    # Print the immutable vcpkg cache key for this triplet and vcpkg tree, then exit.
+    [switch]$PrintCacheKey,
 
     # One vcpkg install attempt may run this long; then it and every process it
     # started are stopped. The slowest healthy install measured took 541 s (31
@@ -29,9 +38,17 @@ param(
     [ValidateRange(1, 3600)]
     [int]$AttemptSeconds = 900,
 
-    # Attempts in all, the first one included.
-    [ValidateRange(1, 3)]
-    [int]$Attempts = 2,
+    # Attempts in all, the first one included. An attempt that ran past its limit
+    # is tried again only if it was the first; see Get-RetryPause.
+    [ValidateRange(1, 5)]
+    [int]$Attempts = 4,
+
+    # Pause before the retry of an attempt that exited with an error. Each further
+    # pause is three times as long: 30, 90 and 270 s. A download server that
+    # answers 503 needs minutes, not seconds, to come back (workflow run
+    # 51758540137, 2026-12-25: two attempts failed within seconds).
+    [ValidateRange(0, 300)]
+    [int]$RetryPauseSeconds = 30,
 
     # After a stop, vcpkg and every process it started have this long to exit;
     # one still running then fails the step, so no attempt runs next to it.
@@ -158,8 +175,10 @@ function Read-ProcessRecord {
         }
         if (-not $IsWindows -and $HoldHandle) {
             foreach ($cause in @($_.Exception, $_.Exception.InnerException)) {
+                # Reading an opened stat file of an ended process fails with ESRCH (3).
                 if ($cause -isnot [IO.DirectoryNotFoundException] -and
-                    $cause -isnot [IO.FileNotFoundException]) {
+                    $cause -isnot [IO.FileNotFoundException] -and
+                    -not ($cause -is [IO.IOException] -and $cause.HResult -eq 3)) {
                     continue
                 }
                 $status = Read-ExitStatus -Process $Process
@@ -644,6 +663,142 @@ function Stop-ProcessTree {
     }
 }
 
+# Seconds to wait before the next attempt, or -1 when there is none. The first
+# retry always runs. A later one runs only after an attempt that exited by
+# itself, and only if it starts inside the time that one hung attempt and its
+# stop may take, so failing attempts never take longer than two hung ones.
+function Get-RetryPause {
+    param([int]$Attempt, [bool]$Exited, [double]$ElapsedSeconds)
+    if ($Attempt -ge $Attempts -or ($Attempt -gt 1 -and -not $Exited)) {
+        return -1
+    }
+    if (-not $Exited) {
+        return 0
+    }
+    $pause = $RetryPauseSeconds * [Math]::Pow(3, $Attempt - 1)
+    $left = [Math]::Floor($AttemptSeconds + $StopSeconds - $ElapsedSeconds)
+    if ($Attempt -eq 1) {
+        return [int][Math]::Max(0, [Math]::Min($pause, $left))
+    }
+    if ($pause -gt $left) {
+        return -1
+    }
+    [int]$pause
+}
+
+function Read-VcpkgPortManifest {
+    param([string]$ManifestPath)
+    if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
+        throw "missing vcpkg port manifest: $ManifestPath"
+    }
+    $raw = Get-Content -LiteralPath $ManifestPath -Raw -Encoding utf8
+    if ([string]::IsNullOrWhiteSpace($raw)) {
+        throw "empty vcpkg port manifest: $ManifestPath"
+    }
+    $manifest = ConvertFrom-Json -InputObject $raw -AsHashtable -ErrorAction Stop
+    if ($manifest -isnot [System.Collections.IDictionary]) {
+        throw "vcpkg port manifest is not a JSON object: $ManifestPath"
+    }
+    return $manifest
+}
+
+function Read-VcpkgPortSuffix {
+    param([System.Collections.IDictionary]$Manifest, [string]$ManifestPath)
+    if (-not $Manifest.ContainsKey('port-version')) {
+        return ''
+    }
+    $portVersion = $Manifest['port-version']
+    $allowed = $portVersion -is [int] -or $portVersion -is [long] -or $portVersion -is [string]
+    if (-not $allowed -or "$portVersion" -notmatch '^[0-9]+$') {
+        throw "unreadable port-version in $ManifestPath"
+    }
+    return "#$portVersion"
+}
+
+function Read-VcpkgPortVersion {
+    param([string]$VcpkgRoot, [string]$Port)
+    $manifestPath = [IO.Path]::Combine($VcpkgRoot, 'ports', $Port, 'vcpkg.json')
+    $manifest = Read-VcpkgPortManifest -ManifestPath $manifestPath
+    $versionValue = $null
+    foreach ($field in 'version', 'version-semver', 'version-date', 'version-string') {
+        if ($manifest.ContainsKey($field)) {
+            $candidate = $manifest[$field]
+            if ($candidate -isnot [string] -or [string]::IsNullOrWhiteSpace($candidate)) {
+                throw "unreadable $field in $manifestPath"
+            }
+            $versionValue = $candidate.Trim()
+            break
+        }
+    }
+    if ($null -eq $versionValue -or $versionValue -match '(^#|#$|\s)') {
+        throw "unreadable or missing version in $manifestPath"
+    }
+    $suffix = Read-VcpkgPortSuffix -Manifest $manifest -ManifestPath $manifestPath
+    return ("$versionValue$suffix" -replace '#', '-')
+}
+
+function Get-ZimgVcpkgCacheKey {
+    param([string]$TargetTriplet)
+    $cleanTriplet = $TargetTriplet.Trim()
+    if ([string]::IsNullOrWhiteSpace($cleanTriplet) -or $cleanTriplet -match '\s') {
+        throw "unreadable vcpkg triplet: '$TargetTriplet'"
+    }
+    $vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
+    if ([string]::IsNullOrWhiteSpace($vcpkgRoot) -or
+        -not (Test-Path -LiteralPath $vcpkgRoot -PathType Container)) {
+        throw "VCPKG_INSTALLATION_ROOT is missing or not a directory: '$vcpkgRoot'"
+    }
+    $commitLines = @(& git -C $vcpkgRoot rev-parse HEAD)
+    if ($LASTEXITCODE -ne 0 -or $commitLines.Count -ne 1) {
+        throw "git rev-parse HEAD failed in '$vcpkgRoot' (exit $LASTEXITCODE)"
+    }
+    $commit = "$($commitLines[0])".Trim()
+    if ($commit -notmatch '^[0-9a-fA-F]{7,64}$') {
+        throw "unreadable vcpkg commit in '$vcpkgRoot': '$commit'"
+    }
+    $zimgVersion = Read-VcpkgPortVersion -VcpkgRoot $vcpkgRoot -Port 'zimg'
+    $pkgconfVersion = Read-VcpkgPortVersion -VcpkgRoot $vcpkgRoot -Port 'pkgconf'
+    return "vmaf-zimg-vcpkg-v1-$cleanTriplet-$commit-$zimgVersion-$pkgconfVersion"
+}
+
+function Format-AssetCacheUrl {
+    param([string]$AssetsPath)
+    $forward = ($AssetsPath -replace '\\', '/').TrimEnd('/')
+    if ($forward.StartsWith('//')) {
+        return "file:$forward/"
+    }
+    if ($forward.StartsWith('/')) {
+        return "file://$forward/"
+    }
+    return "file:///$forward/"
+}
+
+function Initialize-VcpkgCache {
+    param([string]$RootPath)
+    if ([string]::IsNullOrWhiteSpace($RootPath)) {
+        throw 'CacheRoot must not be empty'
+    }
+    $resolvedRoot = [IO.Path]::GetFullPath($RootPath, $PWD.ProviderPath)
+    $binaryDir = [IO.Path]::Combine($resolvedRoot, 'binary')
+    $assetsDir = [IO.Path]::Combine($resolvedRoot, 'assets')
+    $null = New-Item -ItemType Directory -Force -Path $binaryDir, $assetsDir
+    $binaryCount = @(Get-ChildItem -LiteralPath $binaryDir -Recurse -File -Force).Count
+    $assetCount = @(Get-ChildItem -LiteralPath $assetsDir -Recurse -File -Force).Count
+    $assetUrl = Format-AssetCacheUrl -AssetsPath $assetsDir
+    $env:VCPKG_BINARY_SOURCES = "clear;files,$binaryDir,readwrite"
+    $env:X_VCPKG_ASSET_SOURCES = "clear;x-azurl,$assetUrl,,readwrite"
+    Write-Host "vcpkg cache at ${resolvedRoot}: $binaryCount binary file(s), $assetCount asset file(s)"
+}
+
+if ($PrintCacheKey) {
+    Write-Output (Get-ZimgVcpkgCacheKey -TargetTriplet $Triplet)
+    exit 0
+}
+
+if ($PSBoundParameters.ContainsKey('CacheRoot')) {
+    Initialize-VcpkgCache -RootPath $CacheRoot
+}
+
 # A vcpkg download can hang without end: on 2026-12-02 one stopped at
 # `Downloading msys2-coreutils-8.32-5` until the job's 120-minute limit (job
 # 143457007517). Each attempt therefore runs as a child process with a time
@@ -652,6 +807,7 @@ function Stop-ProcessTree {
 # it is complete, so a stopped attempt leaves nothing the next one reads.
 $vcpkg = (Get-Command vcpkg -CommandType Application -TotalCount 1).Source
 $arguments = 'install', "zimg:$Triplet", "pkgconf:$Triplet"
+$sinceStart = [Diagnostics.Stopwatch]::StartNew()
 for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     $process = Start-Process -FilePath $vcpkg -ArgumentList $arguments -NoNewWindow -PassThru
     $seen = @{}
@@ -744,8 +900,13 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         }
         Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet ran past $AttemptSeconds s; stopped it and its child processes"
     }
-    if ($attempt -eq $Attempts) {
+    $pause = Get-RetryPause -Attempt $attempt -Exited $exited -ElapsedSeconds $sinceStart.Elapsed.TotalSeconds
+    if ($pause -lt 0) {
         throw $failure
+    }
+    if ($pause -gt 0) {
+        Write-Host "Waiting $pause s before vcpkg install attempt $($attempt + 1) of $Attempts"
+        Start-Sleep -Seconds $pause
     }
 }
 

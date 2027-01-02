@@ -82,12 +82,13 @@ HELPER_FLAGS: frozenset[str] = frozenset(
     }
 )
 MAX_HELPER_FLAGS = len(HELPER_FLAGS)
-CONTAINER_SHAPE_FINDING = "container ort_nuget_install.py instruction violates canonical RUN shape"
+CONTAINER_SHAPE_FINDING = "container ort_nuget_install.py instruction violates canonical RUN shape (allowed beside the helper: an ORT_VERSION assignment and ldconfig; put other commands in their own RUN)"
 CONTAINER_RUN_RE = re.compile(r"^RUN\s+(?!-|\s*\[)(.+)$", re.I)
 CONTAINER_FORBIDDEN_RE = re.compile(
     r"[\"'`;|(){}]|<<|\$\(|(?<!&)&(?!&)|\beval\b|\b(?:sh|bash)\s+-[A-Za-z]*c\b|\benv\s"
 )
 CONTAINER_ORT_ASSIGN_RE = re.compile(r"^(?:export\s+)?ORT_VERSION=([0-9]+(?:\.[0-9]+)+)$")
+HELPER_TOKEN_RE = re.compile(r"\bort_nuget_install\b(?!\.py)")
 CONTAINER_HELPER_CMD_RE = re.compile(
     r"^python3\s+(?:/build/vmaf/)?scripts/ci/ort_nuget_install\.py"
     r"((?:\s+--[a-z-]+(?:=|\s+)(?!-)\S+)+)$"
@@ -1056,17 +1057,24 @@ def _valid_helper_flag_value(flag: str, value: str) -> bool:
     return CONTAINER_FLAG_VALUE_RE.fullmatch(value) is not None
 
 
-def _valid_container_helper_flags(flags_tail: str) -> bool:
+def _valid_container_helper_flags(flags_tail: str, allow_print_pin: bool = True) -> bool:
     """Return True when every helper flag is known, unique, and has an allowed value."""
     pairs = _parse_helper_flag_pairs(flags_tail)
     if not pairs:
         return False
     seen: set[str] = set()
     for flag, value in pairs[:MAX_HELPER_FLAGS]:
+        if flag == "--print-pin" and not allow_print_pin:
+            return False
         if flag not in HELPER_FLAGS or flag in seen or not _valid_helper_flag_value(flag, value):
             return False
         seen.add(flag)
     return True
+
+
+def _has_helper_token(text: str) -> bool:
+    """Return True when text names the helper by file path or module name."""
+    return "ort_nuget_install.py" in text or HELPER_TOKEN_RE.search(text) is not None
 
 
 def _parse_container_segment(raw_seg: str, persistent: list[str], calls: list[str]) -> bool:
@@ -1076,7 +1084,9 @@ def _parse_container_segment(raw_seg: str, persistent: list[str], calls: list[st
         return False
     if "ort_nuget_install.py" in seg:
         cmd_match = CONTAINER_HELPER_CMD_RE.fullmatch(seg)
-        if cmd_match is None or not _valid_container_helper_flags(cmd_match.group(1)):
+        if cmd_match is None or not _valid_container_helper_flags(
+            cmd_match.group(1), allow_print_pin=False
+        ):
             return False
         override = persistent[-1].split("=", 1)[1] if persistent else None
         tail = cmd_match.group(1)
@@ -1088,7 +1098,8 @@ def _parse_container_segment(raw_seg: str, persistent: list[str], calls: list[st
         if CONTAINER_ORT_ASSIGN_RE.fullmatch(seg) is None:
             return False
         persistent.append(seg)
-    return True
+        return True
+    return seg == "ldconfig"
 
 
 def _parse_container_helper_instruction(command: str, fused: str) -> list[str] | None:
@@ -1127,10 +1138,13 @@ def _container_helper_calls(lines: list[str], site_idx: int) -> list[str] | None
     - <cmd> splits on && only (<= 256 simple commands); refuses ;, ||, |, &, (, ), `, $(,
       { or } outside ${ORT_VERSION}, eval, sh -c, bash -c, env , and quotes outside
       "${ORT_VERSION}", "$ORT_VERSION", or a matched quote pair around a numeric --version literal
+    - every simple command is the helper call, an ORT_VERSION assignment, or ldconfig;
+      the module invocation scripts.ci.ort_nuget_install is detected as a helper token
+      and refused, and --print-pin is not accepted in a container instruction
     - helper simple command matches fullmatch:
       python3 [/build/vmaf/]scripts/ci/ort_nuget_install.py <flags>
       (/build/vmaf/ allowed for dev/Containerfile:745), with flags from ort_nuget_install.py
-      (--package, --version, --prefix, --pkgconfig-dir, --cache-dir, --print-pin), each at
+      (--package, --version, --prefix, --pkgconfig-dir, --cache-dir), each at
       most once, and --version in {<literal>, "<literal>", '<literal>', $ORT_VERSION,
       ${ORT_VERSION}, "${ORT_VERSION}", "$ORT_VERSION"}
     - non-helper simple command naming ORT_VERSION matches fullmatch:
@@ -1237,7 +1251,7 @@ def _check_helper_call(
 ) -> str:
     """Verify the package and version of a single helper invocation."""
     _, sep, tail = call_text.partition("ort_nuget_install.py")
-    if not sep or not _valid_container_helper_flags(tail):
+    if not sep or not _valid_container_helper_flags(tail, allow_print_pin=is_workflow):
         return "invalid ort_nuget_install.py arguments in step"
     pairs = dict(_parse_helper_flag_pairs(tail) or ())
     pkg_name = pairs.get("--package", "cpu").strip("\"'")
@@ -1495,13 +1509,9 @@ def _scan_container_line(
     findings: list[str] = []
     if idx == start_idx:
         findings = _scan_container_markers(lines, idx, path, command, fused)
-        if (
-            packages is not None
-            and "ort_nuget_install.py" in fused
-            and "ort_nuget_install.py" not in command
-        ):
+        if _has_helper_token(fused) and not _has_helper_token(command):
             findings.append(f"{path}:{idx + 1}: {CONTAINER_SHAPE_FINDING}")
-    if "ort_nuget_install.py" in line and packages is not None:
+    if _has_helper_token(line) and packages is not None:
         findings.extend(_check_helper_step(lines, idx, path, packages, False))
     return findings
 

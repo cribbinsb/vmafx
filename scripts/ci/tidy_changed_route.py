@@ -45,6 +45,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lint_exceptions  # noqa: E402 -- the shared tracked-files reader
+import tidy_baseline  # noqa: E402 -- the shared baseline source-list reader
 
 HEADER_SUFFIXES = (".h", ".hh", ".hpp", ".hxx", ".cuh", ".inc")
 SOURCE_SUFFIXES = (".c", ".cc", ".cpp", ".cxx", ".cu", ".hip", ".mm")
@@ -60,7 +61,7 @@ def measured_by_lane(root: Path) -> dict[str, list[str]]:
     lanes: dict[str, list[str]] = {}
     for path in sorted((root / "scripts/ci").glob("tidy-baseline-*.json")):
         lane = path.stem.removeprefix("tidy-baseline-")
-        for source in json.loads(path.read_text(encoding="utf-8")).get("measured_sources", []):
+        for source in tidy_baseline.load_measured_sources(path):
             lanes.setdefault(source, []).append(lane)
     return lanes
 

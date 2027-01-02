@@ -100,6 +100,28 @@ def with_(event: wr.SyntheticEvent, **changes: object) -> wr.SyntheticEvent:
     return wr.SyntheticEvent(**values)
 
 
+def _mel_expiry_findings(entries: list[dict[str, Any]], today: datetime.date) -> list[str]:
+    """Return one finding per entry whose MEL category B, C or D interval is exceeded.
+
+    B = 3 days, C = 10 days, D = 120 days from ``today``. Category A (interval in the
+    reason) and entries naming no category are not checked.
+    """
+    intervals = {"B": 3, "C": 10, "D": 120}
+    findings: list[str] = []
+    for entry in entries:
+        reason = entry.get("reason", "")
+        for category, days in intervals.items():
+            if f"MEL category {category}" not in reason:
+                continue
+            delta = (datetime.date.fromisoformat(entry["expires"]) - today).days
+            if delta > days:
+                findings.append(
+                    f"{entry['workflow']} {entry['job']}: MEL category {category} "
+                    f"expires in {delta} days, interval is {days}"
+                )
+    return findings
+
+
 class Contract:
     """The tier definition and the workflows it governs."""
 
@@ -585,9 +607,68 @@ class RoutingContract(unittest.TestCase):
             self.assertTrue(entry["reason"].strip(), entry)
             self.assertGreaterEqual(datetime.date.fromisoformat(entry["expires"]), today, entry)
 
+    def test_mel_categories_fit_their_interval(self) -> None:
+        """Positive: every checked-in exception fits its MEL category interval."""
+        entries = (
+            self.contract.config["untiered_jobs"] + self.contract.config["push_branch_exceptions"]
+        )
+        self.assertEqual(_mel_expiry_findings(entries, datetime.date.today()), [])
+
     def test_untiered_jobs_exist(self) -> None:
         for workflow, job in self.contract.untiered:
             self.assertIn(job, self.contract.workflows[workflow]["jobs"], (workflow, job))
+
+
+class MelExpiryFindings(unittest.TestCase):
+    """The MEL category interval check on synthetic exception entries."""
+
+    TODAY = datetime.date(2026, 12, 13)
+
+    def entry(self, reason: str, days: int) -> dict[str, Any]:
+        expires = self.TODAY + datetime.timedelta(days=days)
+        return {"workflow": "w.yml", "job": "j", "reason": reason, "expires": expires.isoformat()}
+
+    def findings(self, reason: str, days: int) -> list[str]:
+        return _mel_expiry_findings([self.entry(reason, days)], self.TODAY)
+
+    def test_category_d_interval_edge(self) -> None:
+        """Boundary: MEL category D allows 120 days and reports 121."""
+        self.assertEqual(self.findings("MEL category D", 120), [])
+        self.assertEqual(
+            self.findings("MEL category D", 121),
+            ["w.yml j: MEL category D expires in 121 days, interval is 120"],
+        )
+
+    def test_category_c_and_b_interval_edges(self) -> None:
+        """Boundary: MEL category C allows 10 days, category B allows 3."""
+        self.assertEqual(self.findings("MEL category C", 10), [])
+        self.assertEqual(
+            self.findings("MEL category C", 11),
+            ["w.yml j: MEL category C expires in 11 days, interval is 10"],
+        )
+        self.assertEqual(self.findings("MEL category B", 3), [])
+        self.assertEqual(
+            self.findings("MEL category B", 4),
+            ["w.yml j: MEL category B expires in 4 days, interval is 3"],
+        )
+
+    def test_category_a_and_no_category_are_not_checked(self) -> None:
+        """Positive: category A and an entry naming no category give no finding."""
+        self.assertEqual(self.findings("MEL category A, 30-day interval", 400), [])
+        self.assertEqual(self.findings("Path-filtered check without a category", 400), [])
+
+    def test_the_old_owner_id_expiry_is_reported(self) -> None:
+        """Negative: the owner-ID entry's old 2027-12-31 expiry exceeds category D."""
+        old = {
+            "workflow": "w.yml",
+            "job": "j",
+            "reason": "Path-filtered check (issue 3636, MEL category D)",
+            "expires": "2027-12-31",
+        }
+        self.assertEqual(
+            _mel_expiry_findings([old], self.TODAY),
+            ["w.yml j: MEL category D expires in 383 days, interval is 120"],
+        )
 
 
 class PlantedDefects(unittest.TestCase):

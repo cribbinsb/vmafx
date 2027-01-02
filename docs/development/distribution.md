@@ -152,8 +152,9 @@ release assets are attached:
    here;
 4. runs [`publish_homebrew_tap.py`](../../scripts/release/publish_homebrew_tap.py),
    which opens a pull request on `Vidiko/homebrew-tap` from branch
-   `vmafx-X.Y.Z` with a signed-off commit. The tap's own checks decide the
-   merge; nothing is pushed to its default branch.
+   `vmafx-X.Y.Z` with a signed-off commit. A repeated run updates that pull
+   request and its title. The tap's own checks decide the merge; nothing is
+   pushed to its default branch.
 
 Preview what the job would do, without changing the tap (needs a forge token
 that can read the tap):
@@ -171,7 +172,7 @@ formula or forge answer. `--apply` opens or updates the pull request.
 The job mints its token from the `vmafx-release-bot` app, which needs an
 installation on the Vidiko organisation with contents and pull-request write
 on `homebrew-tap`; without it the token step fails and names the missing
-installation. apt and rpm repositories are planned for 0.2.0.
+installation. apt and rpm repositories are planned for 0.3.0.
 
 Run the same proof on your machine (needs Docker and the network; it builds
 VMAFx once from the release archive the formula names):

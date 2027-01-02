@@ -13,6 +13,7 @@
 ---
 inheritance: true
 reviews:
+  high_level_summary_in_walkthrough: true
   finishing_touches:
     autofix:
       enabled: false

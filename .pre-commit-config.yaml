@@ -22,6 +22,26 @@ default_language_version:
   node: "26.15.1"
 
 repos:
+  # First, and fail_fast: a missing sign-off takes a second to find, and must
+  # stop the push before the test suites of this stage, not after them.
+  - repo: local
+    hooks:
+      # Defence: the commit-msg hook only sees commits made here. A review
+      # bot's commit pulled from the pull request branch reached CI without a
+      # sign-off on #3426; check every outgoing commit as the DCO job does.
+      # A release-bot lock refresh already on the branch passes (ADR-3658), and
+      # so does a release bump at the destination's live tip, except in the
+      # branch-creation race ADR-3661 accepts.
+      - id: dco-sign-off
+        name: DCO sign-off on outgoing commits (ADR-2462, ADR-3661)
+        entry: python3 scripts/ci/check-dco.py --merge-base origin/master
+        language: system
+        always_run: true
+        pass_filenames: false
+        require_serial: true
+        fail_fast: true
+        stages: [pre-push]
+
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
@@ -187,7 +207,8 @@ repos:
         #   - docs/adr/README.md, CHANGELOG.md: auto-generated from
         #     fragments by scripts/docs/concat-adr-index.sh /
         #     scripts/release/concat-changelog-fragments.sh (ADR-0221).
-        #   - docs/adr/_index_fragments/, docs/rebase-notes.d/, changelog.d/: per-PR fragments
+        #   - docs/adr/_index_fragments/, docs/rebase-notes.d/, changelog.d/ and
+        #     docs/state.d/ (not its _README.md, ADR-3668): per-PR fragments
         #     that are concatenated mechanically. Each fragment is a
         #     bare table row or a body-only ## heading section — they
         #     are not standalone documents and will always trip MD013
@@ -213,7 +234,7 @@ repos:
         #   projection against the .agents/skills copy and the praetor pin
         #   supplies the text. They are styled under praetor's rules, not this
         #   repository's, so a style edit here would make them drift.
-        exclude: '^(\.agents|\.claude)/skills/(social-text|caveman|adhd-format)/|^subprojects/|^core/test/data/|^python/test/resource/|^compat/python-vmaf/resource/|^compat/python-vmaf/matlab/|^model/|(^|/)testdata/|^docs/adr/README\.md$|^CHANGELOG\.md$|^docs/adr/_index_fragments/|^docs/rebase-notes\.d/|^changelog\.d/|^tools/figures/'
+        exclude: '^(\.agents|\.claude)/skills/(social-text|caveman|adhd-format)/|^subprojects/|^core/test/data/|^python/test/resource/|^compat/python-vmaf/resource/|^compat/python-vmaf/matlab/|^model/|(^|/)testdata/|^docs/adr/README\.md$|^CHANGELOG\.md$|^docs/adr/_index_fragments/|^docs/rebase-notes\.d/|^docs/state\.d/[^_]|^changelog\.d/|^tools/figures/'
 
   - repo: local
     hooks:
@@ -358,7 +379,7 @@ repos:
         name: RC3 home GPU retest kit regressions (ADR-1386)
         entry: python3 -B -m unittest discover -s scripts/dev/tests -p test_rc3_home_gpu_retest.py
         language: system
-        files: '^(scripts/dev/(rc3-home-gpu-retest\.sh|rc3_retest_helpers\.py|tests/test_rc3_home_gpu_retest\.py)|docs/state\.md)$'
+        files: '^(scripts/dev/(rc3-home-gpu-retest\.sh|rc3_retest_helpers\.py|tests/test_rc3_home_gpu_retest\.py)|docs/state\.md|docs/state\.d/[^/]+\.md)$'
         pass_filenames: false
 
       - id: test-safe-subprocess-boundary
@@ -719,7 +740,7 @@ repos:
           - pytest==9.2.0
           - pytest-timeout==2.4.0
           - python-discovery==1.9.10
-          - pyyaml==6.0.4
+          - pyyaml==6.0.5
           - virtualenv==21.16.0
         files: '^(scripts/ci/test_(git_fixture_isolation|ffmpeg_patch_stack|ffmpeg_patch_smoke_safety)\.py|scripts/ci/test-classify-dependency-pr\.sh|scripts/ci/tests/(test_level_zero_single_source\.py|test-sync-pelorus-interop\.sh)|scripts/dev/(test-cleanup-agent-state\.sh|(test-)?resolve-state-md-conflict\.py)|scripts/lib/(clean|drop)-git-env\.sh|(.*/)?test[-_][^/]*\.(sh|py)|\.pre-commit-config\.yaml|renovate\.json|requirements/locks/tooling-tests\.txt)$'
         pass_filenames: false
@@ -825,7 +846,7 @@ repos:
         language: python
         # scripts/lib/pinned_shellcheck.py accepts only the pinned ShellCheck; PyYAML parses
         # the composite action manifests. Both versions equal requirements/locks/tooling-tests.txt.
-        additional_dependencies: ['shellcheck-py==0.11.0.1', 'pyyaml==6.0.4']
+        additional_dependencies: ['shellcheck-py==0.11.0.1', 'pyyaml==6.0.5']
         files: '^(\.github/actions/|scripts/ci/check_composite_actions\.py$)'
         pass_filenames: false
 
@@ -835,7 +856,7 @@ repos:
         language: python
         # scripts/lib/pinned_shellcheck.py accepts only the pinned ShellCheck; PyYAML parses
         # the composite action manifests. Both versions equal requirements/locks/tooling-tests.txt.
-        additional_dependencies: ['shellcheck-py==0.11.0.1', 'pyyaml==6.0.4']
+        additional_dependencies: ['shellcheck-py==0.11.0.1', 'pyyaml==6.0.5']
         files: '^(scripts/ci/(check_composite_actions\.py|tests/test_check_composite_actions\.py)|\.pre-commit-config\.yaml)$'
         pass_filenames: false
 
@@ -1173,21 +1194,6 @@ repos:
         always_run: true
         stages: [commit-msg]
 
-      # Defence: the commit-msg hook only sees commits made here. A review
-      # bot's commit pulled from the pull request branch reached CI without a
-      # sign-off on #3426; check every outgoing commit as the DCO job does.
-      # A release-bot lock refresh already on the branch passes (ADR-3658), and
-      # so does a release bump at the destination's live tip, except in the
-      # branch-creation race ADR-3661 accepts.
-      - id: dco-sign-off
-        name: DCO sign-off on outgoing commits (ADR-2462, ADR-3661)
-        entry: python3 scripts/ci/check-dco.py --merge-base origin/master
-        language: system
-        always_run: true
-        pass_filenames: false
-        require_serial: true
-        stages: [pre-push]
-
       - id: scorecard-policy-contract
         name: Scorecard exact-head policy and workflow contracts
         entry: python3 -B -m unittest discover -s scripts/ci/tests -p test_scorecard_*.py
@@ -1368,7 +1374,7 @@ repos:
         # then scans the real tests (ADR-1502).
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_float_identity.py
         language: python
-        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.5"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/(lint_exceptions|tests/test_semgrep_(float_identity|vendored_scope))\.py|\.config/lint-exceptions\.d/vmaf-test-float-identity-[a-z-]+\.toml|core/test/.+\.(c|h|cc|cpp|cxx|hh|hpp|hxx))$'
         pass_filenames: false
@@ -1381,7 +1387,7 @@ repos:
         # out-of-scope file, then scans both safe_subprocess copies.
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_cleanup_process_control.py
         language: python
-        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.5"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(cleanup_process_control|vendored_scope)\.py|scripts/lib/safe_subprocess\.py|tools/rc1-tester/src/vmaf_rc1_tester/_safe_subprocess\.py)$'
         pass_filenames: false
@@ -1395,7 +1401,7 @@ repos:
         # cases, then scans the repository.
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_new_session_leader_kill.py
         language: python
-        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.5"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.semgrepignore|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(new_session_leader_kill|vendored_scope)\.py|(scripts|tools|\.config|ai|compat|core|dev-llm|mcp-server|python|testdata)/.*\.py)$'
         pass_filenames: false
@@ -1425,7 +1431,7 @@ repos:
         name: flawfinder-new gate (planted-defect recall)
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_check_flawfinder_new.py
         language: python
-        additional_dependencies: ["flawfinder==2.0.20", "identify==2.6.20", "pyyaml==6.0.4"]
+        additional_dependencies: ["flawfinder==2.0.20", "identify==2.6.20", "pyyaml==6.0.5"]
         files: '^(\.pre-commit-config\.yaml|scripts/(lib/new_scanner_findings\.py|ci/(check_flawfinder_new|tests/(test_check_flawfinder_new|scanner_test_support))\.py))$'
         pass_filenames: false
       # Windows-only C translation units under core/ (_WIN32-gated or built
@@ -1457,7 +1463,7 @@ repos:
         name: windows-c-syntax-new check (planted-defect recall)
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_check_windows_c_syntax_new.py
         language: python
-        additional_dependencies: ["ziglang==0.17.1", "identify==2.6.20", "pyyaml==6.0.4"]
+        additional_dependencies: ["ziglang==0.17.1", "identify==2.6.20", "pyyaml==6.0.5"]
         files: '^(\.pre-commit-config\.yaml|scripts/(lib/new_scanner_findings\.py|ci/(check_windows_c_syntax_new|tests/(test_check_windows_c_syntax_new|scanner_test_support))\.py))$'
         pass_filenames: false
       - id: bandit-new
@@ -1657,7 +1663,7 @@ repos:
         entry: make docs-fragments-check
         language: system
         stages: [pre-commit]
-        files: '^(docs/adr/|docs/research/|docs/assets/|docs/charts/|docs/javascripts/vendor/|packaging/schemas/|docs/index\.md$|docs/backends/index\.md$|docs/development/(upstream-parity|netflix-benchmark-baselines)\.md$|testdata/scores_(cpu|sycl_[a-z0-9]+)_576\.json$|changelog\.d/|scripts/docs/|scripts/release/concat-changelog-fragments\.sh$|scripts/ci/exact_twins\.d/|scripts/ci/cross_backend_calibration\.py$|docs/development/cross-backend-exact-twins\.md$|scripts/ci/upstream_parity\.d/|scripts/ci/upstream_parity_allowlist\.py$|docs/development/upstream-parity-allowlist\.md$|(.*/)?AGENTS\.d/|(.*/)?AGENTS\.md$|mkdocs\.yml$|CHANGELOG\.md$|Makefile$)'
+        files: '^(docs/adr/|docs/research/|docs/assets/|docs/charts/|docs/javascripts/vendor/|packaging/schemas/|docs/index\.md$|docs/backends/index\.md$|docs/development/(upstream-parity|netflix-benchmark-baselines)\.md$|testdata/scores_(cpu|sycl_[a-z0-9]+)_576\.json$|changelog\.d/|docs/state\.md$|docs/state\.d/|scripts/docs/|scripts/release/concat-changelog-fragments\.sh$|scripts/ci/exact_twins\.d/|scripts/ci/cross_backend_calibration\.py$|docs/development/cross-backend-exact-twins\.md$|scripts/ci/upstream_parity\.d/|scripts/ci/upstream_parity_allowlist\.py$|docs/development/upstream-parity-allowlist\.md$|(.*/)?AGENTS\.d/|(.*/)?AGENTS\.md$|mkdocs\.yml$|CHANGELOG\.md$|Makefile$)'
         pass_filenames: false
 
       - id: check-docs-fragment-imports

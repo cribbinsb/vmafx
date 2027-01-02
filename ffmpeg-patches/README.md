@@ -86,10 +86,10 @@ per-patch apply. Its receipt is mirrored here:
 > `n9.1` checkout (cumulative `git am --3way`), NOT a per-patch
 > `git apply --check`. The latter rejects `0002+` because they
 > reference cumulative-state hunks that don't exist in pristine `n9.1`.
-> The 44 patches of the shared fix series `v0.8.0-rc.2` and the 4
+> The 46 patches of the shared fix series `v0.8.0` and the 4
 > patches here replay cumulatively on upstream commit
 > `74e4393595cf2b5857f0da925c4e0dd74ea306e5`; the resulting tree is
-> `a67a5a7afca99862e7d7ce64754f3a4172e19f0c`
+> `7a69b34243f2f77aed77c5339eb62765335e4229`
 > (`python3 scripts/ci/ffmpeg_patch_stack.py --check`). The refresh evidence and
 > earlier replay history live in
 > [`docs/rebase-notes.md`](../docs/rebase-notes.md).

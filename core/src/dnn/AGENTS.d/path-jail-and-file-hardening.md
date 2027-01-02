@@ -2,6 +2,7 @@
 paths:
   - core/src/dnn/model_loader.c
   - core/test/dnn/test_model_loader.c
+  - core/test/test_signer_identity_regexp_contract.py
 invariant: VMAF_TINY_MODEL_DIR canonicalizes paths and rejects escapes, and oversized sidecars fail closed before reads.
 ---
 <!-- markdownlint-disable MD013 -->

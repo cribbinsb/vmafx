@@ -1,6 +1,7 @@
 ---
 paths:
   - core/src/dnn/model_loader.c
+  - core/test/test_signer_identity_regexp_contract.py
 invariant: Model loader preserves helper decomposition, parenthesized tolower, and getenv suppression for tidy compliance.
 ---
 <!-- markdownlint-disable MD013 -->

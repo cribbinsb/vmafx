@@ -790,19 +790,19 @@ def test_every_artifact_records_its_interpreter_and_core_components() -> None:
             assert "dpkg" in kinds, kind
 
 
-def test_cpython_31410_is_recorded_for_tester_and_production_server_images(
+def test_cpython_31411_is_recorded_for_tester_and_production_server_images(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     data = lic.load_manifest()
-    assert data["artifacts"]["image"]["python"]["version"] == "3.14.10"
-    assert data["artifacts"]["production-server-image"]["python"]["version"] == "3.14.10"
+    assert data["artifacts"]["image"]["python"]["version"] == "3.14.11"
+    assert data["artifacts"]["production-server-image"]["python"]["version"] == "3.14.11"
     assert data["artifacts"]["published-rc-server-image"]["python"]["version"] == "3.14.7"
     calls: list[tuple[str, str, str]] = []
     monkeypatch.setattr(lic, "download", lambda url, dest, sha: calls.append((url, dest.name, sha)))
-    args = argparse.Namespace(artifact="image", python_version="3.14.10", out=str(tmp_path / "out"))
+    args = argparse.Namespace(artifact="image", python_version="3.14.11", out=str(tmp_path / "out"))
     lic.fetch_texts(args, data)
     assert (
-        "https://raw.githubusercontent.com/python/cpython/v3.14.10/Doc/license.rst",
+        "https://raw.githubusercontent.com/python/cpython/v3.14.11/Doc/license.rst",
         "cpython-license.rst",
         "8a7329b25131f64b2bea284155f0824876b1af9f4a2f970e6335751d97dfa6dd",
     ) in calls

@@ -151,6 +151,24 @@ class Coverage(unittest.TestCase):
         (fixture.root / LIST).write_text("[[exception")
         self.assertEqual(fixture.run().returncode, 1)
 
+    def test_invalid_baseline_source_list_fails_closed(self) -> None:
+        baselines = (
+            {"tus": 1},
+            {"measured_sources": "a.c"},
+            {"measured_sources": ["a.c", 7]},
+            {"measured_sources": [""]},
+        )
+        for baseline in baselines:
+            with self.subTest(baseline=baseline):
+                fixture = Fixture(["a.c"], ["a.c"], [])
+                self.addCleanup(fixture.dir.cleanup)
+                (fixture.root / "scripts/ci/tidy-baseline-cpu.json").write_text(
+                    json.dumps(baseline), encoding="utf-8"
+                )
+                result = fixture.run()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("measured_sources", result.stderr)
+
 
 class RealTree(unittest.TestCase):
     def test_the_repository_is_covered_today(self) -> None:
