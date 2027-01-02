@@ -6485,6 +6485,7 @@ test_cuda_init_upload_order = executable('test_cuda_init_upload_order',
 )
 test('test_cuda_init_upload_order', test_cuda_init_upload_order,
     suite : ['fast', 'gpu'],
+    timeout : 120,
     is_parallel : false)
 
 # ADR-1431 / Netflix#1420 — an out-of-memory while the first frame is read

@@ -740,15 +740,15 @@ fail_after_pop:
     return _cuda_err;
 }
 
-/* Name a failed driver call of vmaf_cuda_buffer_upload() on stderr, as the
- * CHECK_CUDA_* macros do, and hand the result on. */
+/* Name a failed driver call of vmaf_cuda_buffer_upload() in the log and hand
+ * the result on. */
 static CUresult upload_step(CudaFunctions *cu_f, CUresult res, const char *call)
 {
     if (res != CUDA_SUCCESS) {
         const char *err_txt = "?";
         (void)cu_f->cuGetErrorName(res, &err_txt);
-        (void)fprintf(stderr, "CUDA error in vmaf_cuda_buffer_upload: %s (%d) in %s\n", err_txt,
-                      (int)res, call);
+        vmaf_log(VMAF_LOG_LEVEL_ERROR, "CUDA error in vmaf_cuda_buffer_upload: %s (%d) in %s\n",
+                 err_txt, (int)res, call);
     }
     return res;
 }
